@@ -8,7 +8,7 @@ import HuddleFullscreen from './HuddleFullscreen';
 import { guessGroupFromRole, buddyDefaultsForRole, matchesStaffMember, toLocalIso, toHuddleDateStr, logEvent } from '@/lib/data';
 import { predictDemand } from '@/lib/demandPredictor';
 import { getSchoolHolidaysForLEA } from '@/lib/school-holidays-by-lea';
-import { MiniGauge, SevenDayStrip, TwentyEightDayChart, ROLE_COLOURS, SpeedometerGauge, ACCENT_BAR_COLOURS, ClinicianDayPanel } from './HuddleShared';
+import { MiniGauge, SevenDayStrip, TwentyEightDayChart, SpeedometerGauge, ACCENT_BAR_COLOURS, ClinicianDayPanel } from './HuddleShared';
 import { canEditPracticeData } from '@/lib/permissions';
 import { inferWeeklyRota } from '@/lib/auto-rota';
 import NhsBenchmarkRibbon from './NhsBenchmarkRibbon';
@@ -28,7 +28,6 @@ const CARD_COLOURS = [
   { key: 'emerald', label: 'Emerald', gradient: 'from-emerald-500 to-teal-600' },
   { key: 'teal', label: 'Teal', gradient: 'from-teal-500 to-emerald-600' },
 ];
-const GRADIENT_MAP = Object.fromEntries(CARD_COLOURS.map(c => [c.key, c.gradient]));
 
 // New practices start with no capacity cards. The empty state below the
 // "Add card" button explains how to create them. Previously HuddleToday
@@ -38,15 +37,6 @@ const GRADIENT_MAP = Object.fromEntries(CARD_COLOURS.map(c => [c.key, c.gradient
 // explicit and safe.
 const DEFAULT_CAPACITY_CARDS = [];
 
-// Allowed durations for the per-card period selector. 7/14/21/28 covers
-// most needs — short rolling outlook (1 week), default fortnight, three
-// weeks, and full month.
-const CARD_DURATIONS = [
-  { days: 7, label: '7 days' },
-  { days: 14, label: '14 days' },
-  { days: 21, label: '21 days' },
-  { days: 28, label: '28 days' },
-];
 
 
 // ══════════════════════════════════════════════════════════════════
@@ -446,8 +436,6 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     setViewingDate(d);
   };
 
-  const hasUrgentFilter = !!urgentOverrides;
-  const hasRoutineFilter = !!routineOverrides;
 
   // 8AM daily snapshot — save today's capacity once per day
   useEffect(() => {
@@ -540,7 +528,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="font-heading text-lg sm:text-2xl font-medium text-slate-900 truncate">
+              <h1 className="page-title truncate">
                 {isViewingToday ? 'Today' : viewingDate.toLocaleDateString('en-GB', { weekday: 'short' })}
               </h1>
             </div>
@@ -650,7 +638,6 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
             const todayDayName = dayNames[viewingDate.getDay()];
             const expectedAm = hs.expectedCapacity?.[todayDayName]?.am || 0;
             const expectedPm = hs.expectedCapacity?.[todayDayName]?.pm || 0;
-            const hasTarget = (expectedAm + expectedPm) > 0;
 
             const amBand = getBand(urgentAm, expectedAm);
             const pmBand = getBand(urgentPm, expectedPm);
@@ -670,8 +657,6 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
             // Session panel renderer
             const SessionPanel = ({ label, slots, avail, booked, added, target, band, isShort, sessionData, dutyDoc, dutyDocDiag, dutySlotNames }) => {
               const bar = barPct(slots, target);
-              const availPct = slots > 0 ? (avail / slots) * 100 : 0;
-              const bookedPct = slots > 0 ? (booked / slots) * 100 : 0;
               const allClinicians = (sessionData?.byClinician || [])
                 .map(c => {
                   const matched = teamClinicians.find(tc => matchesStaffMember(c.name, tc));
@@ -705,7 +690,6 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                 ).slice().sort((a, b) => (b.avail || 0) - (a.avail || 0) || (b.total || 0) - (a.total || 0));
 
               const dutyLocCol = dutyDocDisplay?.location ? siteCol(dutyDocDisplay.location) : null;
-              const dutyLocLetter = dutyDocDisplay?.location ? dutyDocDisplay.location.charAt(0) : '';
 
               return (
                 <div className="flex-1 p-4">
@@ -850,7 +834,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
 
             return (
               <div className="rounded-xl overflow-hidden glass">
-                <div className="glass-header hdr-cyan px-4 py-3">
+                <div className="glass-header px-4 py-3">
                   <div className="flex items-center justify-between gap-3">
                     <h2 className="font-heading text-base font-medium text-slate-200">Urgent on the day</h2>
                     <SlotFilter overrides={urgentOverrides} setOverrides={setUrgentOverrides} knownSlotTypes={knownSlotTypes} activeSlotTypes={activeSlotTypes} title="Urgent Slot Filter" dutyDoctorSlot={dutyDoctorSlot} setDutyDoctorSlot={setDutyDoctorSlot} readOnly={!canEdit} />
@@ -868,7 +852,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                 ) : (<>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4">
                   <div className="rounded-xl overflow-hidden glass">
-                    <div className="glass-header hdr-amber px-4 py-2.5 rounded-t-xl">
+                    <div className="glass-header px-4 py-2.5 rounded-t-xl">
                       <h3 className="font-heading text-sm font-medium text-slate-400">Morning</h3>
                     </div>
                     <div>
@@ -876,7 +860,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                     </div>
                   </div>
                   <div className="rounded-xl overflow-hidden glass">
-                    <div className="glass-header hdr-teal px-4 py-2.5 rounded-t-xl">
+                    <div className="glass-header px-4 py-2.5 rounded-t-xl">
                       <h3 className="font-heading text-sm font-medium text-slate-400">Afternoon</h3>
                     </div>
                     <div>
@@ -1014,7 +998,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
             {/* SUMMARY — first in the DOM so reading order, tab order and the
                 mobile stack all agree. No order-* overrides. */}
-            <div className={`glass rounded-xl p-5 panefx-violet ${hasNotices ? 'lg:col-span-3' : 'lg:col-span-4'}`}>
+            <div className={`glass rounded-xl p-5 ${hasNotices ? 'lg:col-span-3' : 'lg:col-span-4'}`}>
               <div className="flex flex-col lg:flex-row gap-5 items-stretch">
                 <div className="flex-shrink-0 flex flex-col items-center justify-center gap-1">
                   {/* slots/target text removed from under the needle: the raw count
@@ -1146,7 +1130,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
             {/* Empty most days — and a full column saying "no notices" is
                 prime space spent on nothing. Collapsed to one line until it
                 has content; the moment a notice exists it gets the panel. */}
-            <div className={`glass rounded-xl overflow-hidden flex panefx-cyan ${hasNotices ? 'flex-col' : 'flex-col sm:flex-row sm:items-center lg:col-span-4'}`}>
+            <div className={`glass rounded-xl overflow-hidden flex ${hasNotices ? 'flex-col' : 'flex-col sm:flex-row sm:items-center lg:col-span-4'}`}>
               <div className="px-4 py-2.5 flex items-center gap-2 flex-shrink-0" style={{borderBottom: hasNotices ? '1px solid rgba(255,255,255,0.04)' : 'none'}}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--g-text-mid)" strokeWidth="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
                 <h2 className="font-heading text-sm font-medium text-slate-300">Noticeboard</h2>
@@ -1245,7 +1229,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
 
             return (
               <div className="rounded-xl overflow-hidden glass-dark">
-                <div className="glass-header hdr-green px-4 py-2.5">
+                <div className="glass-header px-4 py-2.5">
                   <div className="flex items-center justify-between">
                     <div>
                       <h2 className="font-heading text-base font-medium text-slate-200">Routine Capacity</h2>
@@ -1405,7 +1389,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                       card's accent colour without making the whole header
                       garish. */}
                   <div style={{height:3,background:accentBar,borderTopLeftRadius:12,borderTopRightRadius:12}} />
-                  <div className="glass-header hdr-pink px-4 py-2.5">
+                  <div className="glass-header px-4 py-2.5">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2.5 min-w-0">
                         {/* Drag handle — only visible on hover, only for editors */}

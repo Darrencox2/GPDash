@@ -16,9 +16,9 @@
 // don't know they're talking to Postgres.
 
 import { Suspense, lazy, Component } from 'react';
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { DAYS, getWeekStart, getActiveWeekStart, getCurrentDay, generateBuddyAllocations, getDefaultData, DEFAULT_SETTINGS, guessGroupFromRole, titleCaseName, toLocalIso, computeDayStatus, logEvent } from '@/lib/data';
+import { DAYS, getActiveWeekStart, getCurrentDay, generateBuddyAllocations, DEFAULT_SETTINGS, guessGroupFromRole, titleCaseName, toLocalIso, computeDayStatus, logEvent } from '@/lib/data';
 import { predictDemand } from '@/lib/demandPredictor';
 import { sweepWindDowns } from '@/lib/status-transitions';
 import { regenerateCoverWindow, coverInputsFingerprint } from '@/lib/cover-regen';
@@ -222,7 +222,7 @@ function normalizeDataStatic(d) {
 
 export default function DashboardRoot({ initialData = null, initialPracticeId = null, serverTimings = null, sectionStatuses = null, practiceManagementPath = null }) {
   return (
-    <Suspense fallback={<div className="min-h-screen flex items-center justify-center" style={{ background: '#f1f5f9' }}>Loading...</div>}>
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center" style={{ background: 'var(--app-bg)', color: 'var(--g-text-mid)' }}>Loading...</div>}>
       <ToastProvider>
         <DashboardContent
           initialData={initialData}
@@ -400,7 +400,6 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
   const [huddleMessages, setHuddleMessages] = useState(() =>
     Array.isArray(initialData?.huddleMessages) ? initialData.huddleMessages : []
   );
-  const huddleLoadedRef = useRef(false);
   const lastSentCsvRef = useRef(initialData?.huddleCsvData || null);  // tracks the last CSV reference we sent to the server, for save-time bandwidth optimisation
   // Optimistic-lock token for structural saves. Seeded from the server render,
   // refreshed by every load and every save. null means "unknown", which the
@@ -1106,10 +1105,10 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
 
   // Loading state
   if (loading && !data) {
-    return <div className="min-h-screen flex items-center justify-center" style={{ background: '#f1f5f9' }}><PageSkeleton /></div>;
+    return <div className="min-h-screen flex items-center justify-center" style={{ background: 'var(--app-bg)', color: 'var(--g-text-mid)' }}><PageSkeleton /></div>;
   }
   if (!data) {
-    return <div className="min-h-screen flex items-center justify-center" style={{ background: '#0f172a', color: 'var(--g-text-mid)', fontSize: 14 }}>No data loaded.</div>;
+    return <div className="min-h-screen flex items-center justify-center" style={{ background: 'var(--app-bg)', color: 'var(--g-text-mid)', fontSize: 14 }}>No data loaded.</div>;
   }
 
   const helpers = { ensureArray, getDateKey, getDateKeyForDay, getTodayKey, isPastDate, isToday, isClosedDay, getClosedReason, toggleClosedDay, hasPlannedAbsence, getPlannedAbsenceReason, getPresentClinicians, getAbsentClinicians, getDayOffClinicians, getClinicianStatus, togglePresence, getCurrentAllocations, getClinicianById, getWeekAbsences, syncTeamNet, toggleRotaDay, removeClinician, updateClinicianField, dataVersion, setDataVersion, setData, reloadData };

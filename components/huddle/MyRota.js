@@ -210,7 +210,6 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
       let dutyDoc = null;
       if (dd) {
         const matchedDD = clinicians.find(c => matchesStaffMember(dd.name, c));
-        const dutyInList = allClinicians.find(c => matchesStaffMember(c.name, matchedDD || { name: dd.name }));
         if (matchedDD) {
           dutyDoc = { name: matchedDD.name, initials: matchedDD.initials, title: matchedDD.title, group: matchedDD.group, location: dd.location };
         }
@@ -367,18 +366,7 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
     const dayLabel = isToday ? 'Today' : isTomorrow ? 'Tomorrow' : `Next: ${date.toLocaleDateString('en-GB', { weekday: 'long' })}`;
     const dateStr = date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
-    const groupBg = (group) => group === 'gp' ? '#3b82f6' : group === 'nursing' ? '#10b981' : '#a855f7';
 
-    const PersonRow = ({ icon, label, person }) => {
-      if (!person) return null;
-      return (
-        <div className="flex items-center gap-2 text-sm">
-          <span className="w-6 flex-shrink-0 text-slate-400 text-sm font-semibold uppercase tracking-wider">{label}</span>
-          <span className="w-6 h-6 rounded-md flex items-center justify-center text-sm font-bold text-white flex-shrink-0" style={{fontFamily:"var(--font-heading)",background:groupBg(person.group)}}>{person.initials}</span>
-          <span className="text-slate-300 flex-1 truncate">{person.title ? `${person.title} ${person.name.split(',')[0]}` : person.name.split(',')[0]}</span>
-        </div>
-      );
-    };
 
     const Session = ({ label, sess }) => {
       const myLocCol = sess.myLoc ? siteCol(sess.myLoc) : null;
@@ -671,7 +659,6 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
                   // Site colour stripe (AM on top half, PM on bottom half if different)
                   const amStripe = dd?.amLoc ? siteCol(dd.amLoc) : null;
                   const pmStripe = dd?.pmLoc ? siteCol(dd.pmLoc) : null;
-                  const sameSite = amStripe === pmStripe;
 
                   return (
                     <div key={di} style={{borderBottom: di < 4 ? '1px solid var(--g-divider)' : 'none', background: isExpanded ? 'rgba(16,185,129,0.04)' : (isWorking ? 'var(--g-surface-2)' : 'var(--g-panel)'), opacity: isPast ? 0.4 : 1}}>

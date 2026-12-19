@@ -89,7 +89,7 @@ export default function AccountSettings({ data }) {
   if (!v4.userId) {
     return (
       <div className="space-y-4">
-        <h1 className="text-xl font-bold text-ink-max" style={{fontFamily:"var(--font-heading)"}}>Account</h1>
+        <h1 className="page-title">Account</h1>
         <div className="card p-5">
           <p className="text-sm text-slate-400">Account settings are not available in legacy mode.</p>
         </div>
@@ -100,7 +100,7 @@ export default function AccountSettings({ data }) {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-bold text-ink-max" style={{fontFamily:"var(--font-heading)"}}>Account</h1>
+        <h1 className="page-title">Account</h1>
         <p className="text-sm text-slate-400 mt-1">Settings for your sign-in, your linked clinician record, and personal preferences.</p>
       </div>
 
@@ -117,8 +117,8 @@ export default function AccountSettings({ data }) {
           <Row label="User ID"><span className="font-mono text-xs">{v4.userId}</span></Row>
         </div>
         <div className="mt-4 flex gap-2 flex-wrap">
-          <a href="/v4/reset-password" className="px-3 py-1.5 text-sm rounded-md bg-slate-100 hover:bg-slate-200 text-slate-400">Change password</a>
-          <button onClick={signOut} disabled={signOutBusy} className="px-3 py-1.5 text-sm rounded-md bg-red-600 text-white hover:bg-red-700 disabled:opacity-50">{signOutBusy ? 'Signing out…' : 'Sign out'}</button>
+          <a href="/v4/reset-password" className="px-3 py-1.5 text-sm font-medium rounded-md hover:brightness-110" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>Change password</a>
+          <button onClick={signOut} disabled={signOutBusy} className="px-3 py-1.5 text-sm font-medium rounded-md hover:brightness-110 disabled:opacity-50" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>{signOutBusy ? 'Signing out…' : 'Sign out'}</button>
         </div>
       </div>
 
@@ -175,7 +175,7 @@ export default function AccountSettings({ data }) {
               <button
                 onClick={() => setNonClinical(true)}
                 disabled={nonClinicalBusy}
-                className="px-3 py-1.5 text-sm rounded-md bg-white border border-slate-200 text-slate-400 hover:bg-slate-50 disabled:opacity-50"
+                className="px-3 py-1.5 text-sm font-medium rounded-md hover:brightness-110 disabled:opacity-50" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}
               >
                 {nonClinicalBusy ? '…' : "I'm not a clinician here"}
               </button>
@@ -194,7 +194,7 @@ export default function AccountSettings({ data }) {
           {canEditPracticeData(data) && (
             <a href={`/v4/practice/${v4.practiceSlug || practiceId}`} className="px-3 py-1.5 text-sm rounded-md bg-slate-100 hover:bg-slate-200 text-slate-400">Manage practice (members, invites)</a>
           )}
-          <a href="/v4/dashboard" className="px-3 py-1.5 text-sm rounded-md bg-slate-100 hover:bg-slate-200 text-slate-400">Switch practice</a>
+          <a href="/v4/dashboard" className="px-3 py-1.5 text-sm font-medium rounded-md hover:brightness-110" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>Switch practice</a>
         </div>
       </div>
 
@@ -223,7 +223,6 @@ export default function AccountSettings({ data }) {
 // click the destructive button.
 // ─────────────────────────────────────────────────────────────────────────
 function DataAndPrivacy({ userEmail }) {
-  const router = useRouter();
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState('');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -335,9 +334,9 @@ function DataAndPrivacy({ userEmail }) {
               disabled={exportBusy}
               className="px-3 py-1.5 rounded-md text-xs font-medium transition-colors disabled:opacity-50"
               style={{
-                background: '#0e7490',
-                color: 'var(--g-text-max)',
-                border: 'none',
+                background: 'var(--g-tile)',
+                color: 'var(--g-text-hi)',
+                border: '1px solid var(--g-border-2)',
               }}
             >
               {exportBusy ? 'Preparing…' : 'Download JSON'}
@@ -352,7 +351,7 @@ function DataAndPrivacy({ userEmail }) {
           {/* Delete */}
           <div
             className="flex items-start justify-between gap-3 py-3 mt-3"
-            style={{ borderTop: '1px solid #e2e8f0' }}
+            style={{ borderTop: '1px solid var(--g-divider)' }}
           >
             <div className="flex-1">
               <div className="text-sm font-medium text-red-700">Delete my account</div>
@@ -366,9 +365,9 @@ function DataAndPrivacy({ userEmail }) {
               onClick={openDeleteModal}
               className="px-3 py-1.5 rounded-md text-xs font-medium transition-colors"
               style={{
-                background: 'white',
-                color: '#b91c1c',
-                border: '1px solid #fecaca',
+                background: 'transparent',
+                color: 'var(--c-red-2)',
+                border: '1px solid var(--st-short-bd)',
               }}
             >
               Delete account…
@@ -459,7 +458,7 @@ function DataAndPrivacy({ userEmail }) {
 
             <div
               className="px-5 py-3 flex items-center justify-end gap-2"
-              style={{ borderTop: '1px solid #e2e8f0', background: '#f8fafc', borderBottomLeftRadius: '0.75rem', borderBottomRightRadius: '0.75rem' }}
+              style={{ borderTop: '1px solid var(--g-divider)', background: 'var(--g-tile)', borderBottomLeftRadius: '0.75rem', borderBottomRightRadius: '0.75rem' }}
             >
               <button
                 onClick={() => setShowDeleteModal(false)}
@@ -500,12 +499,12 @@ function RoleBadge({ data }) {
   const label = roleLabel(data);
   // Colour by role: cyan = platform admin, emerald = owner, amber = admin, slate = user
   const palette = isPlatformAdmin(data)
-    ? { bg: '#cffafe', fg: '#0e7490', border: '#67e8f9' }
+    ? { bg: 'transparent', fg: 'var(--c-cyan)', border: 'var(--g-border-2)' }
     : isOwner(data)
-    ? { bg: '#d1fae5', fg: '#065f46', border: '#6ee7b7' }
+    ? { bg: 'var(--st-ok-bg)', fg: 'var(--st-ok-fg)', border: 'var(--st-ok-bd)' }
     : isAdmin(data)
-    ? { bg: '#fef3c7', fg: '#92400e', border: '#fcd34d' }
-    : { bg: '#f1f5f9', fg: '#475569', border: '#cbd5e1' };
+    ? { bg: 'var(--st-tight-bg)', fg: 'var(--st-tight-fg)', border: 'var(--st-tight-bd)' }
+    : { bg: 'var(--st-none-bg)', fg: 'var(--st-none-fg)', border: 'var(--st-none-bd)' };
   return (
     <span style={{
       display: 'inline-block',

@@ -4,18 +4,6 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { useToast, Skeleton, confirmDialog } from '@/components/ui';
 
-const STATUS_META = {
-  open: { label: 'Open', bg: 'rgba(96,165,250,0.15)', tx: 'var(--c-blue)' },
-  in_progress: { label: 'In progress', bg: 'rgba(251,191,36,0.15)', tx: 'var(--c-amber)' },
-  done: { label: 'Done', bg: 'rgba(16,185,129,0.15)', tx: 'var(--c-mint)' },
-  cancelled: { label: 'Cancelled', bg: 'rgba(148,163,184,0.15)', tx: 'var(--g-text-mid)' },
-};
-const PRIORITY_META = {
-  high: { label: 'High', tx: 'var(--c-red)' },
-  normal: { label: 'Normal', tx: 'var(--g-text-mid)' },
-  low: { label: 'Low', tx: 'var(--g-text-mid)' },
-};
-const NEXT_STATUS = { open: 'in_progress', in_progress: 'done', done: 'open', cancelled: 'open' };
 
 function fmtDate(iso) {
   if (!iso) return null;

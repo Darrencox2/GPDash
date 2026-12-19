@@ -491,7 +491,7 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
     <div>
       {/* ── Header ── */}
       <div className="flex items-center gap-3 flex-wrap mb-3">
-        <h1 style={{ fontFamily: 'var(--font-heading)', fontSize: 22, fontWeight: 600, color: 'var(--g-text-hi)', lineHeight: 1.2, marginRight: 'auto' }}>Week in review</h1>
+        <h1 className="page-title" style={{ marginRight: 'auto' }}>Week in review</h1>
         <div className="flex items-center gap-1">
           <button onClick={() => setOffset((o) => o - 1)} style={S.navBtn} aria-label="Previous week">&#8249;</button>
           <button onClick={() => setOffset(1)} style={{ ...S.navBtn, fontSize: 11, fontWeight: 600, background: offset === 1 ? 'var(--accent-soft)' : S.navBtn.background, color: offset === 1 ? 'var(--accent-text)' : S.navBtn.color }}>Next week</button>

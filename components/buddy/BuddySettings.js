@@ -1,7 +1,6 @@
 'use client';
 import { useState } from 'react';
 import { calculateHistoricalTargets } from '@/lib/huddle';
-import { getDefaultData } from '@/lib/data';
 import { Button, confirmDialog, PageHeader } from '@/components/ui';
 import AuditLog from '@/components/AuditLog';
 import { onKeyActivate } from '@/lib/a11y';

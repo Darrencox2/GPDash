@@ -30,7 +30,7 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
-import { guessGroupFromRole, buddyDefaultsForRole, allRoles, canonicaliseRole } from '@/lib/data';
+import { guessGroupFromRole, buddyDefaultsForRole, allRoles } from '@/lib/data';
 import QuickRoleWizard from './QuickRoleWizard';
 import ClinicianTour from './ClinicianTour';
 import WorkingDaysGrid from './WorkingDaysGrid';

@@ -2,7 +2,7 @@
 import { confirmDialog, promptDialog } from '@/components/ui';
 import { useState, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { DAYS, getWeekStart, getActiveWeekStart, addWeeks, formatWeekRange, formatDate, getCurrentDay, generateBuddyAllocations, groupAllocationsByCovering, DEFAULT_SETTINGS, toLocalIso, toHuddleDateStr, matchesStaffMember, computeDayStatus, logEvent, findCoveringAbsence, isCpdOn, getScheduledSessions } from '@/lib/data';
+import { DAYS, getActiveWeekStart, addWeeks, formatWeekRange, formatDate, getCurrentDay, generateBuddyAllocations, groupAllocationsByCovering, DEFAULT_SETTINGS, toHuddleDateStr, matchesStaffMember, computeDayStatus, logEvent, findCoveringAbsence, isCpdOn, getScheduledSessions } from '@/lib/data';
 import { getCliniciansForDate, parseHuddleDateStr, getSlotRowsForClinicianDate } from '@/lib/huddle';
 import { getEffectivePattern, patternDayLabel } from '@/lib/session-patterns';
 import { STATUS_TRANSITIONS, applyTransition, undoTransition, adjustTransition, getWindDownAlerts } from '@/lib/status-transitions';
@@ -156,35 +156,6 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
   })();
   const hasCsvMismatches = csvMismatches.presentNoCSV.size > 0 || csvMismatches.absentHasCSV.size > 0;
 
-  const getDiagnostic = (c) => {
-    const status = getClinicianStatus(c.id, selectedDay);
-    const dateKey = getDateKey();
-    const lines = [`${c.name} (${c.initials})`, `Status: ${status}`, `Role: ${c.role}`];
-    if (hasPlannedAbsence(c.id, dateKey)) lines.push(`Planned: ${getPlannedAbsenceReason(c.id, dateKey)}`);
-    if (c.longTermAbsent) lines.push('Long-term absent');
-    // Upgrade hint: if the live status is "absent" but the clinician
-    // isn't scheduled on this day AND has no planned absence today,
-    // it's the day-off-adjacent-to-leave upgrade firing. Explain why
-    // so the user doesn't wonder "why is my Wednesday day-off person
-    // showing as red absent?" The upgrade fires when the immediately
-    // previous OR next working day has a planned absence — usually a
-    // multi-day leave block that incidentally spans their day off.
-    if (status === 'absent' && !hasPlannedAbsence(c.id, dateKey)) {
-      const dayRota = data?.weeklyRota?.[selectedDay] || [];
-      const isScheduled = (Array.isArray(dayRota) ? dayRota : Object.values(dayRota)).includes(c.id);
-      if (!isScheduled) {
-        lines.push('⚠ Flagged for cover (day off adjacent to leave)');
-      }
-    }
-    const isOverridden = overriddenIds.has(c.id);
-    const csvNoSession = csvMismatches.presentNoCSV.has(c.id);
-    const csvHasSession = csvMismatches.absentHasCSV.has(c.id);
-    const hasOverride = currentAlloc?.hasOverride;
-    if (csvNoSession) lines.push('⚠ EMIS: No sessions found');
-    if (csvHasSession) lines.push('⚠ EMIS: Has sessions booked');
-    if (isOverridden && hasOverride) lines.push('⚠ Manual override active');
-    return lines.join('\n');
-  };
 
   // ─── Plain-English "why this status" for the hover tooltip ───────────
   // Mirrors the decision path in computeDayStatus so the explanation is
@@ -623,7 +594,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
       {/* ═══ HEADER ═══ */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold" style={{fontFamily:"var(--font-heading)", color:'var(--g-pill-text)'}}>Buddy Cover</h1>
+          <h1 className="page-title">Buddy Cover</h1>
           {(() => {
             // The board is generated FROM this sync, and a fortnight-old one
             // rendered identically to a fresh one — a stale sync silently
@@ -721,9 +692,9 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
         {/* Arrows used to sit at the board's far corners, a full width
             apart from the date they change. Grouped now, snap-back beside. */}
         <div className="flex items-center justify-center gap-2.5 px-4 py-2.5 relative" style={{background:'var(--g-panel-2)',borderBottom:'1px solid var(--g-tile)'}}>
-          <button aria-label="Previous week" onClick={() => setSelectedWeek(addWeeks(selectedWeek, -1))} className="px-2.5 py-1 rounded-lg text-sm text-ink-max/80 hover:text-white hover:bg-white/10 shrink-0" style={{border:'1px solid var(--g-label-faint)'}}>◀</button>
+          <button aria-label="Previous week" onClick={() => setSelectedWeek(addWeeks(selectedWeek, -1))} className="inline-flex items-center justify-center rounded-lg hover:bg-white/10 shrink-0" style={{width:30,height:30,border:'1px solid var(--g-border-2)',color:'var(--g-text-mid)'}}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
           <div className="text-sm font-semibold text-ink-max shrink-0" style={{width:190,textAlign:'center'}}>{formatWeekRange(selectedWeek)}</div>
-          <button aria-label="Next week" onClick={() => setSelectedWeek(addWeeks(selectedWeek, 1))} className="px-2.5 py-1 rounded-lg text-sm text-ink-max/80 hover:text-white hover:bg-white/10 shrink-0" style={{border:'1px solid var(--g-label-faint)'}}>▶</button>
+          <button aria-label="Next week" onClick={() => setSelectedWeek(addWeeks(selectedWeek, 1))} className="inline-flex items-center justify-center rounded-lg hover:bg-white/10 shrink-0" style={{width:30,height:30,border:'1px solid var(--g-border-2)',color:'var(--g-text-mid)'}}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
           {/* The arrows must not move. They used to shift sideways as the
               "This week" link appeared and the date text changed width, so a
               second click landed somewhere else - clicking three times to skip

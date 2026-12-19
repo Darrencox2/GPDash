@@ -15,12 +15,6 @@ const OUTCOME_META = {
 const STATUSES = ['scheduled', 'in_progress', 'minuted', 'cancelled'];
 const STATUS_LABEL = { scheduled: 'Scheduled', in_progress: 'In progress', minuted: 'Minuted', cancelled: 'Cancelled' };
 
-const ACTION_STATUS_META = {
-  open: { label: 'Open', bg: 'rgba(96,165,250,0.15)', tx: 'var(--c-blue)' },
-  in_progress: { label: 'In progress', bg: 'rgba(251,191,36,0.15)', tx: 'var(--c-amber)' },
-  done: { label: 'Done', bg: 'rgba(16,185,129,0.15)', tx: 'var(--c-mint)' },
-  cancelled: { label: 'Cancelled', bg: 'rgba(148,163,184,0.15)', tx: 'var(--g-text-mid)' },
-};
 
 const inputStyle = {
   width: '100%', padding: '8px 11px', borderRadius: 'var(--r-md)', fontSize: 14,

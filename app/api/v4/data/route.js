@@ -11,7 +11,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { createClient } from '@/utils/supabase/server';
-import { loadPracticeData, loadBuddyAllocations, adaptToV3Shape, syncDailyOverrides, dailyOverridesFromRows } from '@/lib/v4-data';
+import { loadPracticeData, adaptToV3Shape, syncDailyOverrides, dailyOverridesFromRows } from '@/lib/v4-data';
 import { requireUuid } from '@/lib/api-helpers';
 import { trimHuddleWindow } from '@/lib/huddle-trim';
 

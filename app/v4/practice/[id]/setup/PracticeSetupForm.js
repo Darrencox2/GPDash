@@ -159,12 +159,6 @@ export default function PracticeSetupForm({ practiceId, practiceSlug, initial })
     await saveField('list size', 'list_size', n);
   }
 
-  async function saveName(value) {
-    const trimmed = (value || '').trim();
-    if (!trimmed) return;
-    setName(trimmed);
-    await saveField('practice name', 'name', trimmed);
-  }
 
   // Apply NHS practice details to the form fields. One click = name + ODS +
   // list size (if available) all at once. User can still edit any of them

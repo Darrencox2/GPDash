@@ -92,7 +92,6 @@
     --text-1: var(--g-text-hi);
     --text-2: var(--g-text-hi);
     --text-3: var(--g-text-mid);
-    --text-4: var(--g-text-faint);
     --accent: #6366f1;
     --accent-2: #818cf8;
     --accent-soft: rgba(99,102,241,0.18);
@@ -106,7 +105,7 @@
        In-app cyan keeps its separate informational role and is untouched.
        --meta replaces #64748b for small print: that was 3.5:1 on our dark
        cards, under the 4.5:1 WCAG AA floor for text below 24px. */
-    --link: #34d399; --link-hover: #6ee7b7; --meta: #94a3b8;
+    --link: #34d399; --meta: #94a3b8;
     /* Duty doctor purple — one vocabulary for the whole app. Hardcoded in
        five places before this, which is why duty vanished in light mode:
        #c4b5fd on a pale purple tint is 1.6:1. */
@@ -116,11 +115,8 @@
     --ev-join: #34d399; --ev-return: #6ee7b7; --ev-leave: #fca5a5;
     --ev-away: #fbbf24; --ev-change: #a5b4fc;
     --c-blue: #93c5fd; --c-indigo: #818cf8; --c-purple: #d8b4fe; --c-pink: #f9a8d4;
-    --sidebar-bg: linear-gradient(to bottom, #0f172a, #0f172a, #1e293b);
-    --sidebar-border: rgba(255,255,255,0.05);
-    --sidebar-divider: #1e293b;
-    --card-shadow: 0 1px 0 rgba(255,255,255,0.04) inset, 0 10px 30px -18px rgba(0,0,0,0.8);
-    --header-bg: #182236;
+    --card-shadow: 0 1px 2px rgba(0,0,0,0.25);
+    --header-bg: #151d2e;
     /* Reusable "on-glass" tones for widgets — flip in light below. */
     --g-tile: #1b2538; --g-tile-2: #182236; --g-tile-3: #1b2538;
     /* Card fill + strong border: used by Meetings/IngestTokens. Previously
@@ -154,8 +150,8 @@
     --c-cyan-2: #a5f3fc; --accent-pale: #a5b4fc;
     /* Sidebar inks. Deliberately theme-INDEPENDENT: the rail stays dark in
        both themes, so it must not read the flipping text tokens. */
-    --sb-bg: linear-gradient(to bottom, #0f172a, #0f172a, #1e293b);
-    --sb-border: rgba(255,255,255,0.05); --sb-divider: #1e293b;
+    --sb-bg: #0c1322;
+    --sb-border: rgba(255,255,255,0.07); --sb-divider: #1e293b;
     --sb-text-hi: #e2e8f0; --sb-text-mid: #94a3b8; --sb-text-faint: #8494ab;
     --sb-tile: #1b2538; --sb-accent: #6366f1;
     --sb-accent-soft: rgba(99,102,241,0.18); --sb-accent-text: #c7d2fe;
@@ -227,14 +223,9 @@
        #b45309 is 5.02:1 and is the same hue one step down. */
     --state-short: #c92020; --state-tight: #a04d08; --state-ok: #0f7a52; --state-over: #2563eb;
     --c-blue: #1d4ed8; --c-indigo: #4338ca; --c-purple: #7c3aed; --c-pink: #be185d;
-    --card-shadow: 0 1px 2px rgba(15,23,42,0.05), 0 10px 24px -14px rgba(15,23,42,0.28);
+    --card-shadow: 0 1px 2px rgba(15,23,42,0.06);
     /* Neutral: the hue arrives from the hdr-* classes at 12%, not from here. */
-    --header-bg: #f5f7fa;
-    /* Kept for anything still reading the old names; the rail itself now
-       uses the theme-independent --sb-* set. */
-    --sidebar-bg: var(--sb-bg);
-    --sidebar-border: var(--sb-border);
-    --sidebar-divider: var(--sb-divider);
+    --header-bg: #ffffff;
     --g-tile: #f5f7fa; --g-tile-2: #eef1f6; --g-tile-3: #f5f7fa;
     --g-card: #ffffff; --g-border-strong: rgba(15,23,42,0.35);
     --g-border: rgba(15,23,42,0.09); --g-border-2: rgba(15,23,42,0.14); --g-divider: #d7dde8;
@@ -251,7 +242,7 @@
     --g-nodata: #e4e8f0; --g-ink: #e9edf4; --g-ink-2: #eef1f6; --g-track: #d7dde8; --g-pill-text: #131a26;
     --g-line: rgba(15,23,42,0.16); --g-marker: rgba(15,23,42,0.55);
     --g-surface: #eef1f6; --g-surface-2: #ffffff; --g-field: #ffffff;
-    --link: #4338ca; --link-hover: #3730a3; --meta: #5c6577;
+    --link: #4338ca; --meta: #5c6577;
     --duty-bg: rgba(124,58,237,0.09); --duty-bd: rgba(124,58,237,0.32); --duty-fg: #6d28d9;
     --ev-join: #047857; --ev-return: #0f766e; --ev-leave: #b91c1c;
     --ev-away: #8a5406; --ev-change: #4338ca;
@@ -259,19 +250,10 @@
 }
 
 @layer components {
-  .card { @apply bg-white rounded-xl shadow-sm border border-slate-200/80; }
-  /* Glass design system — Option B (radial highlight + brighter top edge)
-   *
-   * Goal: feel like an actual glass pane, not a flat dark block. Layers
-   * a radial highlight at the top-left corner over a vertical gradient,
-   * frosts the page background through the surface with backdrop-filter,
-   * and uses an asymmetric border (top edge brighter than sides) so the
-   * eye reads it as a light source rather than a drawn outline.
-   *
-   * The radial highlight is achieved via stacked CSS backgrounds rather
-   * than ::before pseudo-elements — safer because it doesn't require
-   * adding `position: relative` and `overflow: hidden` to every consumer.
-   */
+  .card { background: var(--g-card); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--card-shadow); }
+  /* Surfaces. A card is a solid step lighter than the page, with one
+     hairline edge. Headers are the card surface with a hairline under them:
+     colour on a page is reserved for the four capacity states. */
   .glass {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -287,42 +269,17 @@
   }
   .btn-primary { @apply bg-slate-900 text-white font-medium py-2 px-4 rounded-lg text-sm hover:bg-slate-800 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-slate-500 focus:ring-offset-1 disabled:opacity-40 disabled:cursor-not-allowed; }
   .btn-secondary { @apply bg-white text-slate-700 border border-slate-200 font-medium py-1.5 px-3 rounded-lg text-sm hover:bg-slate-50 hover:border-slate-300 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-1; }
-  .btn-success { @apply bg-emerald-600 text-white font-medium py-1.5 px-3 rounded-lg text-sm hover:bg-emerald-700 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:ring-offset-1; }
-  .day-pill { @apply px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-medium text-slate-600 text-sm transition-all duration-150 hover:border-slate-400 hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-1; }
-  .day-pill.active { @apply bg-slate-900 text-white border-slate-900 shadow-sm; }
-  .toggle-btn { @apply w-10 h-5 rounded-full relative transition-colors duration-150 cursor-pointer; }
-  .toggle-btn::after { content: ''; @apply absolute w-4 h-4 rounded-full bg-white top-0.5 transition-all duration-150 shadow-sm; }
-  .toggle-btn.on { @apply bg-emerald-600; }
-  .toggle-btn.on::after { @apply left-5; }
-  .toggle-btn.off { @apply bg-red-500; }
-  .toggle-btn.off::after { @apply left-0.5; }
-  .toggle-btn.dayoff { @apply bg-purple-500; }
-  .toggle-btn.dayoff::after { @apply left-0.5; }
-  .clinician-card { @apply p-3 rounded-lg border transition-all duration-150 min-h-[72px]; }
-  .clinician-card.present { @apply border-emerald-200 bg-emerald-50; }
-  .clinician-card.absent { @apply border-red-200 bg-red-50; }
-  .clinician-card.dayoff { @apply border-purple-200 bg-purple-50; }
-  .clinician-card.non-coverer { @apply border-slate-200 bg-slate-50; }
   .initials-badge { @apply inline-flex items-center justify-center w-9 h-9 rounded-full text-xs font-semibold; }
   .initials-badge.present { @apply bg-emerald-200 text-emerald-800; }
   .initials-badge.absent { @apply bg-red-200 text-red-800; }
   .initials-badge.dayoff { @apply bg-purple-200 text-purple-800; }
   .initials-badge.non-coverer { @apply bg-slate-200 text-slate-500; }
   .initials-badge.neutral { @apply bg-slate-100 text-slate-700; }
-  .status-tag { @apply text-xs font-medium px-1.5 py-0.5 rounded-md; }
-  .status-tag.present { @apply bg-emerald-100 text-emerald-700; }
-  .status-tag.absent { @apply bg-red-100 text-red-700; }
-  .status-tag.dayoff { @apply bg-purple-100 text-purple-700; }
-  .status-tag.non-coverer { @apply bg-slate-100 text-slate-500; }
 
   @keyframes slide-up { from { transform: translateY(16px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
   .animate-slide-up { animation: slide-up 0.25s ease-out; }
   @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
   .animate-in { animation: fade-in 0.2s ease-out; }
-  @keyframes tooltip-in { from { opacity: 0; } to { opacity: 1; } }
-  .animate-fade-in { animation: tooltip-in 0.25s ease-in; }
-  @keyframes progress-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(400%); } }
-  .animate-progress { animation: progress-slide 1.2s ease-in-out infinite; }
   @keyframes slide-in-right { from { transform: translateX(100%); } to { transform: translateX(0); } }
   .animate-slide-in-right { animation: slide-in-right 0.2s ease-out; }
   /* Skip link. Visible only once focused, so it costs nothing on screen and
@@ -337,8 +294,7 @@
   .skip-link:focus { top: 8px; outline: 2px solid var(--sb-accent); outline-offset: 2px; }
 
   /* Reduced motion. Every keyframe above, the transition-all on each nav row
-     and person card, and the gauge sweep all ran unconditionally - and
-     .animate-progress is an infinite loop. For a motion-sensitive user every
+     and person card, and the gauge sweep all ran unconditionally. For a motion-sensitive user every
      navigation was a page-wide slide. Animations collapse to a single frame
      rather than being removed, so anything that depends on an animation
      ending still gets its event. */
@@ -351,20 +307,10 @@
     }
   }
 
-  .drop-zone { @apply border-2 border-dashed border-slate-300 rounded-xl transition-all duration-200; }
-  .drop-zone.active { @apply border-teal-400 bg-teal-50/50; }
 
-  /* Glass design system — duplicates of the @layer-components definitions
-   * above for use without @apply. Same look, different selector context.
-   * Option B (radial highlight + brighter top edge). */
   .glass-dark {
     background: var(--surface);
     border: 1px solid var(--border);
-    box-shadow: var(--card-shadow);
-  }
-  .glass-panel {
-    background: var(--surface-2);
-    border: 1px solid var(--border-2);
     box-shadow: var(--card-shadow);
   }
 
@@ -394,7 +340,14 @@
   /* Small structural labels (WK 1, DUTY DOCTOR, AM/PM): the body face in
      small caps, not mono. */
   .label-caps { font-family: 'DM Sans', system-ui, sans-serif; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
-  .font-heading { font-family: 'Outfit', sans-serif; }
+  .font-heading { font-family: 'Outfit', sans-serif; letter-spacing: -0.005em; }
+  /* The one page title and its one-line description. Every section opens
+     with these, so the app has a single top-left corner. */
+  .page-title { font-family: 'Outfit', sans-serif; font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; color: var(--g-text-hi); margin: 0; }
+  .page-sub { font-size: 14px; line-height: 1.5; color: var(--g-text-mid); margin: 4px 0 0; max-width: 720px; }
+  /* Outfit is loaded up to 600. Anything asking for more would be a
+     synthesised bold, so headings stop at the heaviest real cut. */
+  h1, h2, h3, .font-heading { font-synthesis: none; }
   /* Brightest ink. text-white is correct on a saturated fill in either theme,
      but as a heading colour it was pure white on a white card in light. This
      is white in dark, exactly as before, and the darkest ink in light. */
@@ -484,60 +437,6 @@
   [data-theme="light"] .text-red-600     { color: var(--c-red-2) !important; }
   [data-theme="light"] .text-blue-600    { color: var(--c-blue-2) !important; }
 
-  /* Coloured transparent header windows — each a single flat translucent
-     colour (no gradients); applied per panel so headers vary in colour like
-     the translucent panes in the inspiration. Light theme only; in dark the
-     hue classes do nothing and headers keep their neutral tone. */
-  /* Colour-glass panes: each card is a translucent pane of its hue, lit like
-     glass — a light highlight in the top corner, a deeper pool of colour in
-     the opposite corner, a faint sheen on the header band, and a soft glow in
-     the same colour. The hue is set per panel (--h) from the header class;
-     the rest is one shared treatment. Light theme only; dark unchanged. */
-  [data-theme="light"] .glass:has(.glass-header.hdr-violet), [data-theme="light"] .glass-dark:has(.glass-header.hdr-violet) { --h: 124,58,237; }
-  [data-theme="light"] .glass:has(.glass-header.hdr-blue),   [data-theme="light"] .glass-dark:has(.glass-header.hdr-blue)   { --h: 37,99,235; }
-  [data-theme="light"] .glass:has(.glass-header.hdr-cyan),   [data-theme="light"] .glass-dark:has(.glass-header.hdr-cyan)   { --h: 6,182,212; }
-  [data-theme="light"] .glass:has(.glass-header.hdr-teal),   [data-theme="light"] .glass-dark:has(.glass-header.hdr-teal)   { --h: 13,148,136; }
-  [data-theme="light"] .glass:has(.glass-header.hdr-green),  [data-theme="light"] .glass-dark:has(.glass-header.hdr-green)  { --h: 5,150,105; }
-  [data-theme="light"] .glass:has(.glass-header.hdr-amber),  [data-theme="light"] .glass-dark:has(.glass-header.hdr-amber)  { --h: 245,158,11; }
-  [data-theme="light"] .glass:has(.glass-header.hdr-pink),   [data-theme="light"] .glass-dark:has(.glass-header.hdr-pink)   { --h: 219,39,119; }
-  /* Clear: the card is white and stays white. The hue lives on the header
-     band at 12%, flat, with a hairline of the same hue under it - the same
-     job the 18% fading band does in dark, at the strength a light ground
-     needs. The 52% band, the two radial gradients and the coloured glow are
-     gone: that treatment was nearly three times louder than its dark
-     counterpart, which is why the two themes never read as one design. */
-  [data-theme="light"] .glass:has(.glass-header[class*="hdr-"]),
-  [data-theme="light"] .glass-dark:has(.glass-header[class*="hdr-"]) {
-    background: var(--g-card);
-    border-color: rgba(var(--h),0.20);
-  }
-  [data-theme="light"] .glass-header[class*="hdr-"] {
-    background: rgba(var(--h),0.12);
-    border-bottom-color: rgba(var(--h),0.22);
-  }
-  /* Dark gets the same fingerprint, quietly: the hue lives on the header
-     band only, fading to nothing across it, so the body of the card stays
-     ink and the heading stays white. 18% of a mid-saturation hue over
-     #182236 keeps white text above 10:1; amber and pink are held lower
-     because those hues also mean warning and danger elsewhere. */
-  [data-theme="dark"] .glass-header.hdr-violet { background: linear-gradient(90deg, rgba(139,92,246,0.20), rgba(139,92,246,0.04) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-blue   { background: linear-gradient(90deg, rgba(59,130,246,0.20), rgba(59,130,246,0.04) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-cyan   { background: linear-gradient(90deg, rgba(6,182,212,0.18), rgba(6,182,212,0.04) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-teal   { background: linear-gradient(90deg, rgba(20,184,166,0.18), rgba(20,184,166,0.04) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-green  { background: linear-gradient(90deg, rgba(16,185,129,0.18), rgba(16,185,129,0.04) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-amber  { background: linear-gradient(90deg, rgba(245,158,11,0.14), rgba(245,158,11,0.03) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-pink   { background: linear-gradient(90deg, rgba(236,72,153,0.13), rgba(236,72,153,0.03) 70%, #182236); }
-  [data-theme="dark"] .panefx-violet { background: radial-gradient(120% 90% at 0% 0%, rgba(139,92,246,0.14), rgba(139,92,246,0) 55%), #151d2e; }
-  [data-theme="dark"] .panefx-blue   { background: radial-gradient(120% 90% at 0% 0%, rgba(59,130,246,0.14), rgba(59,130,246,0) 55%), #151d2e; }
-  [data-theme="dark"] .panefx-cyan   { background: radial-gradient(120% 90% at 0% 0%, rgba(6,182,212,0.12), rgba(6,182,212,0) 55%), #151d2e; }
-  /* Headerless hero/gauge panes — same lit colour-glass treatment, hue set directly. */
-  [data-theme="light"] .panefx-violet { --h: 124,58,237; }
-  [data-theme="light"] .panefx-blue   { --h: 37,99,235; }
-  [data-theme="light"] .panefx-cyan   { --h: 6,182,212; }
-  [data-theme="light"] .panefx-violet, [data-theme="light"] .panefx-blue, [data-theme="light"] .panefx-cyan {
-    background: linear-gradient(rgba(var(--h),0.06), rgba(var(--h),0.06)), var(--g-card);
-    border-color: rgba(var(--h),0.20);
-  }
 
 
 /* Buddy Cover runs dense; ease the site zoom off a touch on desktop for this

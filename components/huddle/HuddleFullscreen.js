@@ -10,13 +10,6 @@ const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct'
 // "Add card" button or the empty-state how-to. Previously this defaulted
 // to Minor Illness + Physiotherapy which are Winscombe-specific examples.
 const DEFAULT_CAPACITY_CARDS = [];
-const DEMAND_COLOURS = {
-  low: { bg: '#10b98122', text: '#34d399', label: 'LOW DEMAND' },
-  normal: { bg: '#3b82f622', text: '#60a5fa', label: 'NORMAL' },
-  high: { bg: '#f59e0b22', text: '#fbbf24', label: 'HIGH DEMAND' },
-  'very-high': { bg: '#ef444422', text: '#f87171', label: 'VERY HIGH' },
-  closed: { bg: '#64748b22', text: '#94a3b8', label: 'CLOSED' },
-};
 const MSG_COLOURS = [
   { bg: '#fef3c7', text: '#92400e' },
   { bg: '#dbeafe', text: '#1e40af' },
@@ -361,15 +354,6 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
   const availAm = (capacity?.am?.total||0) + (capacity?.am?.embargoed||0), bookedAm = capacity?.am?.booked||0;
   const urgentPm = (capacity?.pm?.total||0) + (capacity?.pm?.embargoed||0) + (capacity?.pm?.booked||0);
   const availPm = (capacity?.pm?.total||0) + (capacity?.pm?.embargoed||0), bookedPm = capacity?.pm?.booked||0;
-  const mergedClinicians = useMemo(() => {
-    if (!capacity) return [];
-    const m = {};
-    [...(capacity.am?.byClinician || []), ...(capacity.pm?.byClinician || [])].forEach(c => {
-      if (!m[c.name]) m[c.name] = { name: c.name, available: 0, embargoed: 0, booked: 0 };
-      m[c.name].available += c.available || 0; m[c.name].embargoed += c.embargoed || 0; m[c.name].booked += c.booked || 0;
-    });
-    return Object.values(m).sort((a, b) => (b.available + b.embargoed + b.booked) - (a.available + a.embargoed + a.booked));
-  }, [capacity]);
   const todayDayName = dayName;
   const expectedAm = hs.expectedCapacity?.[todayDayName]?.am || 0;
   const expectedPm = hs.expectedCapacity?.[todayDayName]?.pm || 0;
@@ -395,9 +379,7 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
 
   // ── Demand derived ────────────────────────────────────────────
   const t = demandData?.today;
-  const dc = t ? (DEMAND_COLOURS[t.demandLevel]||DEMAND_COLOURS.normal) : DEMAND_COLOURS.normal;
   const dowIdx = today.getDay()>0&&today.getDay()<6?(today.getDay()+6)%7:0;
-  const monthIdx = today.getMonth();
   // "Typical day this month" = baseline + dow effect + month effect, derived
   // from the same per-practice prediction shown above. Earlier this used the
   // raw module-level BASELINE/DOW_EFFECTS/MONTH_EFFECTS constants which are
@@ -412,7 +394,6 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
     return Math.round(b + d + m);
   })();
   const vsPct = t&&typicalDayMonth>0?Math.round(((t.predicted-typicalDayMonth)/typicalDayMonth)*100):0;
-  const rangePct = t?(t.confidence.high>t.confidence.low?((t.predicted-t.confidence.low)/(t.confidence.high-t.confidence.low))*100:50):50;
   const tw = demandData?.today?.weather;
   const topFactors = useMemo(() => { if(!t?.factors) return []; const f=t.factors, list=[]; if(f.dayOfWeek) list.push({label:f.dayOfWeek.day,effect:f.dayOfWeek.effect,desc:'day of week'}); if(f.month) list.push({label:MONTH_SHORT[f.month.month-1],effect:f.month.effect,desc:'seasonal'}); if(f.trend) list.push({label:'Trend',effect:f.trend.effect,desc:'growth'}); if(f.weather) list.push({label:`${Math.round(f.weather.actualTemp)}°C`,effect:f.weather.tempEffect,desc:'temperature'}); if(f.endOfMonth) list.push({label:`${today.getDate()}th`,effect:f.endOfMonth,desc:'end of month'}); if(f.firstDayBack) list.push({label:'1st back',effect:f.firstDayBack,desc:'after bank hol'}); if(f.schoolHoliday) list.push({label:'School hol',effect:f.schoolHoliday,desc:'holidays'}); if(f.firstWeekBack) list.push({label:'Term starts',effect:f.firstWeekBack,desc:'first week back'}); if(f.shortWeek) list.push({label:`${f.shortWeek.workingDays}d week`,effect:f.shortWeek.effect,desc:'short week'}); list.sort((a,b)=>Math.abs(b.effect)-Math.abs(a.effect)); return list.slice(0,5); }, [t, today]);
 
@@ -425,15 +406,12 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
   const urgentTotal = urgentAm + urgentPm;
   const needed = Math.round(predicted * convRate);
   const coverage = needed > 0 ? Math.round((urgentTotal / needed) * 100) : 100;
-  const shortfall = needed > urgentTotal ? needed - urgentTotal : 0;
   let verdict, verdictText, arcColour;
   if (coverage >= greenPct) { verdict = 'Comfortable'; verdictText = '#34d399'; arcColour = '#10b981'; }
   else if (coverage >= amberPct) { verdict = 'Tight day'; verdictText = '#fbbf24'; arcColour = '#f59e0b'; }
   else { verdict = 'Stretched'; verdictText = '#f87171'; arcColour = '#ef4444'; }
-  const arcPct = Math.min(coverage, 120) / 120;
 
   // ── Components ────────────────────────────────────────────────
-  const ROLE_BG = {'GP Partner':'bg-blue-50 border-blue-200','Associate Partner':'bg-blue-50 border-blue-200','Salaried GP':'bg-indigo-50 border-indigo-200','Locum':'bg-purple-50 border-purple-200','GP Registrar':'bg-rose-50 border-rose-200','Medical Student':'bg-rose-50 border-rose-200','ANP':'bg-emerald-50 border-emerald-200','Paramedic Practitioner':'bg-amber-50 border-amber-200','Pharmacist':'bg-cyan-50 border-cyan-200','Physiotherapist':'bg-cyan-50 border-cyan-200','Practice Nurse':'bg-teal-50 border-teal-200','Nurse Associate':'bg-teal-50 border-teal-200','HCA':'bg-lime-50 border-lime-200'};
   const roleColMap = { gp: '#3b82f6', nursing: '#10b981', allied: '#a855f7' };
   const PersonCard = ({ person, delay, reason, location }) => {
     const isAbsent = !!reason;
@@ -475,9 +453,9 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
       `}</style>
 
       {/* Header — vh-scaled */}
-      <div className="flex items-center flex-shrink-0" style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }} style={{ padding: 'clamp(11px, 1.5vh, 32px) clamp(16px, 2vw, 32px)' }}>
+      <div className="flex items-center flex-shrink-0" style={{ borderBottom: "1px solid rgba(255,255,255,0.06)", padding: 'clamp(11px, 1.5vh, 32px) clamp(16px, 2vw, 32px)' }}>
         <div className="flex items-center flex-1" style={{ gap: 'clamp(11px, 1.5vw, 20px)' }}>
-          <div className="text-center" style={{background:C.tile,border:"1px solid rgba(255,255,255,0.06)"}} style={{ borderRadius: 'clamp(11px, 1vh, 12px)', padding: 'clamp(11px, 0.8vh, 12px) clamp(11px, 1.5vw, 24px)' }}>
+          <div className="text-center" style={{ background:C.tile,border:"1px solid rgba(255,255,255,0.06)", borderRadius: 'clamp(11px, 1vh, 12px)', padding: 'clamp(11px, 0.8vh, 12px) clamp(11px, 1.5vw, 24px)' }}>
             <div className="font-extrabold text-white leading-none" style={{ fontSize: 'clamp(20px, 5vh, 64px)' }}>{today.getDate()}</div>
             <div className="text-slate-400 uppercase" style={{ fontSize: 'clamp(11px, 1.2vh, 14px)' }}>{MONTH_SHORT[today.getMonth()]}</div>
           </div>
@@ -640,7 +618,6 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
             {[{label:'Morning',slots:urgentAm,avail:availAm,booked:bookedAm,target:expectedAm,band:amBand,data:capacity?.am,session:'am'},
               {label:'Afternoon',slots:urgentPm,avail:availPm,booked:bookedPm,target:expectedPm,band:pmBand,data:capacity?.pm,session:'pm'}
             ].map((s,si) => {
-              const isShort = s.band.colour === '#ef4444' || s.band.colour === '#f59e0b';
               const scale = Math.max(s.slots, s.target, 1);
               const fillPct = (s.slots / scale) * 100;
               const markerPct = (s.target / scale) * 100;
@@ -674,8 +651,6 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
                   : allCliniciansList
                 ).slice().sort((a, b) => (b.avail || 0) - (a.avail || 0) || (b.total || 0) - (a.total || 0));
 
-              const dutyLocCol = dutyDisplay?.location ? siteCol(dutyDisplay.location) : null;
-              const dutyLocLetter = dutyDisplay?.location ? dutyDisplay.location.charAt(0) : '';
               return (
                 <div key={si} className="flex-1 flex flex-col overflow-auto" style={{borderLeft:si===1?'1px solid rgba(255,255,255,0.04)':undefined}}>
                   <div style={{background:C.panelHead,padding:'clamp(11px,0.6vh,11px) clamp(11px,0.8vw,14px)',borderBottom:'1px solid rgba(255,255,255,0.04)'}}>

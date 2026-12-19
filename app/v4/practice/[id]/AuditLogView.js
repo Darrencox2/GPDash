@@ -5,7 +5,7 @@
 // Filter chips + simple list. The legacy components/AuditLog.js reads from
 // the v3 in-memory blob and doesn't apply here.
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { createClient } from '@/utils/supabase/client';
 
 const supabase = createClient();

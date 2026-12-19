@@ -128,7 +128,6 @@ export default function RoomDashboard({ data, saveData, huddleData, toast }) {
   // Allocation — always recompute for today, use history only for past dates
   const historyKey = `${dateStr}-${session}-${selectedSiteId}`;
   const overrideKey = `${dateStr}-${session}`;
-  const siteOverrides = ra.dailyOverrides?.[selectedSiteId]?.[overrideKey];
 
   const allocation = useMemo(() => {
     if (!selectedSite || isBH) return { assignments: {}, conflicts: [], flags: [] };

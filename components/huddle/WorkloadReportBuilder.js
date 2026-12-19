@@ -351,9 +351,9 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
     const card = (key, accent, onClick, body, extra) => (
       <div key={key} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={onClick}
         className="group relative rounded-xl p-4 pr-8 cursor-pointer flex flex-col transition-transform hover:-translate-y-0.5"
-        style={{ background: 'var(--g-panel-2)', border: '1px solid var(--g-tile)', borderLeft: `3px solid ${accent.bar}`, minHeight: 84 }}
-        onMouseEnter={e => { e.currentTarget.style.borderColor = accent.ring; e.currentTarget.style.borderLeftColor = accent.bar; }}
-        onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--g-tile)'; e.currentTarget.style.borderLeftColor = accent.bar; }}>
+        style={{ background: 'var(--g-panel-2)', border: '1px solid var(--g-border-2)', minHeight: 84 }}
+        onMouseEnter={e => { e.currentTarget.style.borderColor = accent.ring; }}
+        onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--g-border-2)'; }}>
         {body}{extra}
       </div>
     );
@@ -422,8 +422,7 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
           return (
             <div key={g.group}>
               <div className="flex items-center gap-2 mb-3 flex-wrap">
-                <span className="rounded-full" style={{ width: 4, height: 15, background: accent.bar }} />
-                <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: accent.head }}>{g.group}</h2>
+                <h2 className="font-heading" style={{ fontSize: 16, fontWeight: 600, color: 'var(--g-text-hi)' }}>{g.group}</h2>
                 <span className="text-xs text-slate-400">{g.blurb}</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
