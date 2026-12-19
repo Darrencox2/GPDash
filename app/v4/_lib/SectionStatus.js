@@ -102,7 +102,6 @@ export function DashboardCompletenessStrip({ statuses, practicePath }) {
     { key: 'team',       tab: 'users',       ...statuses.team },
   ];
 
-  const doneCount = items.filter(i => i.state === 'done').length;
   const todoCount = items.filter(i => i.state === 'todo').length;
 
   // Hide the strip once nothing needs attention (all required sections

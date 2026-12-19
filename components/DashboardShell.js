@@ -19,7 +19,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import Sidebar from '@/components/Sidebar';
-import { canEditPracticeData, isPlatformAdmin } from '@/lib/permissions';
+import { isPlatformAdmin } from '@/lib/permissions';
 
 export default function DashboardShell({ shellData, activeSection, children }) {
   const router = useRouter();
@@ -32,12 +32,7 @@ export default function DashboardShell({ shellData, activeSection, children }) {
   // When sidebar items are clicked, navigate to the dashboard at that section
   const onNavigate = (itemId) => {
     if (!practiceSlug) return;
-    if (itemId === 'changelog' || itemId === 'account') {
-      // These are dashboard-internal sections — go to dashboard with section param
-      router.push(`/p/${practiceSlug}?section=${itemId}`);
-    } else {
-      router.push(`/p/${practiceSlug}?section=${itemId}`);
-    }
+    router.push(`/p/${practiceSlug}?section=${itemId}`);
   };
 
   const signOut = async () => {

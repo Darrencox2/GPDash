@@ -15,7 +15,6 @@ export default function ListSizeBackfill() {
 
   // Initial status check on mount
   useEffect(() => {
-    let cancelled = false;
     (async () => {
       try {
         // Just call once with limit=0 to get status — no, the endpoint runs

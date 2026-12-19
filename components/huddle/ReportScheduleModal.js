@@ -18,7 +18,7 @@
 // be reordered. Existing schedules are all listed, so the natural move —
 // "add this report to the Monday email I already have" — is one click.
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { renderReportEmail } from '@/lib/report-email';
 import {

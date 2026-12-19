@@ -55,7 +55,7 @@ const VB = {
   good:  { bg:'#047857', text:'#fff', fg:'var(--c-mint)' },
   tight: { bg:'#b45309', text:'#fff', fg:'var(--c-amber)' },
   short: { bg:'#dc2626', text:'#fff', fg:'var(--c-red)', deficit: true },
-  none:  { bg:'var(--g-text-faint)', text:'var(--g-text-mid)', fg:'var(--meta)' },
+  none:  { bg:'var(--g-nodata)', text:'var(--g-text-mid)', fg:'var(--meta)' },
 };
 function vBand(s,t) { if(t<=0)return VB.none; const p=(s/t)*100; return p>=120?VB.over:p>=90?VB.good:p>=80?VB.tight:VB.short; }
 
@@ -277,8 +277,6 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
   // drilling from a flagged-day list into the detail of one of those days.
   const pickDay = (isoKey) => setSelectedDay(isoKey);
   const closeDay = () => setSelectedDay(null);
-  const pickMarker = (id) => setSelectedMarker(id);
-  const closeMarker = () => setSelectedMarker(null);
   const toggleDay = (isoKey) => setSelectedDay(prev => prev === isoKey ? null : isoKey);
   const toggleMarker = (id) => setSelectedMarker(prev => prev === id ? null : id);
   // Refs used by the click-outside-to-close handler. The drawer closes
@@ -482,7 +480,6 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
     return opts;
   }, [data?._v4?.demandSettings, data?._v4?.practiceAdminDistrict, data?._v4?.practiceListSize]);
 
-  const COLS = '60px repeat(5, 1fr) 56px 56px';
 
   const weeks = useMemo(() => {
     if (!huddleData) return [];
@@ -595,14 +592,6 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
 
   if(!huddleData)return<div className="rounded-xl" style={{background:"var(--g-panel-2)",border:"1px solid var(--g-border)"}}><EmptyState icon="📈" title="Upload appointment report" description="Upload a CSV on the Today page first." /></div>;
 
-  const DutyPill = ({doc,colour,bgTint,borderCol}) => {
-    if(!doc) return null;
-    const m = teamClin.find(tc=>matchesStaffMember(doc.name,tc));
-    return <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg mb-3" style={{background:`${colour}15`,border:`1px solid ${colour}30`}}>
-      <svg width="11" height="11" viewBox="0 0 24 24" fill={colour} stroke="none"><path d="M12 2L15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2z"/></svg>
-      <span className="text-[11px] font-semibold" style={{color:colour}}>{m?.name||doc.name} (duty)</span>
-    </div>;
-  };
 
   return (
     <div className="-m-4 lg:-m-6 min-h-screen" style={{background:'linear-gradient(135deg, var(--g-ink) 0%, var(--g-ink-2) 50%, var(--g-ink) 100%)'}}>
@@ -625,7 +614,7 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" style={{stroke:'var(--g-text-mid)'}} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
             {/* h1, not a span: this is the page heading a screen reader
                 announces on arrival. Classes unchanged, so nothing moves. */}
-            <h1 className="text-base font-semibold font-heading" style={{color:'var(--g-text-hi)'}}>Capacity planning</h1>
+            <h1 className="page-title" style={{fontSize:18}}>Capacity planning</h1>
             <span className="text-xs text-slate-400 ml-2">{capView === 'week' ? 'Week detail' : '6-week forward view'}</span>
             <div className="ml-auto flex items-center gap-2 relative">
               {sites.length > 0 && capView !== 'week' && (

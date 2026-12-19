@@ -1,5 +1,4 @@
 import { createServerClient } from '@supabase/ssr';
-import { cookies } from 'next/headers';
 
 // Server-side Supabase client.
 // Used in: API routes, server components, server actions.

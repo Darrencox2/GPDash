@@ -73,7 +73,7 @@ export default function RoutineWaitTime({ data, huddleData, routineOverrides }) 
 
   return (
     <div className="rounded-xl overflow-hidden glass">
-      <div className="px-4 py-2.5 glass-header hdr-blue">
+      <div className="px-4 py-2.5 glass-header">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-heading text-base font-medium text-slate-200">Routine GP wait times</h2>

@@ -39,7 +39,7 @@ export default function Changelog() {
     <div className="max-w-3xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="font-heading text-xl font-semibold text-slate-900">Changelog</h1>
+          <h1 className="page-title">Changelog</h1>
           <p className="text-sm text-slate-400 mt-0.5">What's new in GPDash</p>
         </div>
         <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-medium">Current: {APP_VERSION}</span>

@@ -25,10 +25,10 @@ function GridIcon({ size = 32 }) {
 
 export default function GPDashLogo({ size = 'sidebar', className = '' }) {
   if (size === 'sidebar-collapsed') return <GridIcon size={36} />;
-  const iconSize = size === 'large' ? 56 : 53;
-  const fontSize = size === 'large' ? 26 : 24;
+  const iconSize = size === 'large' ? 56 : 36;
+  const fontSize = size === 'large' ? 26 : 19;
   return (
-    <div className={`flex items-center gap-3 ${className}`}>
+    <div className={`flex items-center ${size === 'large' ? 'gap-3' : 'gap-2.5'} ${className}`}>
       <GridIcon size={iconSize} />
       <div className="flex items-baseline" style={{lineHeight:1}}>
         <span style={{fontFamily:"var(--font-mono)",fontSize,fontWeight:400,color:'#10b981',opacity:0.4}}>{'['}</span>

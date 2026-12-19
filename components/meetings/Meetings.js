@@ -93,7 +93,7 @@ export default function Meetings({ data }) {
     <div style={{ padding: 24, maxWidth: 920, margin: '0 auto' }}>
       <div className="flex items-start justify-between gap-4 mb-1">
         <div>
-          <h1 style={{ fontFamily: 'var(--font-heading)', fontSize: 26, fontWeight: 600, color: 'var(--g-text-hi)', margin: 0 }}>
+          <h1 className="page-title">
             Meetings
           </h1>
           <p className="text-body-sm text-mid mt-1">

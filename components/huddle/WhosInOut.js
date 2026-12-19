@@ -7,22 +7,8 @@ import { canEditPracticeData } from '@/lib/permissions';
 import { createClient } from '@/utils/supabase/client';
 import { ClinicianDayPanel } from './HuddleShared';
 import SidePanel from './SidePanel';
-import { onKeyActivate, badgeColors } from '@/lib/a11y';
+import { badgeColors } from '@/lib/a11y';
 
-const ROLE_COLOURS = {
-  'GP Partner': 'bg-blue-50 border-blue-200 text-blue-800',
-  'Associate Partner': 'bg-blue-50 border-blue-200 text-blue-800',
-  'Salaried GP': 'bg-indigo-50 border-indigo-200 text-indigo-800',
-  'Locum': 'bg-purple-50 border-purple-200 text-purple-800',
-  'ANP': 'bg-emerald-50 border-emerald-200 text-emerald-800',
-  'Paramedic Practitioner': 'bg-amber-50 border-amber-200 text-amber-800',
-  'GP Registrar': 'bg-rose-50 border-rose-200 text-rose-800',
-  'Pharmacist': 'bg-cyan-50 border-cyan-200 text-cyan-800',
-  'Practice Nurse': 'bg-teal-50 border-teal-200 text-teal-800',
-  'Nurse Associate': 'bg-teal-50 border-teal-200 text-teal-800',
-  'HCA': 'bg-lime-50 border-lime-200 text-lime-800',
-  'Medical Student': 'bg-rose-50 border-rose-200 text-rose-800',
-};
 
 function PersonCard({ person, status, reason, onClick, onHide, onMarkOffToday, location, sessionLoc, getSiteCol }) {
   const isAbsent = status === 'absent';
@@ -415,7 +401,7 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
 
   return (
     <div className="rounded-xl overflow-hidden glass">
-      <div className="glass-header hdr-violet px-4 py-2.5">
+      <div className="glass-header px-4 py-2.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <h2 className="font-heading text-base font-medium text-slate-200">{isViewingToday ? "Who's in today" : `Who's in — ${vd.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`}</h2>
@@ -424,7 +410,7 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
                 bottom of the card, after the entire staff list — you had to
                 scroll past the thing you could not read to learn how to
                 read it. Site colours stay in the footer. */}
-            <span className="text-xs hidden sm:inline" style={{ color: 'var(--meta)', fontFamily: "var(--font-mono)" }}>left = AM · right = PM</span>
+            <span className="text-xs hidden sm:inline" style={{ color: 'var(--meta)' }}>left is AM, right is PM</span>
           </div>
           <button onClick={() => setShowSettings(true)}
             className="glass-cog w-8 h-8 rounded-lg flex items-center justify-center"
@@ -475,7 +461,7 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
           <div>
             <button onClick={() => setShowAbsent(!showAbsent)}
               className="flex items-center gap-2 w-full text-left py-1 group">
-              <span className={`text-sm text-slate-400 transition-transform ${showAbsent ? 'rotate-90' : ''}`}>▶</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={`text-slate-400 transition-transform ${showAbsent ? 'rotate-90' : ''}`}><path d="M9 18l6-6-6-6"/></svg>
               <div className="flex items-center gap-3 text-sm text-slate-400">
                 {categories.leaveAbsent.length > 0 && <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-red-400" />{categories.leaveAbsent.length} absent</span>}
                 {categories.dayOff.length > 0 && <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{background:'#f59e0b'}} />{categories.dayOff.length} day off</span>}

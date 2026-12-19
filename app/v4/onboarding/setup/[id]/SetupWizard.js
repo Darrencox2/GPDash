@@ -50,7 +50,6 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo, createContext, useContext } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
 import BrandHeader from '../../../_lib/BrandHeader';
 import EmisReportCard from '@/components/EmisReportCard';
@@ -58,7 +57,7 @@ import DemandUpload from '@/app/v4/practice/[id]/DemandUpload';
 import QuickSetupTable from '@/app/v4/practice/[id]/QuickSetupTable';
 import { parseHuddleCSV } from '@/lib/huddle';
 import { guessGroupFromRole, buddyDefaultsForRole, canonicaliseRole } from '@/lib/data';
-import { suggestSlotCategoryWithConfidence, suggestSlotCategory, suggestDuty, computeExpectedUrgentFromCsv, isCliniciansReviewed } from '@/lib/setup-suggestions';
+import { suggestSlotCategoryWithConfidence, suggestSlotCategory, computeExpectedUrgentFromCsv, isCliniciansReviewed } from '@/lib/setup-suggestions';
 
 // Steps are declared up here so the progress indicator can render them
 // before the content. `optional: true` means Continue can advance even
@@ -1521,7 +1520,6 @@ function EmisStep({ practiceId, hasClinicians, setHasClinicians, setClinicianCou
   // so a CSV name like "Smith, Jane (Mrs)" doesn't store "Mrs" as the
   // role. Title-like parens are dropped; the user picks a real role
   // later via the Clinicians tab.
-  const TITLE_LIKE = new Set(['mr', 'mrs', 'ms', 'miss', 'mx', 'dr', 'doctor', 'prof', 'professor', 'rev', 'reverend', 'sir', 'dame', 'lord', 'lady']);
 
   const handleFile = async (file) => {
     setError('');

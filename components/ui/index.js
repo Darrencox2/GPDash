@@ -14,7 +14,6 @@ import { createPortal } from 'react-dom';
 import { onKeyActivate } from '@/lib/a11y';
 
 const HEAD = "'Outfit', sans-serif";
-const MONO = "'Space Mono', monospace";
 
 // ─── Toast System ────────────────────────────────────────────────
 const ToastContext = createContext(null);
@@ -104,40 +103,14 @@ export function Card({ children, className = '', padding = true, style, ...props
   );
 }
 
-// Card header band. accent='ink' gives the signature gradient band used
-// on Buddy/Rota cards; coloured accents stay for semantic headers.
-export function CardHeader({ children, className = '', accent, style }) {
-  const accents = {
-    ink:    { background: 'linear-gradient(135deg, var(--g-ink) 0%, var(--g-ink-2) 50%, var(--g-ink) 100%)' },
-    red:    { background: 'linear-gradient(135deg, #dc2626, #b91c1c)', color: '#fff' },
-    blue:   { background: 'linear-gradient(135deg, #2563eb, #4f46e5)', color: '#fff' },
-    amber:  { background: 'linear-gradient(135deg, #f59e0b, #ea580c)', color: '#fff' },
-    purple: { background: 'linear-gradient(135deg, #7c3aed, #6366f1)', color: '#fff' },
-  };
-  return (
-    <div className={`px-4 py-3 ${className}`} style={{ borderBottom: '1px solid var(--g-border)', ...(accents[accent] || {}), ...style }}>
-      {children}
-    </div>
-  );
-}
-
-export function CardTitle({ children, sub }) {
-  return (
-    <div>
-      <div style={{ fontFamily: HEAD, fontSize: 15.5, fontWeight: 600, color: 'var(--g-text-hi)' }}>{children}</div>
-      {sub && <div style={{ fontSize: 13, color: 'var(--g-text-mid)', marginTop: 1 }}>{sub}</div>}
-    </div>
-  );
-}
-
 // ─── Page Header ─────────────────────────────────────────────────
 // The one page-level header: Outfit title, muted subtitle, actions right.
 export function PageHeader({ title, subtitle, actions, children, className = '' }) {
   return (
     <div className={`flex items-start justify-between gap-x-4 gap-y-2 flex-wrap mb-5 ${className}`}>
       <div className="min-w-0">
-        <h1 style={{ fontFamily: HEAD, fontSize: 23, fontWeight: 600, color: 'var(--g-text-hi)', margin: 0, lineHeight: 1.2 }}>{title}</h1>
-        {subtitle && <p style={{ fontSize: 14, color: 'var(--g-text-mid)', margin: '5px 0 0', lineHeight: 1.5, maxWidth: 720 }}>{subtitle}</p>}
+        <h1 className="page-title">{title}</h1>
+        {subtitle && <p className="page-sub">{subtitle}</p>}
       </div>
       {(actions || children) && <div className="flex items-center gap-2 flex-wrap">{actions}{children}</div>}
     </div>
@@ -196,39 +169,6 @@ export function EmptyState({ icon, title, description, action, onAction, actionV
       <div style={{ fontFamily: HEAD, fontSize: compact ? 14.5 : 16.5, fontWeight: 600, color: 'var(--g-text-hi)', marginBottom: 5 }}>{title}</div>
       {description && <p style={{ fontSize: 13, color: 'var(--g-text-mid)', maxWidth: 430, margin: '0 auto', lineHeight: 1.55 }}>{description}</p>}
       {action && <div className="mt-3.5"><Button size="sm" variant={actionVariant} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={onAction}>{action}</Button></div>}
-    </div>
-  );
-}
-
-// ─── Pill Toggle ─────────────────────────────────────────────────
-export function PillToggle({ options, selected, onChange, size = 'sm' }) {
-  const pad = size === 'sm' ? '4px 11px' : '6px 14px';
-  return (
-    <div style={{ display: 'inline-flex', gap: 3, padding: 3, background: 'var(--g-field)', borderRadius: 'var(--r-md)', border: '1px solid var(--g-border)' }}>
-      {options.map(o => {
-        const val = typeof o === 'string' ? o : o.value;
-        const label = typeof o === 'string' ? o : o.label;
-        const on = selected === val;
-        return (
-          <button key={val} onClick={() => onChange(val)} style={{
-            padding: pad, fontSize: size === 'sm' ? 12 : 13, fontWeight: 500, border: 'none', cursor: 'pointer',
-            borderRadius: 'var(--r-sm)', transition: 'all 0.15s',
-            background: on ? 'var(--accent)' : 'transparent', color: on ? '#fff' : 'var(--g-text-mid)',
-          }}>{label}</button>
-        );
-      })}
-    </div>
-  );
-}
-
-// ─── Stat Card ───────────────────────────────────────────────────
-export function StatCard({ label, value, accent, sub }) {
-  const accentColor = { emerald: 'var(--state-ok)', amber: 'var(--state-tight)', red: 'var(--state-short)', blue: 'var(--state-over)', purple: '#8b5cf6', cyan: '#06b6d4' }[accent];
-  return (
-    <div style={{ background: 'var(--g-tile-2)', border: '1px solid var(--g-border)', borderRadius: 'var(--r-md)', padding: '10px 14px' }}>
-      <div style={{ fontSize: 11, color: 'var(--g-label)', textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 600 }}>{label}</div>
-      <div style={{ fontFamily: MONO, fontSize: 19, fontWeight: 700, color: accentColor || 'var(--g-text-hi)', lineHeight: 1.3 }}>{value}</div>
-      {sub && <div className="text-meta text-mid">{sub}</div>}
     </div>
   );
 }
@@ -308,14 +248,6 @@ export function useIsLight() {
     return () => mo.disconnect();
   }, []);
   return light;
-}
-
-// Resolve a CSS custom property to its current concrete value (for
-// canvas drawing). Returns the fallback during SSR.
-export function cssVar(name, fallback = '') {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return fallback;
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
 }
 
 // ─── Confirm Dialog ──────────────────────────────────────────────

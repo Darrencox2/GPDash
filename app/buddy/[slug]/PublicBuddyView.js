@@ -9,7 +9,7 @@
 // thing on v4.
 
 import { useState, useEffect, useMemo } from 'react';
-import { DAYS, groupAllocationsByCovering, toLocalIso, computeDayStatus, isCpdOn } from '@/lib/data';
+import { groupAllocationsByCovering, toLocalIso, computeDayStatus, isCpdOn } from '@/lib/data';
 import { APP_VERSION } from '@/lib/version';
 import { ClosedDayIcon } from '@/components/ui/ClosedDay';
 

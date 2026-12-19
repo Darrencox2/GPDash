@@ -28,19 +28,21 @@ function practiceInitials(name) {
 
 export const NAV_ITEMS = [
   { id: 'huddle-today', section: null, label: 'Today', colour: 'var(--state-ok)',
-    icon: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z' },
+    icon: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z' },
   { id: 'briefing', section: null, label: 'Morning briefing', colour: 'var(--state-tight)',
-    icon: 'M12 3v2M12 19v2M4.2 5.6l1.4 1.4M18.4 17l1.4 1.4M3 12h2M19 12h2M5.6 19.8l1.4-1.4M17 6.4l1.4-1.4M12 8a4 4 0 100 8 4 4 0 000-8z' },
+    icon: 'M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41' },
   { id: 'buddy-cover', section: null, label: 'Buddy cover', colour: 'var(--c-violet)',
-    icon: 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z' },
+    icon: 'M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 3a4 4 0 100 8 4 4 0 000-8zM22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75' },
 
   { id: '_planning', section: 'PLANNING' },
+  // Icons are one family: 24px outlines drawn with a 1.75 stroke, never
+  // filled. Mixing filled and outline paths made half of them render as blobs.
   // Capacity planning has two views. They live here rather than as a toggle
   // on the page: which view you want is a place you go, and the sidebar is
   // where the app says where you are. The children only appear once the
   // branch is open, so the nav stays the same height the rest of the time.
   { id: 'huddle-forward', section: 'PLANNING', label: 'Capacity planning', colour: '#818cf8',
-    icon: 'M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zM5 8V6h14v2H5zm2 4h5v5H7v-5z',
+    icon: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2zM8 14h3v3H8z',
     children: [
       { id: 'huddle-forward', label: 'Monthly' },
       { id: 'huddle-forward-week', label: 'Weekly' },
@@ -52,13 +54,13 @@ export const NAV_ITEMS = [
   { id: 'week-review', section: 'PLANNING', label: 'Week in review', colour: '#2dd4bf',
     icon: 'M9 11l3 3L22 4M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11' },
   { id: 'reporting', section: 'PLANNING', label: 'Reporting', colour: 'var(--c-violet)',
-    icon: 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z' },
+    icon: 'M3 3v16a2 2 0 002 2h16M8 17v-4M13 17V9M18 17V5' },
   { id: 'workforce-planner', section: 'PLANNING', label: 'Workforce planner', colour: 'var(--c-purple-2)',
-    icon: 'M9 11H7v2h2v-2zm4 0h-2v2h2v-2zm4 0h-2v2h2v-2zm2-7h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11z' },
+    icon: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2zM8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01' },
   { id: 'staff-changes', section: 'PLANNING', label: 'Staff changes', colour: '#f472b6',
-    icon: 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h9v-2.5c0-1.48.81-2.61 1.97-3.45A11 11 0 008 13zm11 1l1.5 3H22l-2.5 2 1 3.5L18 20l-2.5 2.5 1-3.5L14 17h2.5L18 14z' },
+    icon: 'M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 3a4 4 0 100 8 4 4 0 000-8zM19 8v6M22 11h-6' },
   { id: 'spend', section: 'PLANNING', label: 'Locum spend', colour: 'var(--c-amber-2)', requires: 'admin',
-    icon: 'M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z' },
+    icon: 'M18 7c0-5.333-8-5.333-8 0M10 7v14M6 21h12M6 13h10' },
   // Rooms hidden from navigation until the module is further developed
   // (2026-06, module + routes remain intact - re-enable by uncommenting):
   // { id: 'room-dashboard', section: 'PLANNING', label: 'Rooms', colour: 'var(--c-cyan)',
@@ -66,7 +68,7 @@ export const NAV_ITEMS = [
 
   { id: '_personal', section: 'PERSONAL' },
   { id: 'huddle-rota', section: 'PERSONAL', label: 'My rota', colour: 'var(--c-blue-2)',
-    icon: 'M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zM5 8V6h14v2H5zm2 4h5v5H7v-5z' },
+    icon: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2zM9 16l2 2 4-4' },
   // The old "Clinicians" entry (id: 'team-members') was removed in
   // v4.14.0 — all clinician editing lives in Practice → Clinicians now,
   // which has the same QuickSetupTable plus the working-days grid and
@@ -80,10 +82,10 @@ export const NAV_ITEMS = [
   // cover defaults), "Practice settings" (members + integrations), etc.
   { id: '_leadership', section: 'LEADERSHIP', requires: 'leadership' },
   { id: 'meetings', section: 'LEADERSHIP', label: 'Meetings', colour: '#f0abfc', requires: 'leadership',
-    icon: 'M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z' },
+    icon: 'M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2zM8 9h8M8 13h5' },
 
   { id: 'practice-settings', section: 'ADMIN', label: 'Practice', colour: 'var(--c-cyan-3)', requires: 'admin', external: true,
-    icon: 'M12 7V3H2v18h20V7H12zM6 19H4v-2h2v2zm0-4H4v-2h2v2zm0-4H4V9h2v2zm0-4H4V5h2v2zm4 12H8v-2h2v2zm0-4H8v-2h2v2zm0-4H8V9h2v2zm0-4H8V5h2v2zm10 12h-8v-2h2v-2h-2v-2h2v-2h-2V9h8v10zm-2-8h-2v2h2v-2zm0 4h-2v2h2v-2z' },
+    icon: 'M6 22V4a2 2 0 012-2h8a2 2 0 012 2v18zM6 12H4a2 2 0 00-2 2v6a2 2 0 002 2h2M18 9h2a2 2 0 012 2v9a2 2 0 01-2 2h-2M10 6h4M10 10h4M10 14h4M10 18h4' },
 ];
 
 export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, setSidebarOpen, data, onNavigate }) {
@@ -235,7 +237,7 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                 // A label, not a rule. The rules were a fourth kind of line on
                 // the page and the eye does not need them to see a gap.
                 return (
-                  <div key={item.id} style={{ fontFamily: 'var(--font-heading)', fontSize: 11, fontWeight: 500, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'var(--sb-text-faint)', padding: '16px 12px 4px' }}>
+                  <div key={item.id} style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--sb-text-faint)', padding: '18px 13px 6px' }}>
                     {item.section}
                   </div>
                 );
@@ -264,7 +266,7 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                     aria-current={isActive ? 'page' : undefined}
                     className="w-full flex justify-center py-2 rounded-lg mb-0.5 transition-colors hover:bg-white/5"
                     style={activeStyle} title={item.label}>
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill={iconInk} style={{opacity: isActive ? 1 : 0.7}}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={iconInk} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{opacity: isActive ? 1 : 0.8}}>
                       <path d={item.icon} />
                     </svg>
                     {item.badge && <div style={{position:'absolute',top:2,right:4,width:6,height:6,borderRadius:'50%',background:'var(--sb-accent)'}} />}
@@ -279,7 +281,7 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                     aria-current={isActive && kids.length === 0 ? 'page' : undefined}
                     className="w-full flex items-center gap-2.5 rounded-lg mb-0.5 transition-colors hover:bg-white/5"
                     style={{...activeStyle, padding: '8px 10px'}}>
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill={iconInk} style={{opacity: isActive ? 1 : 0.7, flexShrink: 0}}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={iconInk} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{opacity: isActive ? 1 : 0.8, flexShrink: 0}}>
                       <path d={item.icon} />
                     </svg>
                     <span style={{fontSize:13, color: isActive ? 'var(--sb-text-hi)' : 'var(--sb-text-mid)', fontWeight: isActive ? 500 : 400}}>{item.label}</span>
@@ -316,9 +318,9 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 4px' }}>
                 <div style={{
                   width: 34, height: 34, borderRadius: 'var(--r-md)', flexShrink: 0,
-                  background: 'linear-gradient(135deg, #0891b2, #0e7490)',
+                  background: 'var(--sb-tile)', border: '1px solid var(--sb-border)',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 12, color: 'var(--g-text-max)', fontWeight: 600, letterSpacing: 0.5, fontFamily: 'var(--font-heading)',
+                  fontSize: 12, color: 'var(--sb-text-hi)', fontWeight: 600, letterSpacing: 0.5, fontFamily: 'var(--font-heading)',
                 }}>{initials}</div>
                 <div className="min-w-0 flex-1">
                   <div style={{ fontSize: 12.5, color: 'var(--sb-text-hi)', fontWeight: 500, lineHeight: 1.25, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }} title={practiceName || ''}>
@@ -365,7 +367,7 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
             </div>
           ) : (
             <div className="px-1.5 py-2 flex flex-col items-center gap-1" style={{ borderTop: '1px solid var(--sb-border)' }}>
-              <div style={{ width: 34, height: 34, borderRadius: 'var(--r-md)', background: 'linear-gradient(135deg, #0891b2, #0e7490)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: 'white', fontWeight: 600, fontFamily: 'var(--font-heading)' }} title={practiceName || ''}>{initials}</div>
+              <div style={{ width: 34, height: 34, borderRadius: 'var(--r-md)', background: 'var(--sb-tile)', border: '1px solid var(--sb-border)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: 'var(--sb-text-hi)', fontWeight: 600, fontFamily: 'var(--font-heading)' }} title={practiceName || ''}>{initials}</div>
               <button onClick={toggleTheme} aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'} className="w-full flex items-center justify-center py-2 rounded-lg transition-colors hover:bg-white/5" style={{ color: 'var(--sb-text-mid)' }} title={theme === 'light' ? 'Switch to dark' : 'Switch to light'}>
                 {theme === 'dark' ? (
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0-6a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0V2a1 1 0 0 1 1-1zm0 18a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0v-1a1 1 0 0 1 1-1zM4.22 4.22a1 1 0 0 1 1.42 0l.7.7a1 1 0 1 1-1.41 1.42l-.71-.71a1 1 0 0 1 0-1.41zm12.73 12.73a1 1 0 0 1 1.41 0l.71.71a1 1 0 1 1-1.41 1.41l-.71-.7a1 1 0 0 1 0-1.42zM1 12a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2H2a1 1 0 0 1-1-1zm18 0a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2h-1a1 1 0 0 1-1-1zM4.22 19.78a1 1 0 0 1 0-1.41l.71-.71a1 1 0 1 1 1.41 1.41l-.7.71a1 1 0 0 1-1.42 0zM16.95 7.05a1 1 0 0 1 0-1.41l.71-.71a1 1 0 1 1 1.41 1.41l-.7.71a1 1 0 0 1-1.42 0z"/></svg>

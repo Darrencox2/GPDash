@@ -35,6 +35,21 @@ import Changelog from '@/components/Changelog';
 import Sidebar from '@/components/Sidebar';
 import CommandPalette from '@/components/CommandPalette';
 
+// The practice is shut at weekends, and Today then says "Practice closed"
+// instead of rendering its panels, so this test used to fail every Saturday
+// and Sunday. On those two days the clock is wound back to the Friday.
+{
+  const Real = Date;
+  const dow = new Real().getDay();
+  const back = dow === 6 ? 1 : dow === 0 ? 2 : 0;
+  if (back) {
+    const shift = back * 86400000;
+    globalThis.Date = class extends Real {
+      constructor(...a) { if (a.length) super(...a); else super(Real.now() - shift); }
+      static now() { return Real.now() - shift; }
+    };
+  }
+}
 const f = buildFixture();
 const noop = () => {};
 const monday = (() => { const m = new Date(); m.setHours(0,0,0,0); m.setDate(m.getDate() - ((m.getDay()+6)%7)); return m; })();

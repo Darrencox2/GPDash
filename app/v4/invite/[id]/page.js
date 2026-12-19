@@ -18,7 +18,6 @@
 // The flow is server-rendered (signed-in state read on the server),
 // with a client component only for the actual Accept action.
 
-import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/server';

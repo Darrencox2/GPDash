@@ -60,7 +60,7 @@ export default function MorningBriefing({ data, huddleData, huddleMessages }) {
         </div>
       )}
       <div className="flex items-baseline gap-3 mb-4 flex-wrap">
-        <h1 style={{ fontFamily: 'var(--font-heading)', fontSize: 24, fontWeight: 600, color: 'var(--g-text-hi)', margin: 0 }}>Morning briefing</h1>
+        <h1 className="page-title">Morning briefing</h1>
         <span className="text-sm" style={{ color: 'var(--meta)' }}>{b.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
         <button onClick={() => window.print()} className="no-print ml-auto px-3 py-1.5 rounded-lg text-sm font-medium" style={{ background: 'var(--accent-soft)', border: '1px solid rgba(99,102,241,0.45)', color: 'var(--accent-text)' }}>
           Print for the huddle

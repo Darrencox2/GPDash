@@ -15,7 +15,7 @@ export default function Loading() {
       }}
     >
       <style>{`@keyframes gpdash-spin { to { transform: rotate(360deg); } }`}</style>
-      <GPDashLogo size="sidebar" />
+      <GPDashLogo size="large" />
       <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: 4, color: '#e2e8f0', fontFamily: "'Outfit', 'DM Sans', sans-serif" }}>
         [GP]DASH
       </div>

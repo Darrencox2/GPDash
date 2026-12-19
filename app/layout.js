@@ -12,6 +12,9 @@ import '@fontsource/outfit/200.css';
 import '@fontsource/outfit/300.css';
 import '@fontsource/outfit/400.css';
 import '@fontsource/outfit/500.css';
+// 600 is what nearly every heading asks for. Without the file the browser
+// faked it by smearing the 500 cut, which is why titles looked heavy and cramped.
+import '@fontsource/outfit/600.css';
 import './globals.css'
 import ImpersonationBanner from '@/components/ImpersonationBanner';
 import { ConfirmHost } from '@/components/ui';

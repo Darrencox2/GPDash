@@ -1,15 +1,12 @@
 'use client';
 import { useState, useMemo } from 'react';
-import { EmptyState } from '@/components/ui';
-import { getHuddleCapacity, getSiteColour, getCliniciansForDate } from '@/lib/huddle';
+import { getHuddleCapacity } from '@/lib/huddle';
 import { matchesStaffMember, toHuddleDateStr } from '@/lib/data';
 
 export default function ClinicianCapacity({ data, huddleData, routineOverrides }) {
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const hs = useMemo(() => data?.huddleSettings || {}, [data?.huddleSettings]);
-  const sites = useMemo(() => data?.roomAllocation?.sites || [], [data?.roomAllocation?.sites]);
-  const siteCol = (name) => getSiteColour(name, sites);
 
   const ensureArray = (val) => { if (!val) return []; if (Array.isArray(val)) return val; return Object.values(val); };
   const clinicians = useMemo(() => ensureArray(data?.clinicians).filter(c => c.status !== 'left' && c.status !== 'administrative'), [data?.clinicians]);
@@ -29,7 +26,6 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
       if (!cap) continue;
 
       const dayName = d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-      const isoKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const weekNum = Math.floor(i / 7);
       const locMap = {};
       try {
@@ -114,8 +110,6 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
   const totalSlots = cd ? cd.total + cd.totalEmb + cd.totalBooked : 0;
   const bookingRate = totalSlots > 0 ? Math.round((cd.totalBooked / totalSlots) * 100) : 0;
   const rank = selected ? comparison.entries.findIndex(e => e.id === selected.id) + 1 : 0;
-  const nextAvail = cd ? cd.nextSlots.filter(s => s.type === 'available').slice(0, 3) : [];
-  const nextEmb = cd ? cd.nextSlots.filter(s => s.type === 'embargoed').slice(0, 3) : [];
   // Derived from cd alone. Keying this on nextAvail/nextEmb would not memoise
   // anything — those are themselves fresh arrays on every render.
   const nextAll = useMemo(() => {
