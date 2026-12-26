@@ -26,6 +26,8 @@ import { ToastProvider, useToast, PageSkeleton, confirmDialog } from '@/componen
 import CommandPalette from '@/components/CommandPalette';
 import { APP_VERSION } from '@/lib/version';
 import { CHANGELOG } from '@/lib/changelog';
+import TeamPeople from '@/components/team/TeamPeople';
+import SectionTabs from '@/components/SectionTabs';
 import Sidebar from '@/components/Sidebar';
 import LinkClinicianSuggest from '@/components/LinkClinicianSuggest';
 import { canEditPracticeData, isPlatformAdmin } from '@/lib/permissions';
@@ -135,7 +137,7 @@ class SectionErrorBoundary extends Component {
 // dependencies. Loading them on demand cuts initial bundle dramatically
 // and means the user doesn't pay for sections they never visit.
 const BuddyDaily = lazy(() => import('@/components/buddy/BuddyDaily'));
-// TeamMembers retired in v4.14.0 — see Practice → Clinicians for the
+// TeamMembers retired in v4.14.0 — see Team → People for the
 // new home. Keeping the file in components/buddy/ for the moment so
 // v3 production (on `main`) still has it; can be removed when that
 // branch catches up.
@@ -159,23 +161,6 @@ const RoomDashboard = lazy(() => import('@/components/room/RoomDashboard'));
 const Changelog = lazy(() => import('@/components/Changelog'));
 const AccountSettings = lazy(() => import('@/components/AccountSettings'));
 const PerfOverlay = lazy(() => import('@/components/PerfOverlay'));
-
-// Soft-redirect from the retired team-members section to the new home.
-// We hit useEffect on mount and then router.replace to the practice
-// settings tab; the component itself just renders a brief "Redirecting…"
-// note in case the user has a slow connection.
-function RedirectToClinicians({ slug }) {
-  const router = useRouter();
-  useEffect(() => {
-    if (!slug) return;
-    router.replace(`/v4/practice/${slug}?tab=clinicians`);
-  }, [slug, router]);
-  return (
-    <div className="card p-12 text-center">
-      <div className="text-sm text-slate-400">Redirecting to Clinicians…</div>
-    </div>
-  );
-}
 
 // Static normalizer — same logic as the in-component one, but pulled to
 // module scope so it can run at state-init time (before the component
@@ -282,6 +267,25 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
   const [reqDate, setReqDate] = useState(null);       // { iso, n }
   const [reqWeek, setReqWeek] = useState(null);       // { n, nonce }
   const [reqRota, setReqRota] = useState(null);       // { initials, n }
+  const [reqWall, setReqWall] = useState(null);       // nonce: open the wall board
+  // Team, People saves through its own endpoint, so the copy of the team
+  // held here goes stale while it is open. Refetch once on the way out.
+  const peopleDirty = useRef(false);
+  const reloadRef = useRef(null);
+  useEffect(() => {
+    if (activeSection !== 'team-people' && peopleDirty.current) { peopleDirty.current = false; reloadRef.current?.(); }
+  }, [activeSection]);
+  // One way to go somewhere, shared by the sidebar, the tabs and the
+  // palette. Two destinations are not sections: the wall board is Today
+  // shown full screen, and practice settings is its own route.
+  const navigate = (id) => {
+    if (id === 'wall-board') { setActiveSection('huddle-today'); setReqWall(Date.now()); return; }
+    if (id === 'practice-settings') { router.push(`/v4/practice/${data?._v4?.practiceSlug || practiceId}`); return; }
+    // People is the editable team list; without edit rights Team opens on
+    // Staff changes instead.
+    if (id === 'team-people' && !canEditPracticeData(data)) { setActiveSection('staff-changes'); return; }
+    setActiveSection(id);
+  };
   const paletteDate = (isoDate) => { setActiveSection('huddle-today'); setReqDate({ iso: isoDate, n: Date.now() }); };
   const paletteWeek = (n) => { setActiveSection('huddle-forward-week'); setReqWeek({ n, nonce: Date.now() }); };
   const paletteClinician = (c) => { setActiveSection('huddle-rota'); setReqRota({ initials: c.initials, n: Date.now() }); };
@@ -309,6 +313,9 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
     if (typeof window === 'undefined') return;
     const section = new URL(window.location.href).searchParams.get('section');
     if (section === 'workload-audit') setActiveSection('reporting');
+    else if (section === 'wall-board') { setActiveSection('huddle-today'); setReqWall(Date.now()); }
+    // Retired ids that still sit in old links and bookmarks.
+    else if (section === 'team-members') setActiveSection('team-people');
     else if (section) setActiveSection(section);
 
     // Remember this practice so launching the app at '/' (home-screen icon)
@@ -1103,6 +1110,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
       return { error: e?.message };
     }
   };
+  reloadRef.current = reloadData;
 
   // Loading state
   if (loading && !data) {
@@ -1120,8 +1128,8 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
   return (
     <div className="min-h-screen flex" style={{ background: 'var(--app-bg)' }}>
       <a href="#main-content" className="skip-link">Skip to content</a>
-      <Sidebar activeSection={activeSection} setActiveSection={setActiveSection} sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} data={data} />
-      <CommandPalette data={data} activeSection={activeSection} onSection={setActiveSection} onDate={paletteDate} onWeek={paletteWeek} onClinician={paletteClinician} />
+      <Sidebar activeSection={activeSection} setActiveSection={navigate} sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} data={data} />
+      <CommandPalette data={data} activeSection={activeSection} onSection={navigate} onDate={paletteDate} onWeek={paletteWeek} onClinician={paletteClinician} />
       <main id="main-content" tabIndex={-1} className="flex-1 min-h-screen min-w-0" style={{ background: 'var(--app-bg)' }}>
         {saveConflict && (
           <div role="alert" className="px-4 py-2.5 text-sm flex items-center gap-3 flex-wrap" style={{ background: 'rgba(220,38,38,0.12)', borderBottom: '1px solid rgba(220,38,38,0.35)', color: 'var(--c-red-2)' }}>
@@ -1196,7 +1204,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
                   {' · '}{needCount} clinician{needCount === 1 ? '' : 's'} need{needCount === 1 ? 's' : ''} a role and initials. Quick setup is one row each, saves automatically.
                 </div>
                 <a
-                  href={`/v4/practice/${slug}?tab=clinicians`}
+                  href={`/p/${slug}?section=team-people`}
                   style={{
                     fontSize: 12, fontWeight: 500, color: 'var(--g-text-max)',
                     background: '#d97706',
@@ -1207,32 +1215,31 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
               </div>
             );
           })()}
+          <SectionTabs activeSection={activeSection} onSelect={navigate} data={data} />
           <Suspense fallback={<div className="text-sm text-slate-400 py-12 text-center">Loading…</div>}>
           {activeSection === 'buddy-cover' && <BuddyDaily data={data} saveData={saveData} password={password} toast={toast} selectedWeek={selectedWeek} setSelectedWeek={setSelectedWeek} selectedDay={selectedDay} setSelectedDay={setSelectedDay} syncStatus={syncStatus} setSyncStatus={setSyncStatus} isGenerating={isGenerating} setIsGenerating={setIsGenerating} helpers={helpers} huddleData={huddleData} setActiveSection={setActiveSection} onRevertChange={revertChange} />}
           {huddleLoading && ['huddle-today','huddle-rota','huddle-forward','huddle-forward-week','week-review','reporting'].includes(activeSection) && <PageSkeleton />}
+          {activeSection === 'team-people' && canEditPracticeData(data) && <TeamPeople data={data} practiceId={data?._v4?.practiceId || practiceId} onChanged={() => { peopleDirty.current = true; }} />}
+          {activeSection === 'team-people' && !canEditPracticeData(data) && <StaffChanges data={data} saveData={saveData} />}
           {activeSection === 'staff-changes' && <StaffChanges data={data} saveData={saveData} />}
           {activeSection === 'briefing' && <MorningBriefing data={data} huddleData={huddleData} huddleMessages={huddleMessages} />}
           {activeSection === 'week-review' && !huddleLoading && <WeekInReview data={data} saveData={saveData} huddleData={huddleData} toast={toast} setActiveSection={setActiveSection} onOpenDate={paletteDate} onOpenWeek={paletteWeek} onOpenClinician={paletteClinician} />}
-          {activeSection === 'huddle-today' && !huddleLoading && <HuddleToday data={data} saveData={saveData} toast={toast} huddleData={huddleData} setHuddleData={setHuddleData} huddleMessages={huddleMessages} setHuddleMessages={setHuddleMessages} setActiveSection={setActiveSection} requestedDate={reqDate} />}
+          {activeSection === 'huddle-today' && !huddleLoading && <HuddleToday data={data} saveData={saveData} toast={toast} huddleData={huddleData} setHuddleData={setHuddleData} huddleMessages={huddleMessages} setHuddleMessages={setHuddleMessages} setActiveSection={setActiveSection} requestedDate={reqDate} requestedWall={reqWall} />}
           {activeSection === 'huddle-rota' && !huddleLoading && <MyRota data={data} saveData={saveData} huddleData={huddleData} setActiveSection={setActiveSection} requestedInitials={reqRota} />}
           {activeSection === 'meetings' && <Meetings data={data} />}
           {isCapacity && !huddleLoading && <HuddleForward data={data} saveData={saveData} huddleData={huddleData} setActiveSection={setActiveSection} view={activeSection === 'huddle-forward-week' ? 'week' : 'month'} requestedWeek={reqWeek} />}
           {activeSection === 'reporting' && !huddleLoading && <WorkloadAudit data={data} huddleData={huddleData} />}
           {activeSection === 'workforce-planner' && <WorkforcePlanner data={data} toast={toast} />}
-          {activeSection === 'spend' && !huddleLoading && <SpendTracker data={data} saveData={saveData} huddleData={huddleData} setActiveSection={setActiveSection} />}
-          {/* team-members section retired in v4.14.0 — Clinicians lives at
-              Practice → Clinicians now. If something still navigates to
-              this section ID (deep links from older URLs, third-party
-              docs), redirect on render rather than 404. */}
-          {activeSection === 'team-members' && (
-            <RedirectToClinicians slug={data?._v4?.practiceSlug} />
+          {activeSection === 'spend' && !canEditPracticeData(data) && (
+            <div role="status" style={{ padding: '24px 20px', background: 'var(--g-card)', border: '1px solid var(--g-border)', borderRadius: 'var(--r-lg)', color: 'var(--g-text-mid)', fontSize: 14 }}>Locum spend is for practice managers. Ask an admin if you need to see it.</div>
           )}
+          {activeSection === 'spend' && canEditPracticeData(data) && !huddleLoading && <SpendTracker data={data} saveData={saveData} huddleData={huddleData} setActiveSection={setActiveSection} />}
           {activeSection === 'team-rota' && <TeamRota data={data} saveData={saveData} helpers={helpers} huddleData={huddleData} />}
           {activeSection === 'settings' && <BuddySettings data={data} saveData={saveData} password={password} syncStatus={syncStatus} setSyncStatus={setSyncStatus} helpers={helpers} huddleData={huddleData} />}
           {activeSection === 'changelog' && <Changelog />}
           {activeSection === 'account' && <AccountSettings data={data} />}
           {activeSection === 'room-settings' && <RoomSettings data={data} saveData={saveData} toast={toast} huddleData={huddleData} />}
-          {activeSection === 'room-dashboard' && <RoomDashboard data={data} saveData={saveData} huddleData={huddleData} toast={toast} />}
+          {activeSection === 'room-dashboard' && <RoomDashboard data={data} saveData={saveData} huddleData={huddleData} toast={toast} setActiveSection={setActiveSection} />}
           </Suspense>
         </div>
         <footer className="mt-8 pb-6">

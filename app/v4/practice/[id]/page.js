@@ -14,7 +14,6 @@ import { createClient } from '@/utils/supabase/server';
 import { resolvePracticeIdentifier } from '@/lib/v4-data';
 import DashboardShell from '@/components/DashboardShell';
 import PracticeTabs from './PracticeTabs';
-import CliniciansTab from './CliniciansTab';
 import BrandHeader from '../../_lib/BrandHeader';
 import PracticeSetupForm from './setup/PracticeSetupForm';
 import InviteForm from './InviteForm';
@@ -39,8 +38,9 @@ import { SectionStatusStripe } from '../../_lib/SectionStatus';
 
 export const dynamic = 'force-dynamic';
 
-export default async function PracticeAdminPage({ params }) {
+export default async function PracticeAdminPage({ params, searchParams }) {
   const { id: identifier } = await params;
+  const query = (await searchParams) || {};
 
   const cookieStore = await cookies();
   const supabase = createClient(cookieStore);
@@ -55,6 +55,12 @@ export default async function PracticeAdminPage({ params }) {
 
   if (identifier !== practice.slug) {
     redirect(`/v4/practice/${practice.slug}`);
+  }
+
+  // The clinician table moved to Team, People on the dashboard. Old links
+  // to this tab (emails, the setup strip, bookmarks) land there instead.
+  if (query.tab === 'clinicians') {
+    redirect(`/p/${practice.slug}?section=team-people${query.grid === 'open' ? '&grid=open' : ''}`);
   }
 
   // ─── All practice-page queries in one parallel batch ────────────────
@@ -227,15 +233,6 @@ export default async function PracticeAdminPage({ params }) {
         />
       </>
     ),
-    // Clinicians is the only tab that uses the full 1200px width — the
-    // Quick Setup data table needs all of it to render its columns
-    // without horizontal scroll on a typical laptop.
-    clinicians: canManage ? (
-      <>
-        {stripeFor('clinicians')}
-        <CliniciansTab practiceId={practiceId} />
-      </>
-    ) : null,
     'buddy-cover': narrow(
       <BuddyCoverSettings
         practiceId={practiceId}

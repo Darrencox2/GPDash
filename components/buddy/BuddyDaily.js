@@ -648,14 +648,14 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           {/* Link to the standing working pattern editor. Lives in
-              Practice → Clinicians → Working days grid since v4.14.0
+              Team → People → Working days grid (was Practice → Clinicians)
               (the in-dashboard team-rota was retired with the rest of
               the sidebar Clinicians page). Deep-links via ?grid=open
               so the modal opens on arrival rather than making the user
               find the button. */}
           {data?._v4?.practiceSlug && (
             <a
-              href={`/v4/practice/${data._v4.practiceSlug}?tab=clinicians&grid=open`}
+              href={`/p/${data._v4.practiceSlug}?section=team-people&grid=open`}
               className="px-3 py-2 rounded-lg text-sm font-medium text-slate-300 flex items-center gap-1.5 transition-colors hover:bg-white/10"
               style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)' }}
               title="Open the standing weekly pattern editor for the buddy-cover team"
@@ -695,7 +695,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
               </p>
               {data?._v4?.practiceSlug && (
                 <a
-                  href={`/v4/practice/${data._v4.practiceSlug}?tab=clinicians&grid=open`}
+                  href={`/p/${data._v4.practiceSlug}?section=team-people&grid=open`}
                   className="inline-flex items-center gap-1.5 mt-3 px-3 py-2 rounded-lg text-sm font-medium text-ink-max transition-colors hover:brightness-110"
                   style={{ background: 'rgba(124,58,237,0.8)', border: '1px solid rgba(124,58,237,0.4)' }}
                 >

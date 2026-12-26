@@ -52,7 +52,7 @@ const CARD_DURATIONS = [
 // ══════════════════════════════════════════════════════════════════
 //  MAIN COMPONENT
 // ══════════════════════════════════════════════════════════════════
-export default function HuddleToday({ data, saveData, toast, huddleData, setHuddleData, huddleMessages, setHuddleMessages, setActiveSection, requestedDate }) {
+export default function HuddleToday({ data, saveData, toast, huddleData, setHuddleData, huddleMessages, setHuddleMessages, setActiveSection, requestedDate, requestedWall }) {
   const canEdit = canEditPracticeData(data);
   const [newMsg, setNewMsg] = useState('');
   const [isDragging, setIsDragging] = useState(false);
@@ -61,6 +61,9 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
   const [showCalendar, setShowCalendar] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [huddleScreen, setHuddleScreen] = useState(null);
+  // The Wall board tab asks for the full-screen board. The value is a nonce,
+  // so asking twice opens it twice.
+  useEffect(() => { if (requestedWall) setIsFullscreen(true); }, [requestedWall]);
 
   // Auto-open screen 2 if ?huddle=2 in URL
   useEffect(() => {
@@ -1481,6 +1484,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
       <NhsBenchmarkRibbon
         odsCode={data?._v4?.practiceOds}
         listSize={data?._v4?.practiceListSize}
+        practiceSlug={data?._v4?.practiceSlug}
       />
 
         </div>

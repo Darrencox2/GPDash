@@ -8,7 +8,7 @@ import { canEditPracticeData } from '@/lib/permissions';
 import { onKeyActivate } from '@/lib/a11y';
 import { ClosedDayInline } from '@/components/ui/ClosedDay';
 
-export default function RoomDashboard({ data, saveData, huddleData, toast }) {
+export default function RoomDashboard({ data, saveData, huddleData, toast, setActiveSection }) {
   const canEdit = canEditPracticeData(data);
   const ra = useMemo(() => data?.roomAllocation || {}, [data?.roomAllocation]);
   const sites = ra.sites || [];
@@ -278,7 +278,7 @@ export default function RoomDashboard({ data, saveData, huddleData, toast }) {
   const hasAnyOverrides = sites.some(s => ra.dailyOverrides?.[s.id]?.[`${dateStr}-${session}`]);
 
   if (sites.length === 0) return (
-    <div className="card p-12 text-center"><div className="text-2xl mb-2">🏥</div><h3 className="text-sm font-semibold text-slate-400 mb-1">Room allocation not configured</h3><p className="text-xs text-slate-400">Set up sites and rooms in Settings → Room Allocation</p></div>
+    <div className="card p-12 text-center"><div className="text-2xl mb-2">🏥</div><h3 className="text-sm font-semibold text-slate-400 mb-1">Room allocation not configured</h3><p className="text-xs text-slate-400">{setActiveSection ? 'Sites and rooms have not been set up yet.' : 'Set up sites and rooms in Settings → Room Allocation'}</p>{setActiveSection && canEditPracticeData(data) && <button type="button" onClick={() => setActiveSection('room-settings')} className="mt-3 px-3 py-1.5 rounded-lg text-xs font-medium" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>Set up rooms</button>}</div>
   );
 
   return (

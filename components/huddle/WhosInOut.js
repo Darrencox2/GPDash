@@ -435,7 +435,7 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
       </div>
 
       <div className="p-3 space-y-3">
-        {/* Unconfirmed staff banner. Link goes to Practice → Clinicians
+        {/* Unconfirmed staff banner. Link goes to Team → People
             (which replaced the old in-dashboard "Clinicians" page in
             v4.14.0). The link is rendered as a real anchor — full page
             navigation rather than in-dashboard section change, since
@@ -446,7 +446,7 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
             <span className="text-sm text-amber-400">{unconfirmedCount} unconfirmed from CSV</span>
             {data?._v4?.practiceSlug && (
               <a
-                href={`/v4/practice/${data._v4.practiceSlug}?tab=clinicians`}
+                href={`/p/${data._v4.practiceSlug}?section=team-people`}
                 className="ml-auto text-sm font-medium text-amber-300 hover:text-amber-100 underline"
               >Review</a>
             )}

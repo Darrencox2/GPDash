@@ -20,7 +20,7 @@ import { createClient } from '@/utils/supabase/client';
 
 const supabase = createClient();
 
-export default function NhsBenchmarkRibbon({ odsCode, listSize }) {
+export default function NhsBenchmarkRibbon({ odsCode, listSize, practiceSlug }) {
   const [state, setState] = useState({ loading: true });
 
   useEffect(() => {
@@ -134,7 +134,7 @@ export default function NhsBenchmarkRibbon({ odsCode, listSize }) {
       <div style={ribbonStyle()}>
         <span className="text-slate-400 text-meta">
           {missingListSize
-            ? <>NHS demand benchmarks need your practice list size. <a href="/v4/practice" style={{ color: 'var(--link)' }}>Set it in Practice &rarr; Details</a>.</>
+            ? <>NHS demand benchmarks need your practice list size. <a href={practiceSlug ? `/v4/practice/${practiceSlug}` : '/v4/dashboard'} style={{ color: 'var(--link)' }}>Set it in Practice &rarr; Details</a>.</>
             : <>NHS demand benchmarks are not available yet for this practice &mdash; the latest published month has no figures in it.</>}
         </span>
       </div>

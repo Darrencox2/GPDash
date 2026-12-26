@@ -116,7 +116,7 @@
     --ev-join: #34d399; --ev-return: #6ee7b7; --ev-leave: #fca5a5;
     --ev-away: #fbbf24; --ev-change: #a5b4fc;
     --c-blue: #93c5fd; --c-indigo: #818cf8; --c-purple: #d8b4fe; --c-pink: #f9a8d4;
-    --sidebar-bg: linear-gradient(to bottom, #0f172a, #0f172a, #1e293b);
+    --sidebar-bg: #0c1322;
     --sidebar-border: rgba(255,255,255,0.05);
     --sidebar-divider: #1e293b;
     --card-shadow: 0 1px 0 rgba(255,255,255,0.04) inset, 0 10px 30px -18px rgba(0,0,0,0.8);
@@ -154,7 +154,7 @@
     --c-cyan-2: #a5f3fc; --accent-pale: #a5b4fc;
     /* Sidebar inks. Deliberately theme-INDEPENDENT: the rail stays dark in
        both themes, so it must not read the flipping text tokens. */
-    --sb-bg: linear-gradient(to bottom, #0f172a, #0f172a, #1e293b);
+    --sb-bg: #0c1322;
     --sb-border: rgba(255,255,255,0.05); --sb-divider: #1e293b;
     --sb-text-hi: #e2e8f0; --sb-text-mid: #94a3b8; --sb-text-faint: #8494ab;
     --sb-tile: #1b2538; --sb-accent: #6366f1;
@@ -515,22 +515,14 @@
     background: rgba(var(--h),0.12);
     border-bottom-color: rgba(var(--h),0.22);
   }
-  /* Dark gets the same fingerprint, quietly: the hue lives on the header
-     band only, fading to nothing across it, so the body of the card stays
-     ink and the heading stays white. 18% of a mid-saturation hue over
-     #182236 keeps white text above 10:1; amber and pink are held lower
-     because those hues also mean warning and danger elsewhere. */
-  [data-theme="dark"] .glass-header.hdr-violet { background: linear-gradient(90deg, rgba(139,92,246,0.20), rgba(139,92,246,0.04) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-blue   { background: linear-gradient(90deg, rgba(59,130,246,0.20), rgba(59,130,246,0.04) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-cyan   { background: linear-gradient(90deg, rgba(6,182,212,0.18), rgba(6,182,212,0.04) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-teal   { background: linear-gradient(90deg, rgba(20,184,166,0.18), rgba(20,184,166,0.04) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-green  { background: linear-gradient(90deg, rgba(16,185,129,0.18), rgba(16,185,129,0.04) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-amber  { background: linear-gradient(90deg, rgba(245,158,11,0.14), rgba(245,158,11,0.03) 70%, #182236); }
-  [data-theme="dark"] .glass-header.hdr-pink   { background: linear-gradient(90deg, rgba(236,72,153,0.13), rgba(236,72,153,0.03) 70%, #182236); }
-  [data-theme="dark"] .panefx-violet { background: radial-gradient(120% 90% at 0% 0%, rgba(139,92,246,0.14), rgba(139,92,246,0) 55%), #151d2e; }
-  [data-theme="dark"] .panefx-blue   { background: radial-gradient(120% 90% at 0% 0%, rgba(59,130,246,0.14), rgba(59,130,246,0) 55%), #151d2e; }
-  [data-theme="dark"] .panefx-cyan   { background: radial-gradient(120% 90% at 0% 0%, rgba(6,182,212,0.12), rgba(6,182,212,0) 55%), #151d2e; }
   /* Headerless hero/gauge panes — same lit colour-glass treatment, hue set directly. */
+  /* Slate: in dark, a card header and a pane are neutral. Seven header hues
+     and three pane glows were decoration; the colours that mean something
+     are the capacity states and the site colours, and they read better on
+     a surface that is not itself tinted. The hdr-* and panefx-* classes
+     stay on the markup because the light theme still reads them. */
+  [data-theme="dark"] .glass-header[class*="hdr-"] { background: var(--header-bg); }
+  [data-theme="dark"] .panefx-violet, [data-theme="dark"] .panefx-blue, [data-theme="dark"] .panefx-cyan { background: var(--g-card); }
   [data-theme="light"] .panefx-violet { --h: 124,58,237; }
   [data-theme="light"] .panefx-blue   { --h: 37,99,235; }
   [data-theme="light"] .panefx-cyan   { --h: 6,182,212; }

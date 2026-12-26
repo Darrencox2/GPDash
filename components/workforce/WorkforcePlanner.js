@@ -519,7 +519,7 @@ export default function WorkforcePlanner({ data, toast }) {
           </p>
           <p style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--meta)', maxWidth: 680, lineHeight: 1.5 }}>
             The base contract comes from your live working patterns (set in Buddy Cover / staff settings). Changes here are a planning overlay and never affect them — to change the underlying contract, edit it under{' '}
-            <a href={`/v4/practice/${data?._v4?.practiceSlug || practiceId}?tab=clinicians`} style={{ color: 'var(--accent-2)', textDecoration: 'underline' }}>Manage practice → Clinicians</a>.
+            <a href={`/p/${data?._v4?.practiceSlug || practiceId}?section=team-people`} style={{ color: 'var(--accent-2)', textDecoration: 'underline' }}>Team → People</a>.
           </p>
         </div>
         <div className="flex gap-2 flex-wrap items-center">

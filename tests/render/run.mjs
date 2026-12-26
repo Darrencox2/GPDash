@@ -33,6 +33,8 @@ import SpendTracker from '@/components/workforce/SpendTracker';
 import AccountSettings from '@/components/AccountSettings';
 import Changelog from '@/components/Changelog';
 import Sidebar from '@/components/Sidebar';
+import TeamPeople from '@/components/team/TeamPeople';
+import SectionTabs from '@/components/SectionTabs';
 import CommandPalette from '@/components/CommandPalette';
 
 const f = buildFixture();
@@ -54,7 +56,7 @@ const helpers = (() => {
 const common = { data: f.data, saveData: noop, toast: noop, huddleData: f.huddleData, setActiveSection: noop };
 
 const SECTIONS = [
-  ['Today', HuddleToday, { ...common, setHuddleData: noop, huddleMessages: [], setHuddleMessages: noop }, 'Urgent'],
+  ['Today', HuddleToday, { ...common, setHuddleData: noop, huddleMessages: [], setHuddleMessages: noop }, ['Urgent', 'Practice closed']],
   ['Morning briefing', MorningBriefing, { data: f.data, huddleData: f.huddleData, huddleMessages: [] }, 'Duty doctor'],
   ['Week in review', WeekInReview, { ...common }, 'Week in review'],
   ['Capacity planning · monthly', HuddleForward, { ...common, view: 'month' }, 'Capacity planning'],
@@ -67,6 +69,8 @@ const SECTIONS = [
   ['Locum spend', SpendTracker, { ...common }, 'spend'],
   ['My account', AccountSettings, { data: f.data }, 'Account'],
   ['Changelog', Changelog, {}, 'Changelog'],
+  ['Team · people', TeamPeople, { data: f.data }, 'People'],
+  ['Section tabs', SectionTabs, { activeSection: 'huddle-forward', onSelect: noop, data: f.data }, 'Week review'],
   ['Sidebar', Sidebar, { activeSection: 'huddle-today', setActiveSection: noop, sidebarOpen: true, setSidebarOpen: noop, data: f.data }, 'Capacity planning'],
   ['Command palette', CommandPalette, { data: f.data, activeSection: 'huddle-today' }, ''],
 ];
@@ -76,8 +80,11 @@ for (const [name, Comp, props, mustContain] of SECTIONS) {
   const t0 = Date.now();
   try {
     const html = renderToString(React.createElement(Comp, props));
-    const ok = !mustContain || html.toLowerCase().includes(mustContain.toLowerCase());
-    results.push({ name, ok, ms: Date.now() - t0, error: ok ? null : 'rendered, but the output does not mention "' + mustContain + '"', bytes: html.length });
+    // A list means any one of them: Today opens on the real date, so at a
+    // weekend or bank holiday it correctly says the practice is closed.
+    const wanted = [].concat(mustContain || []);
+    const ok = wanted.length === 0 || wanted.some((w) => html.toLowerCase().includes(w.toLowerCase()));
+    results.push({ name, ok, ms: Date.now() - t0, error: ok ? null : 'rendered, but the output does not mention "' + wanted.join('" or "') + '"', bytes: html.length });
   } catch (e) {
     results.push({ name, ok: false, ms: Date.now() - t0, error: String(e && e.message || e).split('\\n')[0] });
   }

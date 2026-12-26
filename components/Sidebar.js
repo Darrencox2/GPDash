@@ -26,64 +26,61 @@ function practiceInitials(name) {
   return (words[0][0] + words[1][0]).toUpperCase();
 }
 
+// The sidebar is a list of places. A place with more than one view lists
+// them as `children`; those are drawn as tabs at the top of the page by
+// SectionTabs, not as nested sidebar rows, so the rail stays eight items
+// tall. A parent is lit for any of its children. The section ids are the
+// ones that have always been used, so old links and bookmarks still land.
 export const NAV_ITEMS = [
+  // Today is one day laid out three ways: the working page, the sheet for
+  // the morning huddle, and the wall board for a big screen.
   { id: 'huddle-today', section: null, label: 'Today', colour: 'var(--state-ok)',
-    icon: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z' },
-  { id: 'briefing', section: null, label: 'Morning briefing', colour: 'var(--state-tight)',
-    icon: 'M12 3v2M12 19v2M4.2 5.6l1.4 1.4M18.4 17l1.4 1.4M3 12h2M19 12h2M5.6 19.8l1.4-1.4M17 6.4l1.4-1.4M12 8a4 4 0 100 8 4 4 0 000-8z' },
+    icon: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z',
+    children: [
+      { id: 'huddle-today', label: 'Overview' },
+      { id: 'briefing', label: 'Briefing' },
+      { id: 'wall-board', label: 'Wall board' },
+    ] },
   { id: 'buddy-cover', section: null, label: 'Buddy cover', colour: 'var(--c-violet)',
     icon: 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z' },
 
   { id: '_planning', section: 'PLANNING' },
-  // Capacity planning has two views. They live here rather than as a toggle
-  // on the page: which view you want is a place you go, and the sidebar is
-  // where the app says where you are. The children only appear once the
-  // branch is open, so the nav stays the same height the rest of the time.
+  // The month, the week and the week review read the same weeks. The
+  // review asks a different question of them - verdicts and a sign-off
+  // rather than numbers - which makes it a view, not a separate place.
   { id: 'huddle-forward', section: 'PLANNING', label: 'Capacity planning', colour: '#818cf8',
     icon: 'M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zM5 8V6h14v2H5zm2 4h5v5H7v-5z',
     children: [
       { id: 'huddle-forward', label: 'Monthly' },
       { id: 'huddle-forward-week', label: 'Weekly' },
+      { id: 'week-review', label: 'Week review' },
+      { id: 'room-dashboard', label: 'Rooms' },
     ] },
-  // The pre-flight check for a week: is it set up on EMIS, and can we
-  // function. Sits beside Capacity planning because it reads the same
-  // week, but asks a different question - verdicts and a sign-off rather
-  // than numbers.
-  { id: 'week-review', section: 'PLANNING', label: 'Week in review', colour: '#2dd4bf',
-    icon: 'M9 11l3 3L22 4M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11' },
-  { id: 'reporting', section: 'PLANNING', label: 'Reporting', colour: 'var(--c-violet)',
+  // Everything about who works when: the people themselves, what is about
+  // to change, and how the normal week is built.
+  { id: 'team-people', section: 'PLANNING', label: 'Team', colour: 'var(--c-purple-2)',
+    icon: 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h9v-2.5c0-1.48.81-2.61 1.97-3.45A11 11 0 008 13zm11 1l1.5 3H22l-2.5 2 1 3.5L18 20l-2.5 2.5 1-3.5L14 17h2.5L18 14z',
+    children: [
+      // People is the editable team list, so it is for managers; everyone
+      // else lands on Staff changes (see navigate in DashboardClient).
+      { id: 'team-people', label: 'People', requires: 'admin' },
+      { id: 'staff-changes', label: 'Staff changes' },
+      { id: 'workforce-planner', label: 'Planner' },
+    ] },
+
+  { id: '_insight', section: 'INSIGHT' },
+  { id: 'reporting', section: 'INSIGHT', label: 'Reports', colour: 'var(--c-violet)',
     icon: 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z' },
-  { id: 'workforce-planner', section: 'PLANNING', label: 'Workforce planner', colour: 'var(--c-purple-2)',
-    icon: 'M9 11H7v2h2v-2zm4 0h-2v2h2v-2zm4 0h-2v2h2v-2zm2-7h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11z' },
-  { id: 'staff-changes', section: 'PLANNING', label: 'Staff changes', colour: '#f472b6',
-    icon: 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h9v-2.5c0-1.48.81-2.61 1.97-3.45A11 11 0 008 13zm11 1l1.5 3H22l-2.5 2 1 3.5L18 20l-2.5 2.5 1-3.5L14 17h2.5L18 14z' },
-  { id: 'spend', section: 'PLANNING', label: 'Locum spend', colour: 'var(--c-amber-2)', requires: 'admin',
+  { id: 'spend', section: 'INSIGHT', label: 'Locum spend', colour: 'var(--c-amber-2)', requires: 'admin',
     icon: 'M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z' },
-  // Rooms hidden from navigation until the module is further developed
-  // (2026-06, module + routes remain intact - re-enable by uncommenting):
-  // { id: 'room-dashboard', section: 'PLANNING', label: 'Rooms', colour: 'var(--c-cyan)',
-  // icon: 'M12 7V3H2v18h20V7H12zM6 19H4v-2h2v2zm0-4H4v-2h2v2zm0-4H4V9h2v2zm0-4H4V5h2v2zm4 12H8v-2h2v2zm0-4H8v-2h2v2zm0-4H8V9h2v2zm0-4H8V5h2v2zm10 12h-8v-2h2v-2h-2v-2h2v-2h-2V9h8v10zm-2-8h-2v2h2v-2zm0 4h-2v2h2v-2z' },
+  { id: 'meetings', section: 'INSIGHT', label: 'Meetings', colour: '#f0abfc', requires: 'leadership',
+    icon: 'M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z' },
 
   { id: '_personal', section: 'PERSONAL' },
   { id: 'huddle-rota', section: 'PERSONAL', label: 'My rota', colour: 'var(--c-blue-2)',
     icon: 'M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zM5 8V6h14v2H5zm2 4h5v5H7v-5z' },
-  // The old "Clinicians" entry (id: 'team-members') was removed in
-  // v4.14.0 — all clinician editing lives in Practice → Clinicians now,
-  // which has the same QuickSetupTable plus the working-days grid and
-  // (incoming) side panel for deeper detail. One canonical home rather
-  // than two slightly-different pages that drift apart.
-  // Renamed from "Account" for clarity that it's the signed-in user's account
-
-  { id: '_admin', section: 'ADMIN' },
-  // Renamed from "Practice settings" — single entry point for all
-  // practice-wide config. Was previously split across "Settings" (buddy
-  // cover defaults), "Practice settings" (members + integrations), etc.
-  { id: '_leadership', section: 'LEADERSHIP', requires: 'leadership' },
-  { id: 'meetings', section: 'LEADERSHIP', label: 'Meetings', colour: '#f0abfc', requires: 'leadership',
-    icon: 'M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z' },
-
-  { id: 'practice-settings', section: 'ADMIN', label: 'Practice', colour: 'var(--c-cyan-3)', requires: 'admin', external: true,
-    icon: 'M12 7V3H2v18h20V7H12zM6 19H4v-2h2v2zm0-4H4v-2h2v2zm0-4H4V9h2v2zm0-4H4V5h2v2zm4 12H8v-2h2v2zm0-4H8v-2h2v2zm0-4H8V9h2v2zm0-4H8V5h2v2zm10 12h-8v-2h2v-2h-2v-2h2v-2h-2V9h8v10zm-2-8h-2v2h2v-2zm0 4h-2v2h2v-2z' },
+  // Practice settings is not a place you go during the day, so it is not
+  // in the list: managers reach it from the cog beside the practice name.
 ];
 
 export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, setSidebarOpen, data, onNavigate }) {
@@ -276,7 +273,7 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
               return (
                 <div key={item.id}>
                   <button onClick={() => handleItemClick(item)}
-                    aria-current={isActive && kids.length === 0 ? 'page' : undefined}
+                    aria-current={isActive ? 'page' : undefined}
                     className="w-full flex items-center gap-2.5 rounded-lg mb-0.5 transition-colors hover:bg-white/5"
                     style={{...activeStyle, padding: '8px 10px'}}>
                     <svg width="18" height="18" viewBox="0 0 24 24" fill={iconInk} style={{opacity: isActive ? 1 : 0.7, flexShrink: 0}}>
@@ -285,21 +282,6 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                     <span style={{fontSize:13, color: isActive ? 'var(--sb-text-hi)' : 'var(--sb-text-mid)', fontWeight: isActive ? 500 : 400}}>{item.label}</span>
                     {item.badge && <span style={{fontSize:11,padding:'1px 6px',borderRadius:'var(--r-md)',background:'var(--sb-accent-soft)',color:'var(--sb-accent-text)',marginLeft:'auto'}}>{item.badge}</span>}
                   </button>
-                  {isActive && kids.length > 0 && kids.map(child => {
-                    const kidActive = activeSection === child.id;
-                    return (
-                      <button key={child.id} onClick={() => handleItemClick(child)}
-                        aria-current={kidActive ? 'page' : undefined}
-                        className="w-full flex items-center rounded-lg mb-0.5 transition-colors hover:bg-white/5"
-                        style={{
-                          padding: '5px 10px 5px 41px',
-                          borderLeft: `3px solid ${kidActive ? 'var(--sb-accent)' : 'transparent'}`,
-                          background: kidActive ? 'var(--sb-tile)' : 'transparent',
-                        }}>
-                        <span style={{fontSize:12.5, color: kidActive ? 'var(--sb-text-hi)' : 'var(--sb-text-mid)', fontWeight: kidActive ? 500 : 400}}>{child.label}</span>
-                      </button>
-                    );
-                  })}
                 </div>
               );
             })}
@@ -326,6 +308,13 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                   </div>
                   {roleLabel && <div style={{ fontSize: 11, color: 'var(--sb-text-mid)', marginTop: 1 }}>{roleLabel}</div>}
                 </div>
+                {canEdit && practiceSlug && (
+                  <button onClick={() => handleItemClick({ id: 'practice-settings' })} aria-label="Practice settings" title="Practice settings"
+                    className="rounded-lg transition-colors hover:bg-white/5 flex items-center justify-center"
+                    style={{ width: 30, height: 30, flexShrink: 0, color: 'var(--sb-text-mid)', border: '1px solid transparent' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+                  </button>
+                )}
                 <button onClick={() => setMenuOpen((v) => !v)} aria-haspopup="menu" aria-expanded={menuOpen} aria-label="More"
                   className="rounded-lg transition-colors hover:bg-white/5"
                   style={{ width: 30, height: 30, flexShrink: 0, color: 'var(--sb-text-mid)', background: menuOpen ? 'var(--sb-tile)' : 'transparent', border: '1px solid transparent', fontSize: 16, letterSpacing: 1, lineHeight: 1 }}>
@@ -355,6 +344,7 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                     </div>
                   </div>
                   <div style={{ height: 1, background: 'var(--sb-divider)', margin: '4px 6px' }} />
+                  {canEdit && practiceSlug && <button role="menuitem" onClick={() => { setMenuOpen(false); handleItemClick({ id: 'practice-settings' }); }} className="w-full text-left rounded-lg transition-colors hover:bg-white/5" style={{ padding: '8px 10px', fontSize: 13, color: 'var(--sb-text-hi)' }}>Practice settings</button>}
                   <button role="menuitem" onClick={() => { setMenuOpen(false); handleItemClick({ id: 'account' }); }} className="w-full text-left rounded-lg transition-colors hover:bg-white/5" style={{ padding: '8px 10px', fontSize: 13, color: 'var(--sb-text-hi)' }}>My account</button>
                   <button role="menuitem" onClick={() => { setMenuOpen(false); handleVersionClick(); }} className="w-full text-left rounded-lg transition-colors hover:bg-white/5 flex items-center" style={{ padding: '8px 10px', fontSize: 13, color: 'var(--sb-text-hi)' }}>
                     Changelog <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sb-text-faint)' }}>{APP_VERSION}</span>

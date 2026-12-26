@@ -6,6 +6,7 @@
 // section, a clinician's rota, a date on Today or a week in capacity
 // planning without reaching for the mouse. `?` shows the shortcuts.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { canEditPracticeData, isLeadership } from '@/lib/permissions';
 import { NAV_ITEMS } from '@/components/Sidebar';
 
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -96,15 +97,19 @@ export default function CommandPalette({ data, activeSection, onSection, onDate,
     const out = [];
     for (const it of NAV_ITEMS) {
       if (it.id.startsWith('_') || !it.label) continue;
-      if (it.requires === 'admin' && !data?._v4?.isAdmin && !data?._v4?.canEdit) { /* still list; the target page enforces */ }
+      // Same role rule as the sidebar: a page you cannot open is not offered.
+      if (it.requires === 'admin' && !canEditPracticeData(data)) continue;
+      if (it.requires === 'leadership' && !isLeadership(data)) continue;
       // An item with children lists its children only: the Monthly child
       // shares the parent's id, and two rows for one place is one too many.
       if (it.children?.length) {
-        for (const c of it.children) out.push({ kind: 'section', id: c.id, label: `${it.label} · ${c.label}`, hint: it.section ? it.section.toLowerCase() : '' });
+        const hasRooms = (data?.roomAllocation?.sites || []).length > 0;
+        for (const c of it.children) if ((c.requires !== 'admin' || canEditPracticeData(data)) && (c.id !== 'room-dashboard' || hasRooms || canEditPracticeData(data))) out.push({ kind: 'section', id: c.id, label: `${it.label} · ${c.label}`, hint: it.section ? it.section.toLowerCase() : '' });
       } else {
         out.push({ kind: 'section', id: it.id, label: it.label, hint: it.section ? it.section.toLowerCase() : '' });
       }
     }
+    if (canEditPracticeData(data)) out.push({ kind: 'section', id: 'practice-settings', label: 'Practice settings', hint: 'settings' });
     out.push({ kind: 'section', id: 'account', label: 'My account', hint: 'personal' });
     out.push({ kind: 'section', id: 'changelog', label: 'Changelog', hint: 'what changed' });
     return out;

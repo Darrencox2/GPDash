@@ -1822,7 +1822,7 @@ function EmisStep({ practiceId, hasClinicians, setHasClinicians, setClinicianCou
                 )}
               </div>
               <div className="text-meta text-slate-400 mt-0.5">
-                Review roles and initials on the Clinicians tab once setup is done.
+                Review roles and initials under Team → People once setup is done.
               </div>
             </div>
             <label style={{ ...btnSubtle, cursor: 'pointer', padding: '7px 12px', fontSize: 12 }}>
@@ -2766,7 +2766,7 @@ function ClinicianRolesStep({ practiceId, onSortedChange }) {
         Here's your team. Edit roles inline, use the toolbar for bulk changes, and
         click <strong className="text-cyan-300">Working days grid</strong> in
         the toolbar to set everyone's AM/PM pattern. This is the same view you
-        get later via Practice → Clinicians — you can come back here any time.
+        get later under Team → People on the dashboard — you can come back here any time.
       </p>
       <QuickSetupTable
         practiceId={practiceId}
