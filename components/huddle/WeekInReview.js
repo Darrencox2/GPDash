@@ -72,7 +72,7 @@ function Dot({ colour, size = 8 }) {
   return <span style={{ width: size, height: size, borderRadius: 999, background: colour, display: 'inline-block', flex: 'none' }} />;
 }
 
-export default function WeekInReview({ data, saveData, huddleData, toast, setActiveSection, onOpenDate, onOpenWeek, onOpenClinician }) {
+export default function WeekInReview({ data, saveData, huddleData, toast, setActiveSection, onOpenDate, onOpenWeek, onOpenClinician, requestedOpen }) {
   const canEdit = canEditPracticeData(data);
   const hs = useMemo(() => data?.huddleSettings || {}, [data?.huddleSettings]);
   const practiceId = data?._v4?.practiceId || null;
@@ -181,6 +181,8 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
 
   // ── Where clicks go ─────────────────────────────────────────────────
   const [setupOpen, setSetupOpen] = useState(false);
+  // Arriving from Settings with the ward round setup asked for.
+  useEffect(() => { if (requestedOpen?.key === 'ward-rounds') setSetupOpen(true); }, [requestedOpen]);
   const saveConfig = (next) => { if (canEdit) saveData({ ...data, huddleSettings: { ...hs, weekReview: next } }, false); };
   const openDay = (iso) => onOpenDate?.(iso);
   const openCapacity = () => onOpenWeek?.(offset + 1);

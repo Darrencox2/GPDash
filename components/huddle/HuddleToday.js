@@ -3,6 +3,7 @@ import { useState, useRef, useMemo, useEffect } from 'react';
 import { Button, Card, EmptyState } from '@/components/ui';
 import { getHuddleCapacity, parseHuddleCSV, mergeHuddleData, getNDayAvailability, getPastWeeksRoutine, getDutyDoctor, getDutyDoctorDiagnostic, getBand, getCliniciansForDate, getSiteColour, getActiveSlotTypes } from '@/lib/huddle';
 import SlotFilter from './SlotFilter';
+import { todayHeadline, HEADLINE_INK } from '@/lib/headline';
 import WhosInOut from './WhosInOut';
 import HuddleFullscreen from './HuddleFullscreen';
 import { guessGroupFromRole, buddyDefaultsForRole, matchesStaffMember, toLocalIso, toHuddleDateStr, logEvent } from '@/lib/data';
@@ -572,18 +573,23 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                  element on the screen while the genuinely irreversible
                  controls were quieter. Amber when action is due (no CSV
                  today), green once done. */
-              style={{ ...badgeColors(isUploadedToday ? '#10b981' : '#b45309'), border: `1px solid ${isUploadedToday ? 'rgba(16,185,129,0.3)' : 'rgba(245,158,11,0.35)'}` }}
+              /* Slate: once done this is a quiet status, not a green button.
+                 While it is still to do it is the one primary action here. */
+              style={isUploadedToday
+                ? { background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-soft)' }
+                : { background: 'var(--accent)', border: '1px solid var(--accent)', color: '#ffffff' }}
               title={data?.huddleCsvUploadedAt ? `Uploaded ${new Date(data.huddleCsvUploadedAt).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}` : 'No CSV uploaded'}>
               <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+              {isUploadedToday && <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 999, background: 'var(--state-ok)', flexShrink: 0 }} />}
               <span className="hidden sm:inline">{isUploadedToday ? 'CSV uploaded' : 'Upload CSV'}</span>
             </button>
           )}
           {/* Secondary: two solid CTAs side by side meant neither led. This is
               a view switch, not the primary action on the screen. */}
           <button onClick={() => setIsFullscreen(true)} className="h-8 w-8 sm:w-auto sm:px-3 rounded-lg flex items-center justify-center sm:gap-1.5 text-xs font-medium transition-colors"
-            style={{ background: 'var(--duty-bg)', border: '1px solid var(--duty-bd)', color: 'var(--duty-fg)' }}>
+            title="Open the wall board" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-soft)' }}>
             <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/></svg>
-            <span className="hidden sm:inline">Huddle board</span>
+            <span className="hidden sm:inline">Wall board</span>
           </button>
         </div>
       </div>
@@ -640,6 +646,24 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
         </div>
       ) : (
         <div className="space-y-4">
+          {/* The answer first: one sentence, from the same totals and the
+              same bands as the two session panels below it. */}
+          {(() => {
+            const dayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][viewingDate.getDay()];
+            const h = todayHeadline({
+              urgentAm: (capacity.am.total || 0) + (capacity.am.embargoed || 0) + (capacity.am.booked || 0),
+              urgentPm: (capacity.pm.total || 0) + (capacity.pm.embargoed || 0) + (capacity.pm.booked || 0),
+              expectedAm: hs.expectedCapacity?.[dayName]?.am || 0,
+              expectedPm: hs.expectedCapacity?.[dayName]?.pm || 0,
+            });
+            return (
+              <div className="flex items-baseline gap-x-3 gap-y-1 flex-wrap" data-headline={h.state}>
+                <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 999, background: HEADLINE_INK[h.state], flexShrink: 0, alignSelf: 'center' }} />
+                <p className="font-heading" style={{ fontSize: 22, fontWeight: 600, lineHeight: 1.25, color: 'var(--g-text-hi)', margin: 0 }}>{h.title}</p>
+                <p style={{ fontSize: 13, color: 'var(--g-text-mid)', margin: 0 }}>{h.detail}</p>
+              </div>
+            );
+          })()}
       {/* ═══ URGENT ON THE DAY ═══ */}
           {(() => {
             const urgentAm = capacity.am.total + (capacity.am.embargoed || 0) + (capacity.am.booked || 0);
@@ -942,7 +966,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
         // expected-capacity table (kept for capacity planning use) when
         // there's no prediction for the day. The conversion rate lives in
         // huddleSettings.demandCapacity.conversionRate (0..1, default 0.25)
-        // and is editable in Practice → Demand model.
+        // and is editable in Settings → Targets and demand.
         const convRate = hs?.demandCapacity?.conversionRate ?? 0.25;
         const predictedToday = viewingPrediction?.predicted || 0;
         const demandDrivenTarget = predictedToday > 0 ? Math.round(predictedToday * convRate) : 0;
@@ -1045,7 +1069,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                       Predicted demand
                       {pred?.usingFallback && (
                         <span
-                          title="Estimated from list size — calibrate by uploading an AskMyGP CSV in Practice → Demand model"
+                          title="Estimated from list size — calibrate by uploading an AskMyGP CSV in Settings → Targets and demand"
                           className="text-[11px] font-medium px-1.5 py-0.5 rounded"
                           style={{ background: 'rgba(245,158,11,0.15)', color: 'var(--c-amber)', border: '1px solid rgba(245,158,11,0.3)' }}
                         >
@@ -1103,7 +1127,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                       href={`/v4/practice/${data._v4.practiceSlug}?tab=demand`}
                       className="underline transition-colors"
                     >
-                      Practice → Demand model
+                      Settings → Targets and demand
                     </a>.
                   </div>
                 </div>

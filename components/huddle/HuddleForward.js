@@ -263,7 +263,7 @@ function WeeklyRoutineBullet({ wk, rTarget, shortWeek = false }) {
 // Weekly beneath it, which is where a choice of view belongs - it is a
 // place you navigate to, not a setting on the page. The in-page toggle it
 // replaces is gone.
-export default function HuddleForward({ data, saveData, huddleData, setActiveSection, view = 'month', requestedWeek }) {
+export default function HuddleForward({ data, saveData, huddleData, setActiveSection, view = 'month', requestedWeek, requestedOpen }) {
   const canEdit = canEditPracticeData(data);
   const [selectedDay, setSelectedDay] = useState(null);
   // selectedMarker controls which "insight" (urgent below target / highest
@@ -306,6 +306,10 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
   const capView = view === 'week' ? 'week' : 'month';
   const setCapView = (v) => setActiveSection?.(v === 'week' ? 'huddle-forward-week' : 'huddle-forward');
   const [staffingPanelOpen, setStaffingPanelOpen] = useState(false);
+  // Arriving from Settings: open the minimums editor, or the slot filters.
+  useEffect(() => {
+    if (requestedOpen?.key === 'minimums') { setShowStaffing(true); setStaffingPanelOpen(true); }
+  }, [requestedOpen]);
   const [staffTip, setStaffTip] = useState(null); // { x, y, entry }
   // Stored INSIDE huddleSettings so it persists: the save route only
   // writes known fields, and a top-level capacityStaffing was silently
@@ -714,7 +718,7 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
               )}
               <div className="flex items-center gap-1">
                 <span className="text-[11px] text-slate-400">Urgent</span>
-                <SlotFilter overrides={urgOv} setOverrides={(v) => persistFilter('urgent', v)} knownSlotTypes={knownSlotTypes} title="Urgent slot types" readOnly={!canEdit} />
+                <SlotFilter overrides={urgOv} setOverrides={(v) => persistFilter('urgent', v)} knownSlotTypes={knownSlotTypes} title="Urgent slot types" readOnly={!canEdit} openRequest={requestedOpen?.key === 'slot-filters' ? requestedOpen.n : null} />
               </div>
               <div className="flex items-center gap-1">
                 <span className="text-[11px] text-slate-400">Routine</span>

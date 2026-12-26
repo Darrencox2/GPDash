@@ -14,6 +14,7 @@ import { createClient } from '@/utils/supabase/server';
 import { resolvePracticeIdentifier } from '@/lib/v4-data';
 import DashboardShell from '@/components/DashboardShell';
 import PracticeTabs from './PracticeTabs';
+import PageSettingsIndex from './PageSettingsIndex';
 import BrandHeader from '../../_lib/BrandHeader';
 import PracticeSetupForm from './setup/PracticeSetupForm';
 import InviteForm from './InviteForm';
@@ -254,6 +255,7 @@ export default async function PracticeAdminPage({ params, searchParams }) {
         />
       </>
     ),
+    pages: canManage ? <PageSettingsIndex practiceSlug={practice.slug} /> : null,
     resources: narrow(
       <>
         {stripeFor('teamnet')}
@@ -288,7 +290,7 @@ export default async function PracticeAdminPage({ params, searchParams }) {
         {/* Page header — kept narrower so the practice name + meta read well */}
         <div style={{ maxWidth: 800 }}>
           <div className="mb-[18px]">
-            <BrandHeader subtitle="Practice management" />
+            <BrandHeader subtitle="Settings" />
           </div>
           <div className="mb-5">
             <h1 style={{

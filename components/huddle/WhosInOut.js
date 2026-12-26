@@ -407,8 +407,13 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
     // Trigger a server re-render so the absence flows back into data
     // (planned absences, who's-in classification, buddy regeneration
     // if the dashboard auto-regens on absence changes).
+    // Someone in buddy cover going off changes who covers whom, so land on
+    // Buddy cover, where that is checked and adjusted. Anyone else: stay.
     if (typeof window !== 'undefined') {
-      window.location.reload();
+      const person = ensureArray(data.clinicians).find((c) => c.id === personId);
+      const slug = data?._v4?.practiceSlug;
+      if (person?.buddyCover && slug) window.location.assign(`/p/${slug}?section=buddy-cover`);
+      else window.location.reload();
     }
     return { ok: true };
   };
@@ -640,6 +645,7 @@ function OffTodayModal({ person, onClose, onConfirm }) {
         </div>
         <div style={{ fontSize: 13, color: 'var(--text-3)', marginBottom: 16 }}>
           {person.title ? `${person.title} ` : ''}{person.name} won&apos;t be in today.
+          {person.buddyCover ? ' This is saved as an absence, and you are taken to Buddy cover to check who picks up their results.' : ' This is saved as an absence for today.'}
         </div>
 
         <label style={{ display: 'block', fontSize: 11, color: 'var(--meta)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Reason</label>

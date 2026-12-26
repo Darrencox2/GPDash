@@ -268,6 +268,9 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
   const [reqWeek, setReqWeek] = useState(null);       // { n, nonce }
   const [reqRota, setReqRota] = useState(null);       // { initials, n }
   const [reqWall, setReqWall] = useState(null);       // nonce: open the wall board
+  // { key, n }: a settings editor to open on arrival. Set from ?open= by
+  // the links on Settings, Page settings.
+  const [reqOpen, setReqOpen] = useState(null);
   // Team, People saves through its own endpoint, so the copy of the team
   // held here goes stale while it is open. Refetch once on the way out.
   const peopleDirty = useRef(false);
@@ -312,6 +315,8 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const section = new URL(window.location.href).searchParams.get('section');
+    const open = new URL(window.location.href).searchParams.get('open');
+    if (open) setReqOpen({ key: open, n: Date.now() });
     if (section === 'workload-audit') setActiveSection('reporting');
     else if (section === 'wall-board') { setActiveSection('huddle-today'); setReqWall(Date.now()); }
     // Retired ids that still sit in old links and bookmarks.
@@ -1223,17 +1228,17 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
           {activeSection === 'team-people' && !canEditPracticeData(data) && <StaffChanges data={data} saveData={saveData} />}
           {activeSection === 'staff-changes' && <StaffChanges data={data} saveData={saveData} />}
           {activeSection === 'briefing' && <MorningBriefing data={data} huddleData={huddleData} huddleMessages={huddleMessages} />}
-          {activeSection === 'week-review' && !huddleLoading && <WeekInReview data={data} saveData={saveData} huddleData={huddleData} toast={toast} setActiveSection={setActiveSection} onOpenDate={paletteDate} onOpenWeek={paletteWeek} onOpenClinician={paletteClinician} />}
+          {activeSection === 'week-review' && !huddleLoading && <WeekInReview requestedOpen={reqOpen} data={data} saveData={saveData} huddleData={huddleData} toast={toast} setActiveSection={setActiveSection} onOpenDate={paletteDate} onOpenWeek={paletteWeek} onOpenClinician={paletteClinician} />}
           {activeSection === 'huddle-today' && !huddleLoading && <HuddleToday data={data} saveData={saveData} toast={toast} huddleData={huddleData} setHuddleData={setHuddleData} huddleMessages={huddleMessages} setHuddleMessages={setHuddleMessages} setActiveSection={setActiveSection} requestedDate={reqDate} requestedWall={reqWall} />}
           {activeSection === 'huddle-rota' && !huddleLoading && <MyRota data={data} saveData={saveData} huddleData={huddleData} setActiveSection={setActiveSection} requestedInitials={reqRota} />}
           {activeSection === 'meetings' && <Meetings data={data} />}
-          {isCapacity && !huddleLoading && <HuddleForward data={data} saveData={saveData} huddleData={huddleData} setActiveSection={setActiveSection} view={activeSection === 'huddle-forward-week' ? 'week' : 'month'} requestedWeek={reqWeek} />}
+          {isCapacity && !huddleLoading && <HuddleForward requestedOpen={reqOpen} data={data} saveData={saveData} huddleData={huddleData} setActiveSection={setActiveSection} view={activeSection === 'huddle-forward-week' ? 'week' : 'month'} requestedWeek={reqWeek} />}
           {activeSection === 'reporting' && !huddleLoading && <WorkloadAudit data={data} huddleData={huddleData} />}
           {activeSection === 'workforce-planner' && <WorkforcePlanner data={data} toast={toast} />}
           {activeSection === 'spend' && !canEditPracticeData(data) && (
             <div role="status" style={{ padding: '24px 20px', background: 'var(--g-card)', border: '1px solid var(--g-border)', borderRadius: 'var(--r-lg)', color: 'var(--g-text-mid)', fontSize: 14 }}>Locum spend is for practice managers. Ask an admin if you need to see it.</div>
           )}
-          {activeSection === 'spend' && canEditPracticeData(data) && !huddleLoading && <SpendTracker data={data} saveData={saveData} huddleData={huddleData} setActiveSection={setActiveSection} />}
+          {activeSection === 'spend' && canEditPracticeData(data) && !huddleLoading && <SpendTracker requestedOpen={reqOpen} data={data} saveData={saveData} huddleData={huddleData} setActiveSection={setActiveSection} />}
           {activeSection === 'team-rota' && <TeamRota data={data} saveData={saveData} helpers={helpers} huddleData={huddleData} />}
           {activeSection === 'settings' && <BuddySettings data={data} saveData={saveData} password={password} syncStatus={syncStatus} setSyncStatus={setSyncStatus} helpers={helpers} huddleData={huddleData} />}
           {activeSection === 'changelog' && <Changelog />}

@@ -35,6 +35,7 @@ import Changelog from '@/components/Changelog';
 import Sidebar from '@/components/Sidebar';
 import TeamPeople from '@/components/team/TeamPeople';
 import SectionTabs from '@/components/SectionTabs';
+import PageSettingsIndex from '@/app/v4/practice/[id]/PageSettingsIndex';
 import CommandPalette from '@/components/CommandPalette';
 
 const f = buildFixture();
@@ -70,6 +71,7 @@ const SECTIONS = [
   ['My account', AccountSettings, { data: f.data }, 'Account'],
   ['Changelog', Changelog, {}, 'Changelog'],
   ['Team · people', TeamPeople, { data: f.data }, 'People'],
+  ['Settings · page settings', PageSettingsIndex, { practiceSlug: 'winscombe' }, 'Staffing minimums'],
   ['Section tabs', SectionTabs, { activeSection: 'huddle-forward', onSelect: noop, data: f.data }, 'Week review'],
   ['Sidebar', Sidebar, { activeSection: 'huddle-today', setActiveSection: noop, sidebarOpen: true, setSidebarOpen: noop, data: f.data }, 'Capacity planning'],
   ['Command palette', CommandPalette, { data: f.data, activeSection: 'huddle-today' }, ''],

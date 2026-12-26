@@ -438,8 +438,10 @@ export function SlotFilterPanel({ overrides, setOverrides, knownSlotTypes, activ
 }
 
 // ── Convenience export combining button + panel ──────────────────────────
-export default function SlotFilter({ overrides, setOverrides, knownSlotTypes, activeSlotTypes, title, variant = 'dark', initialOverrides, dutyDoctorSlot, setDutyDoctorSlot, readOnly, cardSettings }) {
+export default function SlotFilter({ overrides, setOverrides, knownSlotTypes, activeSlotTypes, title, variant = 'dark', initialOverrides, dutyDoctorSlot, setDutyDoctorSlot, readOnly, cardSettings, openRequest }) {
   const [show, setShow] = useState(false);
+  // A nonce from a deep link (Settings, Page settings) opens the panel.
+  useEffect(() => { if (openRequest) setShow(true); }, [openRequest]);
   const noop = () => {};
   const setOverridesGated = readOnly ? noop : setOverrides;
   const setDutyDoctorSlotGated = readOnly ? noop : setDutyDoctorSlot;
@@ -456,7 +458,7 @@ export default function SlotFilter({ overrides, setOverrides, knownSlotTypes, ac
         initialOverrides={initialOverrides}
       />
       <SlotFilterPanel
-        overrides={overrides}
+        overrides={overrides || {}}
         setOverrides={setOverridesGated}
         knownSlotTypes={knownSlotTypes}
         activeSlotTypes={activeSlotTypes}

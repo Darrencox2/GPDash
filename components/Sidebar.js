@@ -306,7 +306,7 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                   <div style={{ fontSize: 12.5, color: 'var(--sb-text-hi)', fontWeight: 500, lineHeight: 1.25, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }} title={practiceName || ''}>
                     {practiceName || 'GPDash'}
                   </div>
-                  {roleLabel && <div style={{ fontSize: 11, color: 'var(--sb-text-mid)', marginTop: 1 }}>{roleLabel}</div>}
+                  {roleLabel && <div style={{ fontSize: 11, color: 'var(--sb-text-mid)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{roleLabel}</div>}
                 </div>
                 {canEdit && practiceSlug && (
                   <button onClick={() => handleItemClick({ id: 'practice-settings' })} aria-label="Practice settings" title="Practice settings"

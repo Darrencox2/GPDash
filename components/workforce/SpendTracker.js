@@ -12,7 +12,7 @@ import { confirmDialog } from '@/components/ui';
 // optional per-GP overrides. Monthly totals are live - the review queue is
 // the human control, so months need no separate sign-off.
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { PageHeader, EmptyState } from '@/components/ui';
 import { canEditPracticeData } from '@/lib/permissions';
 import { logEvent } from '@/lib/data';
@@ -27,11 +27,13 @@ const monthLabel = (m) => {
   return new Date(y, mo - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 };
 
-export default function SpendTracker({ data, saveData, huddleData, setActiveSection }) {
+export default function SpendTracker({ data, saveData, huddleData, setActiveSection, requestedOpen }) {
   const canEdit = canEditPracticeData(data);
   const months = useMemo(() => availableMonths(huddleData), [huddleData]);
   const [month, setMonth] = useState(months[0]);
   const [showRates, setShowRates] = useState(false);
+  // Arriving from Settings with the rate card asked for.
+  useEffect(() => { if (requestedOpen?.key === 'locum-rates') setShowRates(true); }, [requestedOpen]);
 
   const rates = data?.spendRates || {};
   const clinicians = Array.isArray(data?.clinicians) ? data.clinicians : [];
