@@ -143,6 +143,21 @@ export function PageHeader({ title, subtitle, actions, children, className = '' 
     </div>
   );
 }
+// The one-sentence answer a page opens with. `h` comes from lib/headline.js:
+// { state, title, detail }. The dot carries the state colour; the sentence
+// itself stays ink so it reads as a statement, not an alarm.
+const HEADLINE_DOT = { short: 'var(--state-short)', tight: 'var(--state-tight)', ok: 'var(--state-ok)', over: 'var(--state-over)', none: 'var(--g-text-faint)' };
+export function Headline({ h, className = '', action = null }) {
+  if (!h) return null;
+  return (
+    <div className={`flex items-baseline gap-x-3 gap-y-1 flex-wrap ${className}`} data-headline={h.state}>
+      <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 999, background: HEADLINE_DOT[h.state] || HEADLINE_DOT.none, flexShrink: 0, alignSelf: 'center' }} />
+      <p style={{ fontFamily: HEAD, fontSize: 22, fontWeight: 600, lineHeight: 1.25, color: 'var(--g-text-hi)', margin: 0 }}>{h.title}</p>
+      {h.detail && <p style={{ fontSize: 13, color: 'var(--g-text-mid)', margin: 0 }}>{h.detail}</p>}
+      {action && <a href={action.href} style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-text)', textDecoration: 'underline' }}>{action.label}</a>}
+    </div>
+  );
+}
 // Back-compat alias (older pages import SectionHeading).
 export function SectionHeading({ title, subtitle, children }) {
   return <PageHeader title={title} subtitle={subtitle}>{children}</PageHeader>;

@@ -14,6 +14,8 @@ import { confirmDialog } from '@/components/ui';
 
 import { useState, useMemo, useEffect } from 'react';
 import { PageHeader, EmptyState } from '@/components/ui';
+import { Headline } from '@/components/ui';
+import { spendHeadline } from '@/lib/headline';
 import { canEditPracticeData } from '@/lib/permissions';
 import { logEvent } from '@/lib/data';
 import {
@@ -219,6 +221,14 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
         </div>
       </PageHeader>
 
+      {spend && (
+        <Headline h={spendHeadline({
+          total: spend.grandTotal, monthLabel: monthLabel(month),
+          locumSessions: spend.locumLines.reduce((s, l) => s + l.sessions, 0),
+          extras: spend.extraLines.length, toReview: candidates.length,
+        })} />
+      )}
+
       {/* Totals */}
       {spend && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -227,9 +237,9 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
             { label: 'GP extra sessions', value: spend.extraTotal, sub: `${spend.extraLines.length} confirmed` },
             { label: `Total - ${monthLabel(month)}`, value: spend.grandTotal, sub: 'locums + confirmed extras', big: true },
           ].map((t) => (
-            <div key={t.label} className="rounded-xl p-4" style={{ background: 'var(--g-panel)', border: `1px solid ${t.big ? '#f59e0b50' : 'rgba(255,255,255,0.08)'}` }}>
+            <div key={t.label} className="rounded-xl p-4" style={{ background: 'var(--g-panel)', border: `1px solid ${t.big ? 'var(--g-border-strong)' : 'rgba(255,255,255,0.08)'}` }}>
               <div className="text-xs text-slate-400">{t.label}</div>
-              <div className="text-2xl font-bold font-mono-data mt-1" style={{ color: t.big ? 'var(--c-amber-2)' : 'var(--g-text-hi)' }}>{gbp(t.value)}</div>
+              <div className="text-2xl font-bold font-mono-data mt-1" style={{ color: 'var(--g-text-hi)' }}>{gbp(t.value)}</div>
               <div className="text-[11px] text-slate-400 mt-0.5">{t.sub}</div>
             </div>
           ))}
@@ -377,7 +387,7 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
                       <div className="flex items-center gap-2 flex-shrink-0">
                         <button onClick={() => decideGroup(g, 'extra')}
                           className="px-3 py-1.5 rounded-md text-xs font-semibold"
-                          style={{ background: '#f59e0b25', border: '1px solid #f59e0b60', color: 'var(--c-amber)' }}>
+                          style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>
                           All paid extras
                         </button>
                         <button onClick={() => decideGroup(g, 'not')}

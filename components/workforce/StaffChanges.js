@@ -5,6 +5,8 @@
 // People down the left (live from the register), months along the bottom
 // (April-anchored, pageable), events in the squares, the capacity line on
 // top. Only events + planned people persist; see lib/staff-plan.js.
+import { Headline } from '@/components/ui';
+import { staffHeadline } from '@/lib/headline';
 import { useMemo, useState, useEffect } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { canEditPracticeData } from '@/lib/permissions';
@@ -414,6 +416,11 @@ export default function StaffChanges({ data, saveData }) {
           per 1,000 patients
         </button>
       </div>
+
+      <Headline className="mb-3" h={staffHeadline({
+        now: summary.now, end: summary.end, low: summary.low,
+        endLabel: `${monthLabel(months[months.length - 1])} ${months[months.length - 1].slice(0, 4)}`, lowLabel: `${monthLabel(summary.lowMk)} ${summary.lowMk.slice(0, 4)}`,
+      })} />
 
       {/* wind-down suggestions */}
       {canEdit && suggestions.length > 0 && (

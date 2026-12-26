@@ -522,6 +522,10 @@
      a surface that is not itself tinted. The hdr-* and panefx-* classes
      stay on the markup because the light theme still reads them. */
   [data-theme="dark"] .glass-header[class*="hdr-"] { background: var(--header-bg); }
+  /* Page ground for the two full-bleed pages (Buddy cover, Capacity
+     planning). Flat in dark, like every other page; light keeps its wash. */
+  [data-theme="dark"] .page-wash { background: var(--app-bg); }
+  [data-theme="light"] .page-wash { background: linear-gradient(135deg, var(--g-ink) 0%, var(--g-ink-2) 45%, var(--g-ink) 100%); }
   [data-theme="dark"] .panefx-violet, [data-theme="dark"] .panefx-blue, [data-theme="dark"] .panefx-cyan { background: var(--g-card); }
   [data-theme="light"] .panefx-violet { --h: 124,58,237; }
   [data-theme="light"] .panefx-blue   { --h: 37,99,235; }

@@ -1,5 +1,7 @@
 'use client';
 import { confirmDialog, promptDialog } from '@/components/ui';
+import { Headline } from '@/components/ui';
+import { buddyHeadline } from '@/lib/headline';
 import { useState, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { DAYS, getWeekStart, getActiveWeekStart, addWeeks, formatWeekRange, formatDate, getCurrentDay, generateBuddyAllocations, groupAllocationsByCovering, DEFAULT_SETTINGS, toLocalIso, toHuddleDateStr, matchesStaffMember, computeDayStatus, logEvent, findCoveringAbsence, isCpdOn, getScheduledSessions } from '@/lib/data';
@@ -618,8 +620,13 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
   })();
 
   return (
-    <div className="-m-4 lg:-m-6 min-h-screen buddy-scale-down" style={{background:'linear-gradient(135deg, var(--g-ink) 0%, var(--g-ink-2) 40%, var(--g-ink) 100%)'}}>
+    <div className="-m-4 lg:-m-6 min-h-screen buddy-scale-down page-wash">
     <div className="max-w-6xl xl:max-w-[1480px] mx-auto p-4 lg:p-6 space-y-4">
+      <Headline h={buddyHeadline({
+        absentIds, dayOffIds,
+        allocations: currentAlloc?.allocations || {}, dayOffAllocations: currentAlloc?.dayOffAllocations || {},
+        generated: !!currentAlloc, closed: isClosedDay(getDateKey()),
+      })} />
       {/* ═══ HEADER ═══ */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
@@ -653,6 +660,14 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
               the sidebar Clinicians page). Deep-links via ?grid=open
               so the modal opens on arrival rather than making the user
               find the button. */}
+          {canEdit && data?._v4?.practiceSlug && (
+            <a
+              href={`/v4/practice/${data._v4.practiceSlug}?tab=buddy-cover`}
+              className="px-3 py-2 rounded-lg text-sm font-medium text-slate-300 flex items-center gap-1.5 transition-colors hover:bg-white/10"
+              style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)' }}
+              title="How cover is shared out: open Buddy rules in Settings"
+            >Buddy rules</a>
+          )}
           {data?._v4?.practiceSlug && (
             <a
               href={`/p/${data._v4.practiceSlug}?section=team-people&grid=open`}

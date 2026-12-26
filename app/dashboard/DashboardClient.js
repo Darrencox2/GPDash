@@ -273,6 +273,10 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
   const [reqOpen, setReqOpen] = useState(null);
   // Team, People saves through its own endpoint, so the copy of the team
   // held here goes stale while it is open. Refetch once on the way out.
+  // People edits the team, so it is for managers. Anyone else who arrives
+  // there by address sees Staff changes, with its tab lit.
+  const cannotEditTeam = !!data && !canEditPracticeData(data);
+  useEffect(() => { if (activeSection === 'team-people' && cannotEditTeam) setActiveSection('staff-changes'); }, [activeSection, cannotEditTeam]);
   const peopleDirty = useRef(false);
   const reloadRef = useRef(null);
   useEffect(() => {
@@ -1225,7 +1229,6 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
           {activeSection === 'buddy-cover' && <BuddyDaily data={data} saveData={saveData} password={password} toast={toast} selectedWeek={selectedWeek} setSelectedWeek={setSelectedWeek} selectedDay={selectedDay} setSelectedDay={setSelectedDay} syncStatus={syncStatus} setSyncStatus={setSyncStatus} isGenerating={isGenerating} setIsGenerating={setIsGenerating} helpers={helpers} huddleData={huddleData} setActiveSection={setActiveSection} onRevertChange={revertChange} />}
           {huddleLoading && ['huddle-today','huddle-rota','huddle-forward','huddle-forward-week','week-review','reporting'].includes(activeSection) && <PageSkeleton />}
           {activeSection === 'team-people' && canEditPracticeData(data) && <TeamPeople data={data} practiceId={data?._v4?.practiceId || practiceId} onChanged={() => { peopleDirty.current = true; }} />}
-          {activeSection === 'team-people' && !canEditPracticeData(data) && <StaffChanges data={data} saveData={saveData} />}
           {activeSection === 'staff-changes' && <StaffChanges data={data} saveData={saveData} />}
           {activeSection === 'briefing' && <MorningBriefing data={data} huddleData={huddleData} huddleMessages={huddleMessages} />}
           {activeSection === 'week-review' && !huddleLoading && <WeekInReview requestedOpen={reqOpen} data={data} saveData={saveData} huddleData={huddleData} toast={toast} setActiveSection={setActiveSection} onOpenDate={paletteDate} onOpenWeek={paletteWeek} onOpenClinician={paletteClinician} />}

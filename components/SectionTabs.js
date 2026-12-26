@@ -23,7 +23,7 @@ export default function SectionTabs({ activeSection, onSelect, data }) {
   const tabs = tabsFor(activeSection, data);
   if (tabs.length < 2) return null;
   return (
-    <div role="tablist" aria-label="Views" className="flex flex-wrap gap-0.5 p-0.5 mb-4 w-fit max-w-full"
+    <div role="tablist" aria-label="Views" className="flex flex-nowrap overflow-x-auto gap-0.5 p-0.5 mb-4 w-fit max-w-full"
       style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', borderRadius: 'var(--r-lg)' }}>
       {tabs.map((t) => {
         const active = t.id === activeSection;
@@ -31,7 +31,7 @@ export default function SectionTabs({ activeSection, onSelect, data }) {
           <button key={t.id} type="button" role="tab" aria-selected={active} onClick={() => onSelect(t.id)}
             className="transition-colors"
             style={{
-              minHeight: 36, padding: '0 14px', borderRadius: 'var(--r-md)', fontSize: 13, whiteSpace: 'nowrap',
+              minHeight: 36, padding: '0 14px', borderRadius: 'var(--r-md)', fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0,
               fontWeight: active ? 600 : 500,
               background: active ? 'var(--g-text-hi)' : 'transparent',
               color: active ? 'var(--app-bg)' : 'var(--g-text-soft)',

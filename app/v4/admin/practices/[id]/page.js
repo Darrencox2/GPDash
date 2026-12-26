@@ -113,9 +113,9 @@ export default async function AdminPracticeDetailPage({ params }) {
           </p>
           <div className="flex gap-2 flex-wrap">
             <SettingsLink href={`/v4/practice/${details.slug}?tab=details`} label="Details" />
-            <SettingsLink href={`/v4/practice/${details.slug}?tab=buddy-cover`} label="Buddy cover" />
-            <SettingsLink href={`/v4/practice/${details.slug}?tab=demand`} label="Demand model" />
-            <SettingsLink href={`/v4/practice/${details.slug}?tab=resources`} label="Resources" />
+            <SettingsLink href={`/v4/practice/${details.slug}?tab=buddy-cover`} label="Buddy rules" />
+            <SettingsLink href={`/v4/practice/${details.slug}?tab=demand`} label="Targets and demand" />
+            <SettingsLink href={`/v4/practice/${details.slug}?tab=resources`} label="TeamNet and imports" />
             <SettingsLink href={`/v4/practice/${details.slug}?tab=activity`} label="Activity" />
             <SettingsLink
               href={`/p/${details.slug}`}

@@ -1,6 +1,8 @@
 'use client';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { EmptyState } from '@/components/ui';
+import { Headline } from '@/components/ui';
+import { capacityHeadline } from '@/lib/headline';
 import { getHuddleCapacity, getDateTotals, getDutyDoctor, getSiteColour } from '@/lib/huddle';
 import { matchesStaffMember, toLocalIso, toHuddleDateStr } from '@/lib/data';
 import { predictDemand, getWeatherForecast } from '@/lib/demandPredictor';
@@ -609,8 +611,15 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
   };
 
   return (
-    <div className="-m-4 lg:-m-6 min-h-screen" style={{background:'linear-gradient(135deg, var(--g-ink) 0%, var(--g-ink-2) 50%, var(--g-ink) 100%)'}}>
+    <div className="-m-4 lg:-m-6 min-h-screen page-wash">
       <div className="max-w-[1500px] mx-auto px-3 py-4 sm:p-4 lg:p-6 space-y-4">
+      {huddleData && weeks.length > 0 && (
+        <Headline action={canEdit && data?._v4?.practiceSlug && !weeks.some((w) => w.days.some((d) => d.amT + d.pmT > 0)) ? { label: 'Set targets', href: `/v4/practice/${data._v4.practiceSlug}?tab=demand` } : null} h={capacityHeadline({
+          weeks: weeks.length,
+          days: weeks.flatMap((w) => w.days).filter((d) => d.hasData && !d.isBH && !d.isPast)
+            .map((d) => ({ label: `${d.dayShort} ${d.dayNum} ${d.monthStr}`, urgent: d.amS + d.pmS, target: d.amT + d.pmT })),
+        })} />
+      )}
 
       {/* ═══ DESKTOP LAYOUT — calendar (left) + side panel (right) ═══ */}
       {/* Two-column grid. The calendar fills available width on the left;

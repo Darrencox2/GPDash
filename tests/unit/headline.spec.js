@@ -2,7 +2,7 @@
 // it: same bands (getBand: 120 over, 90 good, 80 tight, below short), and
 // a shortfall that is the sum of each session's own gap.
 import { test, expect } from '@playwright/test';
-import { todayHeadline } from '../../lib/headline.js';
+import { todayHeadline, buddyHeadline, capacityHeadline, staffHeadline, spendHeadline } from '../../lib/headline.js';
 
 test.describe('todayHeadline', () => {
   test('both sessions short: a short day, gaps added', () => {
@@ -45,5 +45,81 @@ test.describe('todayHeadline', () => {
     const h = todayHeadline({ urgentAm: 10, urgentPm: 6, expectedAm: 20, expectedPm: 0 });
     expect(h.title).toBe('Short day. 10 urgent slots short.');
     expect(h.detail).toBe('AM 10 of 20');
+  });
+});
+
+test.describe('buddyHeadline', () => {
+  test('nobody away', () => {
+    expect(buddyHeadline({}).title).toBe('Everyone is in.');
+  });
+  test('all covered, absent and day off counted separately', () => {
+    const h = buddyHeadline({ absentIds: ['a', 'b'], dayOffIds: ['c'], allocations: { a: 'x', b: 'y' }, dayOffAllocations: { c: 'x' } });
+    expect(h.state).toBe('ok');
+    expect(h.title).toBe('3 away, all covered.');
+    expect(h.detail).toBe('2 absent · 1 on a day off');
+  });
+  test('someone without cover is the headline', () => {
+    const h = buddyHeadline({ absentIds: ['a', 'b'], allocations: { a: 'x' } });
+    expect(h.state).toBe('short');
+    expect(h.title).toBe('2 away, 1 without cover.');
+  });
+  test('cover not generated is not reported as uncovered', () => {
+    const h = buddyHeadline({ absentIds: ['a'], generated: false });
+    expect(h.state).toBe('tight');
+    expect(h.title).toBe('1 away. Cover not worked out yet.');
+  });
+  test('closed day', () => {
+    expect(buddyHeadline({ absentIds: ['a'], closed: true }).title).toBe('Closed.');
+  });
+});
+
+test.describe('capacityHeadline', () => {
+  const d = (label, urgent, target) => ({ label, urgent, target });
+  test('short is under 80% of target, the calendar rule', () => {
+    const h = capacityHeadline({ days: [d('Mon 4 Jan', 80, 100), d('Tue 5 Jan', 79, 100), d('Wed 6 Jan', 10, 100)], weeks: 6 });
+    expect(h.state).toBe('short');
+    expect(h.title).toBe('2 short days in the next 6 weeks.');
+    expect(h.detail).toBe('First: Tue 5 Jan.');
+  });
+  test('none short', () => {
+    const h = capacityHeadline({ days: [d('Mon', 90, 100)], weeks: 1 });
+    expect(h.state).toBe('ok');
+    expect(h.title).toBe('No short days in the next 1 week.');
+  });
+  test('days without a target are not judged', () => {
+    expect(capacityHeadline({ days: [d('Mon', 0, 0)] }).state).toBe('none');
+    expect(capacityHeadline({ days: [d('Mon', 0, 0), d('Tue', 50, 100)] }).title).toBe('1 short day in the next 6 weeks.');
+  });
+});
+
+test.describe('staffHeadline', () => {
+  test('growing with a dip on the way', () => {
+    const h = staffHeadline({ now: 61, end: 67, low: 58, endLabel: 'Apr 2027', lowLabel: 'Feb 2027' });
+    expect(h.title).toBe('61 sessions a week now, 67 by Apr 2027.');
+    expect(h.detail).toBe('Low point 58 in Feb 2027.');
+    expect(h.state).toBe('tight');
+  });
+  test('growing with no dip', () => {
+    const h = staffHeadline({ now: 61, end: 67, low: 61, endLabel: 'Apr 2027', lowLabel: 'Dec 2026' });
+    expect(h.state).toBe('ok');
+    expect(h.detail).toBe('It does not dip below where it is now.');
+  });
+  test('flat', () => {
+    expect(staffHeadline({ now: 61, end: 61, low: 61, endLabel: 'Apr 2027' }).title).toBe('61 sessions a week, and the same by Apr 2027.');
+  });
+  test('falling', () => {
+    expect(staffHeadline({ now: 61, end: 55, low: 55, endLabel: 'Apr 2027', lowLabel: 'Apr 2027' }).state).toBe('tight');
+  });
+});
+
+test.describe('spendHeadline', () => {
+  test('total with a review queue', () => {
+    const h = spendHeadline({ total: 4250.4, locumSessions: 12, extras: 1, toReview: 4, monthLabel: 'December 2026' });
+    expect(h.title).toBe('\u00a34,250 in December 2026.');
+    expect(h.detail).toBe('12 locum sessions · 1 confirmed extra · 4 to review');
+    expect(h.state).toBe('tight');
+  });
+  test('nothing to review is neutral', () => {
+    expect(spendHeadline({ total: 0, monthLabel: 'May 2026' }).state).toBe('none');
   });
 });

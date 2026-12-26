@@ -3,7 +3,8 @@ import { useState, useRef, useMemo, useEffect } from 'react';
 import { Button, Card, EmptyState } from '@/components/ui';
 import { getHuddleCapacity, parseHuddleCSV, mergeHuddleData, getNDayAvailability, getPastWeeksRoutine, getDutyDoctor, getDutyDoctorDiagnostic, getBand, getCliniciansForDate, getSiteColour, getActiveSlotTypes } from '@/lib/huddle';
 import SlotFilter from './SlotFilter';
-import { todayHeadline, HEADLINE_INK } from '@/lib/headline';
+import { todayHeadline } from '@/lib/headline';
+import { Headline } from '@/components/ui';
 import WhosInOut from './WhosInOut';
 import HuddleFullscreen from './HuddleFullscreen';
 import { guessGroupFromRole, buddyDefaultsForRole, matchesStaffMember, toLocalIso, toHuddleDateStr, logEvent } from '@/lib/data';
@@ -656,13 +657,8 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
               expectedAm: hs.expectedCapacity?.[dayName]?.am || 0,
               expectedPm: hs.expectedCapacity?.[dayName]?.pm || 0,
             });
-            return (
-              <div className="flex items-baseline gap-x-3 gap-y-1 flex-wrap" data-headline={h.state}>
-                <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 999, background: HEADLINE_INK[h.state], flexShrink: 0, alignSelf: 'center' }} />
-                <p className="font-heading" style={{ fontSize: 22, fontWeight: 600, lineHeight: 1.25, color: 'var(--g-text-hi)', margin: 0 }}>{h.title}</p>
-                <p style={{ fontSize: 13, color: 'var(--g-text-mid)', margin: 0 }}>{h.detail}</p>
-              </div>
-            );
+            const slug = data?._v4?.practiceSlug;
+            return <Headline h={h} action={h.state === 'none' && canEdit && slug ? { label: 'Set targets', href: `/v4/practice/${slug}?tab=demand` } : null} />;
           })()}
       {/* ═══ URGENT ON THE DAY ═══ */}
           {(() => {
