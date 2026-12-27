@@ -669,7 +669,8 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
     const tip = isClosed
       ? `Closed${getClosedReason(dk) ? `: ${getClosedReason(dk)}` : ''}`
       : [abs + off === 0 ? 'Everyone is in' : `${abs + off} not in: ${notInBreakdown(abs, off)}`, ready || isPastDate(dk) ? null : 'Cover not worked out yet', leave.length ? `Leave recorded (${leave.length}):\n${leave.join('\n')}` : null].filter(Boolean).join('\n');
-    return { day, dk, date: new Date(dk + 'T12:00:00').getDate(), notIn: abs + off, isClosed, ready: ready || isPastDate(dk), tip };
+    const inN = ensureArray(st ? st.present : getPresentClinicians(day)).filter((id) => buddyIds.has(id)).length;
+    return { day, dk, date: new Date(dk + 'T12:00:00').getDate(), notIn: abs + off, inN, awayN: abs, offN: off, isClosed, ready: ready || isPastDate(dk), tip };
   });
 
   // The week board: for each day, who is in and covering, and whom.
@@ -682,6 +683,9 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
       const t = g[bid] || { absent: [], dayOff: [] };
       return b && (t.absent.length || t.dayOff.length) ? { b, absent: people(t.absent), dayOff: people(t.dayOff) } : null;
     }).filter(Boolean) : [];
+    // Whoever files and actions comes first, so the red column gathers at
+    // the top of every day and the eye does not hunt for it.
+    rows.sort((x, y) => (y.absent.length > 0) - (x.absent.length > 0));
     return { ...d, has: !!e, rows, leave: weekAbsences[d.day] || [], dateLabel: new Date(d.dk + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) };
   });
 
@@ -699,7 +703,6 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
   const miniChip = {
     absent: { ...miniBase, background: 'var(--sl-short)', color: 'var(--sl-tile-ink)' },
     dayOff: { ...miniBase, background: 'var(--sl-tight-soft)', color: 'var(--sl-tight-fg)', boxShadow: 'inset 0 0 0 1.5px var(--sl-tight)' },
-    leave: { ...miniBase, background: 'var(--sl-over-soft)', color: 'var(--sl-over-fg)', fontWeight: 600 },
   };
   // Attendance in four bands: in, day off, away, and last the people who
   // are leaving or long term absent, who are away every day and so only
@@ -815,61 +818,91 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
 
           </div>
 
-          {/* The week board: one column a day, each showing who covers
-              whom, so the whole week reads at a glance. */}
+          {/* The week board: one column a day. Every column is the same
+              header, the same count of who is in, and the same small table
+              (buddy, files, views), so the days line up and each one reads
+              top to bottom. */}
           <section className="sl-panel hidden md:block" style={{ overflow: 'hidden' }} aria-label="The week">
             <div className="flex" role="group" aria-label="Day">
               {weekBoard.map((d, i) => {
                 const sel = selectedDay === d.day;
+                const today = isToday(d.dk);
+                const cols = { display: 'grid', gridTemplateColumns: '40px minmax(0, 1fr) minmax(0, 1fr)', columnGap: 6 };
+                const head = { fontSize: 11, letterSpacing: '0.03em' };
+                const reasonOf = (x) => { const a = d.leave.find((l) => l.clinician.id === x.id); return a ? tidyReason(a.reason) : null; };
+                const empty = d.isClosed ? (getClosedReason(d.dk) || 'Practice closed')
+                  : !d.ready ? 'Cover not worked out yet'
+                  : d.rows.length === 0 ? (d.has ? (d.awayN + d.offN === 0 ? 'Everyone is in' : 'Nobody needs cover') : 'No cover recorded')
+                  : null;
+                const counts = [
+                  { n: d.inN, word: 'in', bar: 'var(--sl-ok)', fg: 'var(--sl-ok-fg)' },
+                  { n: d.awayN, word: 'away', bar: 'var(--sl-short)', fg: 'var(--sl-short-fg)' },
+                  { n: d.offN, word: 'day off', bar: 'var(--sl-tight)', fg: 'var(--sl-tight-fg)' },
+                ];
                 return (
-                  <button key={d.day} type="button" onClick={() => setSelectedDay(d.day)} aria-pressed={sel} aria-current={isToday(d.dk) ? 'date' : undefined}
+                  <button key={d.day} type="button" onClick={() => setSelectedDay(d.day)} aria-pressed={sel} aria-current={today ? 'date' : undefined}
                     className="text-left flex flex-col"
                     style={{
-                      flex: '1 1 0', minWidth: 0, minHeight: 250, padding: '12px 12px 10px', gap: 8, cursor: 'pointer', color: 'inherit',
-                      background: sel ? 'color-mix(in srgb, var(--accent-2) 14%, transparent)' : 'transparent',
+                      flex: '1 1 0', minWidth: 0, padding: '14px clamp(8px, 0.85vw, 12px) 14px', gap: 12, cursor: 'pointer', color: 'inherit',
+                      background: sel ? 'color-mix(in srgb, var(--accent-2) 12%, transparent)' : 'transparent',
                       border: 0, borderLeft: i ? '1px solid var(--sl-line)' : 0,
-                      boxShadow: sel ? 'inset 0 -3px 0 var(--accent-2), inset 0 0 0 1px color-mix(in srgb, var(--accent-2) 45%, transparent)' : 'none',
+                      boxShadow: sel ? 'inset 0 3px 0 var(--accent-2)' : 'none',
                       opacity: d.isClosed && !sel ? 0.6 : 1,
                     }}>
-                    <span className="sl-sb" style={{ alignItems: 'flex-start', gap: 6 }}>
+                    <span className="sl-sb" title={d.tip} style={{ alignItems: 'flex-start', gap: 6, width: '100%' }}>
                       <span style={{ lineHeight: 1.2 }}>
-                        <span className="sl-h" style={{ display: 'block', fontSize: 18, fontWeight: 600, color: sel ? 'var(--g-text-max)' : 'var(--g-text-hi)' }}>{d.day.slice(0, 3)}{isToday(d.dk) && <span className="sl-d" style={{ fontSize: 12, fontWeight: 500, marginLeft: 6 }}>Today</span>}</span>
+                        <span className="sl-h" style={{ display: 'block', fontSize: 20, fontWeight: 600, color: sel ? 'var(--g-text-max)' : 'var(--g-text-hi)' }}>{d.day.slice(0, 3)}</span>
                         <span className="sl-d" style={{ fontSize: 13 }}>{d.dateLabel}</span>
                       </span>
-                      {d.isClosed ? <Chip tone="mute">Closed</Chip> : !d.ready ? <Chip tone="tight" title="Cover has not been worked out for this day yet">Pending</Chip> : null}
+                      <span className="flex flex-col items-end" style={{ gap: 4 }}>
+                        {today && <span style={{ fontSize: 11, fontWeight: 600, lineHeight: 1.5, padding: '1px 7px', borderRadius: 5, background: 'var(--accent-2)', color: 'var(--g-panel)' }}>Today</span>}
+                        {d.isClosed ? <Chip tone="mute">Closed</Chip> : !d.ready ? <Chip tone="tight" title="Cover has not been worked out for this day yet">Pending</Chip> : null}
+                      </span>
                     </span>
 
-                    <span className="flex flex-col" style={{ gap: 5, flex: 1, minHeight: 0 }}>
-                      {!d.isClosed && d.ready && d.rows.length === 0 && <span className="sl-d" style={{ fontSize: 13 }}>{d.has ? 'Everyone in' : 'No cover recorded'}</span>}
-                      {d.rows.slice(0, 8).map((r) => (
-                        <span key={r.b.id} className="sl-r" style={{ gap: 6, alignItems: 'flex-start' }}>
-                          <span className="sl-h" title={r.b.name} style={{ flex: 'none', width: 30, fontSize: 14, fontWeight: 700, lineHeight: '22px', color: 'var(--g-text-max)' }}>{r.b.initials || '??'}</span>
-                          <span className="sl-d" style={{ flex: 'none', fontSize: 11, lineHeight: '22px' }}>covers</span>
-                          <span className="flex flex-wrap min-w-0" style={{ gap: 4 }}>
-                            {r.absent.map((x) => <span key={x.id} title={`${x.name}: away, file and action`} style={miniChip.absent}>{x.initials || '??'}</span>)}
-                            {r.dayOff.map((x) => <span key={x.id} title={`${x.name}: ${isCpdOn(data, x.id, d.dk) ? 'CPD' : 'day off'}, view only`} style={miniChip.dayOff}>{x.initials || '??'}</span>)}
-                          </span>
+                    {!d.isClosed && (
+                      <span className="flex flex-col" style={{ gap: 6, width: '100%' }}>
+                        <span aria-hidden="true" className="flex" style={{ gap: 2, height: 6 }}>
+                          {counts.filter((c) => c.n > 0).map((c) => <span key={c.word} style={{ flex: `${c.n} 1 0`, minWidth: 4, borderRadius: 3, background: c.bar }} />)}
                         </span>
-                      ))}
-                      {d.rows.length > 8 && <span className="sl-d" style={{ fontSize: 12 }}>and {d.rows.length - 8} more</span>}
-                    </span>
+                        <span className="flex flex-wrap" style={{ columnGap: 10, rowGap: 0, fontSize: 12, lineHeight: 1.4 }}>
+                          {counts.map((c) => <span key={c.word} style={{ whiteSpace: 'nowrap', color: c.n > 0 ? c.fg : 'var(--g-text-mid)' }}><b style={{ fontWeight: 700 }}>{c.n}</b> {c.word}</span>)}
+                        </span>
+                      </span>
+                    )}
 
-                    {!d.isClosed && d.leave.length > 0 && (
-                      <span className="flex flex-wrap items-center" style={{ gap: 4, paddingTop: 8, borderTop: '1px solid var(--sl-line)' }} title={d.leave.map((a) => `${a.clinician.name}: ${tidyReason(a.reason)}`).join('\n')}>
-                        <span className="sl-d" style={{ fontSize: 12, marginRight: 2 }}>On leave ({d.leave.length}):</span>
-                        {d.leave.slice(0, 5).map((a, k) => <span key={k} style={miniChip.leave}>{a.clinician.initials || '??'}</span>)}
-                        {d.leave.length > 5 && <span className="sl-d" style={{ fontSize: 12 }}>+{d.leave.length - 5}</span>}
+                    {empty ? (
+                      <span className="sl-d" style={{ display: 'block', flex: 1, minHeight: 40, fontSize: 13, lineHeight: 1.4, paddingTop: 10, borderTop: '1px solid var(--sl-line)', width: '100%' }}>{empty}</span>
+                    ) : (
+                      <span className="flex flex-col" style={{ width: '100%' }}>
+                        <span style={{ ...cols, paddingBottom: 6, borderBottom: '1px solid var(--sl-line)' }}>
+                          <span className="sl-k" style={head}>Buddy</span>
+                          <span className="sl-k" style={{ ...head, color: 'var(--sl-short-fg)' }}>Files</span>
+                          <span className="sl-k" style={{ ...head, color: 'var(--sl-tight-fg)' }}>Views</span>
+                        </span>
+                        {d.rows.slice(0, 8).map((r, k, shown) => (
+                          <span key={r.b.id} style={{ ...cols, alignItems: 'center', minHeight: 34, padding: '5px 0', borderBottom: k < shown.length - 1 ? '1px solid var(--sl-line)' : 0 }}>
+                            <span className="sl-h" title={r.b.name} style={{ fontSize: 14, fontWeight: 700, color: 'var(--g-text-max)' }}>{r.b.initials || '??'}</span>
+                            <span className="flex flex-wrap" style={{ gap: 4 }}>
+                              {r.absent.map((x) => <span key={x.id} title={`${x.name}: ${reasonOf(x) || 'away'}. ${r.b.name} files and actions`} style={miniChip.absent}>{x.initials || '??'}</span>)}
+                            </span>
+                            <span className="flex flex-wrap" style={{ gap: 4 }}>
+                              {r.dayOff.map((x) => <span key={x.id} title={`${x.name}: ${isCpdOn(data, x.id, d.dk) ? 'CPD' : reasonOf(x) ? `${reasonOf(x)}, day off` : 'day off'}. ${r.b.name} only views`} style={miniChip.dayOff}>{x.initials || '??'}</span>)}
+                            </span>
+                          </span>
+                        ))}
+                        {d.rows.length > 8 && <span className="sl-d" style={{ fontSize: 12, paddingTop: 6 }}>and {d.rows.length - 8} more</span>}
                       </span>
                     )}
                   </button>
                 );
               })}
             </div>
-            <div className="sl-r sl-d" style={{ gap: 16, flexWrap: 'wrap', fontSize: 12, padding: '8px 14px', borderTop: '1px solid var(--sl-line)' }}>
-              <span className="sl-r" style={{ gap: 6 }}><b className="sl-h" style={{ color: 'var(--g-text-max)', fontSize: 13 }}>AB</b> in, and covering the people beside them</span>
-              <span className="sl-r" style={{ gap: 6 }}><span style={miniChip.absent}>AB</span> Away: file and action</span>
-              <span className="sl-r" style={{ gap: 6 }}><span style={miniChip.dayOff}>AB</span> Day off: view only</span>
-              <span className="sl-r" style={{ gap: 6 }}><span style={miniChip.leave}>AB</span> Leave recorded</span>
+            <div className="sl-r sl-d" style={{ gap: 18, flexWrap: 'wrap', fontSize: 12, padding: '10px 14px', borderTop: '1px solid var(--sl-line)' }}>
+              <span className="sl-r" style={{ gap: 6 }}><b className="sl-h" style={{ color: 'var(--g-text-max)', fontSize: 13 }}>AB</b> Buddy: in, and covering</span>
+              <span className="sl-r" style={{ gap: 6 }}><span style={miniChip.absent}>AB</span> Away: buddy files and actions</span>
+              <span className="sl-r" style={{ gap: 6 }}><span style={miniChip.dayOff}>AB</span> Day off: buddy only views</span>
+              <span style={{ marginLeft: 'auto' }}>Hover a name for the reason</span>
             </div>
           </section>
 
