@@ -379,6 +379,12 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
   const predicted = t ? Math.round(t.predicted) : 0;
   const urgentTotal = urgentAm + urgentPm;
   const needed = Math.round(predicted * convRate);
+  // Urgent slots against what predicted demand would need. A different
+  // question from the gauge (slots against the target), so its tile says
+  // "against predicted demand" in words and carries its own colour.
+  const dcSettings = hs?.demandCapacity || {};
+  const coverage = needed > 0 ? Math.round((urgentTotal / needed) * 100) : null;
+  const coverState = coverage == null || !capacity ? null : coverage >= (dcSettings.greenPct ?? 100) ? 'ok' : coverage >= (dcSettings.amberPct ?? 80) ? 'tight' : 'short';
 
   // The gauge: the day's urgent slots against the day's target. Its number
   // is the whole day; its colour is the worse of the two sessions, so a
@@ -527,14 +533,16 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
 
             <div style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: u(10, 6), marginTop: u(12, 8), marginBottom: t ? undefined : 'auto' }}>
               {[
-                { label: 'Predicted demand', value: predicted || '–', sub: needed > 0 ? `requests, about ${needed} urgent` : 'requests today', title: needed > 0 ? `${predicted} requests predicted, ${Math.round(convRate * 100)}% of them expected to need an urgent appointment` : undefined },
-                { label: 'Urgent free now', value: capacity ? availAm + availPm : '–', sub: capacity ? `of ${urgentTotal} today` : 'no report for this day', title: 'Urgent slots not yet booked, including embargoed ones' },
+                { label: 'Predicted demand', value: predicted || '–', sub: 'requests today' },
+                { label: 'Against predicted demand', value: coverState ? `${coverage}%` : '–', state: coverState,
+                  sub: !capacity ? 'no report for this day' : needed > 0 ? `${urgentTotal} urgent slots, about ${needed} needed` : 'no prediction for this day',
+                  title: needed > 0 ? `${predicted} requests predicted, ${Math.round(convRate * 100)}% of them expected to need an urgent appointment, so about ${needed}. This is a different measure from the gauge, which compares urgent slots with your target.` : undefined },
                 { label: 'Routine, 28 days', value: !huddleData ? '–' : routineDays.slice(0, 28).filter(d => d.available !== null && !d.isWeekend).reduce((s, d) => s + (d.available || 0) + (d.embargoed || 0), 0), sub: 'available' },
                 { label: 'Clinicians in', value: categories.inPractice.length, sub: `of ${visibleStaff.length}`, title: 'Everyone shown on the board, not only those in buddy cover' },
               ].map((s, i) => (
                 <div key={i} className="sl-in" title={s.title} style={{ padding: `${u(8, 5)} ${u(14, 8)}`, lineHeight: 1.2 }}>
                   <div className="sl-d" style={{ fontSize: u(14, 11) }}>{s.label}</div>
-                  <div className="sl-h" style={{ fontSize: u(28, 18), fontWeight: 500, color: 'var(--g-text-max)', fontVariantNumeric: 'tabular-nums' }}>{s.value}</div>
+                  <div className="sl-h" style={{ fontSize: u(28, 18), fontWeight: 500, color: s.state ? `var(--sl-${s.state}-fg)` : 'var(--g-text-max)', fontVariantNumeric: 'tabular-nums' }}>{s.value}</div>
                   <div className="sl-d" style={{ fontSize: u(13, 11) }}>{s.sub}</div>
                 </div>
               ))}

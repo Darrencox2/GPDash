@@ -165,10 +165,10 @@ function StaffingBlock({ entries, teamClin }) {
               <span style={{ fontWeight: 600, color: 'var(--g-text-hi)' }}>{e.site.name}</span>
               {split && <span className="sl-d"> {'\u00b7'} {split}</span>}
               <span style={{ display: 'block', color: 'var(--g-text-soft)' }}>
-                {e.counted.length ? e.counted.map((nm) => tidyName(nm, teamClin)).join(', ') : 'Nobody with routine slots'}
+                {e.counted.length ? e.counted.map((nm) => tidyName(nm, teamClin)).join(', ') : 'Nobody with bookable slots'}
               </span>
               {e.basedButOut.length > 0 && (
-                <span className="sl-d" style={{ display: 'block' }}>Here without routine slots: {e.basedButOut.map((nm) => tidyName(nm, teamClin)).join(', ')}</span>
+                <span className="sl-d" style={{ display: 'block' }}>Here without bookable slots: {e.basedButOut.map((nm) => tidyName(nm, teamClin)).join(', ')}</span>
               )}
             </span>
             <span className="text-right" style={{ flex: 'none', lineHeight: 1.45 }}>
@@ -179,7 +179,7 @@ function StaffingBlock({ entries, teamClin }) {
           </div>
         );
       })}
-      <p className="sl-d" style={{ fontSize: 12, margin: '8px 0 0', lineHeight: 1.45 }}>A clinician counts for a site only with routine slots there. Each site is judged on its thinnest session.</p>
+      <p className="sl-d" style={{ fontSize: 12, margin: '8px 0 0', lineHeight: 1.45 }}>A clinician counts for a site only with bookable slots there, urgent or routine. Each site is judged on its thinnest session.</p>
     </section>
   );
 }

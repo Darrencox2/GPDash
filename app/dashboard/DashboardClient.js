@@ -39,6 +39,7 @@ import Sidebar from '@/components/Sidebar';
 import LinkClinicianSuggest from '@/components/LinkClinicianSuggest';
 import { canEditPracticeData, isPlatformAdmin } from '@/lib/permissions';
 import { createClient } from '@/utils/supabase/client';
+import { takeFreshEntries, storeAuditEntries, loadAuditLog, AUDIT_KEEP } from '@/lib/audit-log';
 import { DashboardCompletenessStrip } from '@/app/v4/_lib/SectionStatus';
 import { reportError } from '@/lib/report-error';
 import { noteAction, getTrail, isStaleBuildError, buildErrorReport } from '@/lib/error-context';
@@ -767,6 +768,18 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
       }
     }
 
+    // Audit trail: send each entry a page has just added to the audit
+    // table, and mark it so it is never sent twice. Best effort, and it
+    // says so if it fails: the save itself still goes ahead.
+    const { fresh, log } = takeFreshEntries(newData.auditLog);
+    if (fresh.length) {
+      newData = { ...newData, auditLog: log };
+      const v = newData._v4 || {};
+      storeAuditEntries(supabase, v.practiceId, fresh, v.userName || v.userEmail || null).then((err) => {
+        if (err) toast(`The audit log entry was not recorded: ${err}`, 'warning', 6000);
+      });
+    }
+
     // Optimistic local update
     setData(newData);
     setDataVersion(v => v + 1);
@@ -780,7 +793,27 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
 
     // Return a promise in case caller wants to await; resolves when flush completes
     return new Promise((resolve) => { pending.pendingResolves.push(resolve); });
+  // supabase and toast are stable for the life of the page.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flushSave]);
+
+  // The audit log lives in its own table; read it once the practice is
+  // known and again after a refresh. Entries added since (not yet stored
+  // when the read began) stay at the top.
+  const auditPracticeId = data?._v4?.practiceId || null;
+  const refreshAuditLog = useCallback(async (pid) => {
+    if (!pid) return;
+    const { log, error } = await loadAuditLog(supabase, pid);
+    if (error) { console.warn('audit log read failed:', error); return; }
+    setData(prev => {
+      if (!prev || prev._v4?.practiceId !== pid) return prev;
+      // Keep only entries not yet sent; anything sent is in the table.
+      const local = (Array.isArray(prev.auditLog) ? prev.auditLog : []).filter(e => e && !e.stored);
+      return { ...prev, auditLog: [...local, ...log].slice(0, AUDIT_KEEP) };
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => { refreshAuditLog(auditPracticeId); }, [auditPracticeId, refreshAuditLog]);
 
   // Flush any pending save when the user navigates away (or component unmounts)
   useEffect(() => {
@@ -1130,6 +1163,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
         return keep && next?._v4 && !next._v4.userName ? { ...next, _v4: { ...next._v4, userName: keep } } : next;
       });
       setDataVersion(v => v + 1);
+      refreshAuditLog(json._v4?.practiceId);
       setSaveConflict(null);
       toast('Refreshed - showing the latest saved data', 'success', 2500);
       return { ok: true };

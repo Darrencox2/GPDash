@@ -1154,14 +1154,14 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
               const sb = supabaseRef.current;
               if (sb) {
                 const practiceId = data?._v4?.practiceId;
-                const userId = data?._v4?.userId;
                 if (practiceId) {
-                  const { error: aErr } = await sb.from('audit_events').insert({
-                    practice_id: practiceId,
-                    user_id: userId || null,
+                  // Through the database function: the table refuses a
+                  // direct insert, so the old one here never landed.
+                  const { error: aErr } = await sb.rpc('log_audit_event', {
+                    target_practice_id: practiceId,
                     event_type: 'buddy_allocations_edited',
                     description: `Manually reassigned ${override.type === 'dayOff' ? 'day-off' : 'absent'} cover`,
-                    details: { date: dateKey, override },
+                    details: { kind: 'allocation', by: me || null, date: dateKey, override },
                   });
                   if (aErr) console.warn('audit_events insert failed', aErr);
                 }

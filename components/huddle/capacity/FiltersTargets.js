@@ -95,7 +95,7 @@ export default function FiltersTargets({
                 );
               })}
             </div>
-            <p className="sl-d" style={{ fontSize: 12, margin: '6px 0 0', lineHeight: 1.45 }}>Roles come from the staff register. A clinician counts for a site only with routine slots there, and each site is judged on its thinnest session; the whole practice is counted across the day.{!canEdit && ' Only editors can change these.'}</p>
+            <p className="sl-d" style={{ fontSize: 12, margin: '6px 0 0', lineHeight: 1.45 }}>Roles come from the staff register. A clinician counts for a site only with bookable slots there, urgent or routine, and each site is judged on its thinnest session; the whole practice is counted across the day.{!canEdit && ' Only editors can change these.'}</p>
           </section>
         )}
       </div>

@@ -25,7 +25,7 @@ GP practice dashboard for Winscombe & Banwell Family Practice. Next.js + Supabas
 
 ## Domain facts
 - EMIS row times are session buckets ("Before 12:59" / "After or At 13:00"), not clocks.
-- EMIS clipboard reports: no Unicode box-drawing, no multiple tabs; initials padded to 4 chars + single tab; buddy link must be `www.gpdash.net/buddy`.
+- EMIS clipboard reports: no Unicode box-drawing, no multiple tabs; initials padded to 4 chars + single tab; buddy link is the practice's own public address (`gpdash.net/buddy/<practice-slug>`), not the bare `/buddy`.
 - Supabase migrations in `supabase/migrations/**` auto-apply via GitHub Actions on push to `v4-rebuild` — pushing IS applying; never apply manually.
 - Design language: dark glass (`.glass*` classes), fonts DM Sans / Space Mono / Outfit; site colours Locking `#f97316`, Winscombe `#8b5cf6`, Banwell `#84cc16`.
 

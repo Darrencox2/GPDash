@@ -2,7 +2,6 @@
 // The practice's own activity list: uploads, allocations, settings and
 // staff changes, newest first, with a filter by kind.
 import { useState, useMemo } from 'react';
-import { confirmDialog } from '@/components/ui';
 import { Panel } from '@/components/ui/slate';
 
 const TYPE_META = {
@@ -43,7 +42,7 @@ function formatRelativeTime(isoString) {
   return ''; // older than a week: the date itself says it
 }
 
-export default function AuditLog({ data, saveData }) {
+export default function AuditLog({ data }) {
   const [filterType, setFilterType] = useState('all');
   const [showAll, setShowAll] = useState(false);
   const log = useMemo(() => (Array.isArray(data?.auditLog) ? data.auditLog : []), [data?.auditLog]);
@@ -56,11 +55,6 @@ export default function AuditLog({ data, saveData }) {
 
   const filtered = log.filter(e => filterType === 'all' || e.type === filterType);
   const visible = showAll ? filtered : filtered.slice(0, SHOWN);
-
-  const handleClear = async () => {
-    if (!(await confirmDialog({ title: 'Clear the audit log?', message: `All ${log.length} ${log.length === 1 ? 'event' : 'events'} will be removed for everyone at the practice. This cannot be undone.`, confirmLabel: 'Clear log', danger: true }))) return;
-    saveData({ ...data, auditLog: [] });
-  };
 
   if (log.length === 0) {
     return (
@@ -80,8 +74,7 @@ export default function AuditLog({ data, saveData }) {
   return (
     <Panel
       title="Audit log"
-      sub={`${log.length} ${log.length === 1 ? 'event' : 'events'}. The most recent 500 are kept.`}
-      right={saveData ? <button type="button" onClick={handleClear} className="sl-link" style={{ color: 'var(--sl-short-fg)', minHeight: 32 }}>Clear log</button> : null}
+      sub={`${log.length} ${log.length === 1 ? 'event' : 'events'}. The most recent 500 are shown; the record is permanent.`}
     >
       <div role="group" aria-label="Filter by kind" className="flex flex-wrap" style={{ gap: 6, padding: '12px 20px', borderBottom: '1px solid var(--sl-line)' }}>
         {filterButton('all', 'All', log.length)}
@@ -99,7 +92,7 @@ export default function AuditLog({ data, saveData }) {
               </span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: 'block', lineHeight: 1.45, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>{entry.description}</span>
-                <span className="sl-d" style={{ display: 'block', fontSize: 13, marginTop: 1 }}>{[meta.label, formatRelativeTime(entry.timestamp), stamp(entry.timestamp)].filter(Boolean).join(' · ')}</span>
+                <span className="sl-d" style={{ display: 'block', fontSize: 13, marginTop: 1 }}>{[meta.label, entry.by, formatRelativeTime(entry.timestamp), stamp(entry.timestamp)].filter(Boolean).join(' · ')}</span>
               </span>
             </li>
           );

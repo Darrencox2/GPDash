@@ -17,7 +17,7 @@
 //     projection rather than actuals
 import { useState, useMemo, Fragment } from 'react';
 import { getCliniciansForDate, getDutyDoctor } from '@/lib/huddle';
-import { toHuddleDateStr, toLocalIso, getScheduledSessions, matchesStaffMember, titleCaseName } from '@/lib/data';
+import { toHuddleDateStr, toLocalIso, getScheduledSessions, matchesStaffMember, titleCaseName, findCoveringAbsence } from '@/lib/data';
 import { getWeekDayDetail, classifyStaffRole, getRoutineTypeSet, getUrgentTypeSet } from '@/lib/site-staffing';
 import { predictDemand } from '@/lib/demandPredictor';
 import StaffFilter, { staffRoleOptions, usePersistedRoles } from '@/components/ui/StaffFilter';
@@ -131,9 +131,19 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
         const bySession = { M: [], A: [], E: [] };
         for (const c of teamClin || []) {
           if (classifyStaffRole(c.role) !== 'gp') continue;
+          // The rota alone does not know who is away. Leave out anyone
+          // with recorded absence on the day (leave, long-term absence,
+          // study) and anyone past their leaving date; a half-day entry
+          // removes only that session.
+          if (c.status === 'left' || c.longTermAbsent) continue;
+          if (c.windDown?.type === 'left' && c.windDown.endDate && iso > c.windDown.endDate) continue;
+          const away = findCoveringAbsence(data, c.id, iso);
+          const awayKey = away?.session === 'am' ? 'M' : away?.session === 'pm' ? 'A' : away ? 'ALL' : null;
+          if (awayKey === 'ALL') continue;
           const sess = getScheduledSessions(data, c.id, dayName) || [];
           for (const s of sess) {
             const key = String(s).toUpperCase().charAt(0);
+            if (key === awayKey) continue;
             if (bySession[key]) bySession[key].push(c.name);
           }
         }
@@ -420,7 +430,7 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
               <span style={{ width: 4, borderRadius: 3, border: '1px dashed var(--g-text-mid)', flex: 'none' }} />
               <div className="sl-d text-[13px] font-semibold leading-tight pt-1">
                 Rota projection
-                <div className="font-normal text-[12px]">GPs on the rota</div>
+                <div className="font-normal text-[12px]">GPs on the rota, less recorded absence</div>
               </div>
             </div>
             {days.map((d) => {

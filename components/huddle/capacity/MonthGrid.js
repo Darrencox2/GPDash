@@ -249,7 +249,7 @@ export default function MonthGrid({
       </div>
       {showStaffing && sites.length > 0 && (
         <div className="sl-r" style={{ flexWrap: 'wrap', gap: '6px 14px', fontSize: 12, paddingTop: 6 }}>
-          <span className="sl-d">Site staffing, clinicians with routine slots in the thinnest session against the minimum:</span>
+          <span className="sl-d">Site staffing, clinicians with bookable slots in the thinnest session against the minimum:</span>
           {sites.map((st) => (
             <span key={st.name} className="sl-r" style={{ gap: 6 }}>
               <span aria-hidden="true" style={{ width: 3, height: 12, borderRadius: 2, background: st.colour || 'var(--g-text-mid)' }} />

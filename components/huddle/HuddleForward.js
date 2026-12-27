@@ -561,7 +561,7 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
             )}
             {staffTip.entry.basedButOut.length > 0 && (
               <div style={{ marginTop: 8 }}>
-                <div className="sl-k" style={{ fontSize: 11, marginBottom: 2 }}>Based here, no routine slots today</div>
+                <div className="sl-k" style={{ fontSize: 11, marginBottom: 2 }}>Based here, no bookable slots today</div>
                 {staffTip.entry.basedButOut.map((n) => <div key={n} className="sl-d" style={{ lineHeight: 1.45 }}>{n}</div>)}
               </div>
             )}

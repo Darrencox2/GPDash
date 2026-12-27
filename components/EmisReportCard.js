@@ -67,8 +67,7 @@ export default function EmisReportCard({ variant = 'card' }) {
             </div>
 
             <p className="sl-d" style={{ fontSize: 13, margin: '10px 0 0' }}>
-              These steps are for standard EMIS Web. If your practice&apos;s EMIS is laid out differently, ask your IT lead
-              or <a href="mailto:darren.cox2@nhs.net" className="sl-link">get in touch</a>.
+              These steps are for standard EMIS Web. If your practice&apos;s EMIS is laid out differently, ask your IT lead.
             </p>
           </div>
         )}

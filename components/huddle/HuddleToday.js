@@ -9,6 +9,7 @@ import WhosInOut from './WhosInOut';
 import HuddleFullscreen from './HuddleFullscreen';
 import { guessGroupFromRole, buddyDefaultsForRole, matchesStaffMember, toLocalIso, toHuddleDateStr, logEvent } from '@/lib/data';
 import { predictDemand } from '@/lib/demandPredictor';
+import { useWeather } from '@/components/huddle/useDemandInputs';
 import { getSchoolHolidaysForLEA } from '@/lib/school-holidays-by-lea';
 import { SevenDayStrip, TwentyEightDayChart, ACCENT_BAR_COLOURS, ClinicianDayPanel } from './HuddleShared';
 import { canEditPracticeData } from '@/lib/permissions';
@@ -414,9 +415,12 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     }
     return opts;
   }, [data?._v4?.demandSettings, data?._v4?.practiceAdminDistrict, data?._v4?.practiceListSize]);
+  // The forecast for the day being viewed, when there is one: the wall
+  // board and the briefing use it too, so all three agree.
+  const weather = useWeather(data);
   const viewingPrediction = useMemo(
-    () => predictDemand(viewingDate, null, predictionOptions),
-    [viewingDate, predictionOptions]
+    () => predictDemand(viewingDate, weather?.[toLocalIso(viewingDate)] || null, predictionOptions),
+    [viewingDate, predictionOptions, weather]
   );
   const isPracticeClosed = !hasSlots || viewingPrediction?.isBankHoliday || viewingDate.getDay() === 0 || viewingDate.getDay() === 6;
 

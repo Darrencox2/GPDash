@@ -4,6 +4,7 @@
 // in print it deliberately flips to ink-on-paper.
 import { useMemo } from 'react';
 import { assembleBriefing } from '@/lib/briefing';
+import { useDemandInputs } from '@/components/huddle/useDemandInputs';
 import { todayHeadline } from '@/lib/headline';
 import { ClosedDayIcon } from '@/components/ui/ClosedDay';
 import { PageTop, Panel, Chip, Sq, Tile } from '@/components/ui/slate';
@@ -40,18 +41,19 @@ const Star = () => <svg aria-hidden="true" width="16" height="16" viewBox="0 0 2
 export default function MorningBriefing({ data, huddleData, huddleMessages }) {
   // On a closed day the useful briefing is the NEXT open day: a bank
   // holiday evening glance wants tomorrow's sheet, not an empty card.
+  const { options: predictionOptions, weather } = useDemandInputs(data);
   const { b, skippedFrom } = useMemo(() => {
     let cursor = new Date();
-    let first = assembleBriefing({ data, huddleData, huddleMessages, date: cursor });
+    let first = assembleBriefing({ data, huddleData, huddleMessages, date: cursor, predictionOptions, weather });
     if (!first.closed) return { b: first, skippedFrom: null };
     const from = first;
     for (let i = 0; i < 7; i++) {
       cursor = new Date(cursor); cursor.setDate(cursor.getDate() + 1);
-      const next = assembleBriefing({ data, huddleData, huddleMessages, date: cursor });
+      const next = assembleBriefing({ data, huddleData, huddleMessages, date: cursor, predictionOptions, weather });
       if (!next.closed) return { b: next, skippedFrom: from };
     }
     return { b: first, skippedFrom: null };
-  }, [data, huddleData, huddleMessages]);
+  }, [data, huddleData, huddleMessages, predictionOptions, weather]);
 
   const dateLine = b.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
