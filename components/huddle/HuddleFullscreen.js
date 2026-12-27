@@ -1,6 +1,6 @@
 'use client';
 import { useState, useEffect, useRef, useMemo, memo } from 'react';
-import { matchesStaffMember, toLocalIso, toHuddleDateStr } from '@/lib/data';
+import { matchesStaffMember, toLocalIso, toHuddleDateStr, manualStateFor } from '@/lib/data';
 import { getHuddleCapacity, getCliniciansForDate, getClinicianLocationsForDate, getNDayAvailability, getDutyDoctor, getBand, getSiteColour } from '@/lib/huddle';
 import { predictDemand, getWeatherForecast } from '@/lib/demandPredictor';
 import { getSchoolHolidaysForLEA } from '@/lib/school-holidays-by-lea';
@@ -312,28 +312,25 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
   const csvLocationMap = useMemo(() => { if (!huddleData?.dates?.includes(todayDateStr)) return {}; return getClinicianLocationsForDate(huddleData, todayDateStr); }, [huddleData, todayDateStr]);
   const personLocationMap = useMemo(() => { const map = {}; allClinicians.forEach(p => { Object.entries(csvLocationMap).forEach(([csvName, loc]) => { if (matchesStaffMember(csvName, p)) map[p.id] = loc; }); }); return map; }, [allClinicians, csvLocationMap]);
   const absenceMap = useMemo(() => { const m = {}; ensureArray(data.plannedAbsences).forEach(a => { if (dateKey >= a.startDate && dateKey <= a.endDate) m[a.clinicianId] = a.reason || 'Leave'; }); return m; }, [data.plannedAbsences, dateKey]);
-  const dayKey = `${dateKey}-${dayName}`;
-  const manualOverride = data.dailyOverrides?.[dayKey];
-  const manualPresent = useMemo(
-    () => (manualOverride?.present ? new Set(ensureArray(manualOverride.present)) : null),
-    [manualOverride],
-  );
+  const handAway = useMemo(() => { const ids = new Set(); ensureArray(data.plannedAbsences).forEach(a => { if (dateKey >= a.startDate && dateKey <= a.endDate && a.source !== 'teamnet' && a.session !== 'am' && a.session !== 'pm') ids.add(a.clinicianId); }); return ids; }, [data.plannedAbsences, dateKey]);
   const categories = useMemo(() => {
     const inP = [], leave = [], off = [];
     visibleStaff.forEach(p => {
       if (p.longTermAbsent || p.status === 'longTermAbsent') { leave.push({ person: p, reason: 'LTA' }); return; }
-      if (manualPresent !== null) {
-        const isManualScheduled = ensureArray(manualOverride?.scheduled || []).includes(p.id);
-        if (isManualScheduled && !manualPresent.has(p.id)) { leave.push({ person: p, reason: absenceMap[p.id] || 'Absent' }); return; }
-        if (manualPresent.has(p.id)) { inP.push({ person: p }); return; }
-      }
-      if (absenceMap[p.id]) { leave.push({ person: p, reason: absenceMap[p.id] }); return; }
+      // Same order as Today and Buddy cover: manual change, hand-entered
+      // absence, then EMIS, then TeamNet leave.
+      const manual = manualStateFor(data, dateKey, dayName, p.id);
+      if (manual === 'absent') { leave.push({ person: p, reason: absenceMap[p.id] || 'Absent' }); return; }
+      if (manual === 'present') { inP.push({ person: p }); return; }
+      if (manual === 'dayoff') { off.push({ person: p }); return; }
+      if (handAway.has(p.id)) { leave.push({ person: p, reason: absenceMap[p.id] || 'Absent' }); return; }
       if (hasCSV && csvPresentIds.has(p.id)) { inP.push({ person: p }); return; }
+      if (absenceMap[p.id]) { leave.push({ person: p, reason: absenceMap[p.id] }); return; }
       if (!hasCSV && p.buddyCover && ensureArray(data.weeklyRota?.[dayName])?.includes(p.id)) { inP.push({ person: p }); return; }
       off.push({ person: p });
     });
     return { inPractice: inP, leaveAbsent: leave, dayOff: off };
-  }, [visibleStaff, csvPresentIds, absenceMap, manualPresent, manualOverride, hasCSV, data.weeklyRota, dayName]);
+  }, [visibleStaff, csvPresentIds, absenceMap, handAway, data, dateKey, hasCSV, dayName]);
   // Sort by configured site order from data.roomAllocation.sites. Unknown
   // CSV-only locations sort to the end alphabetically.
   const fsSiteOrder = useMemo(() => {

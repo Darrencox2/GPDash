@@ -48,6 +48,23 @@ function toPublicClinicians(clinicians) {
   }));
 }
 
+function toPublicOverrides(overrides) {
+  const out = {};
+  for (const [key, o] of Object.entries(overrides || {})) {
+    if (!o) continue;
+    const meta = {};
+    for (const [cid, m] of Object.entries(o.meta || {})) {
+      if (m?.to) meta[cid] = { to: m.to };
+    }
+    out[key] = {
+      present: o.present || [],
+      scheduled: o.scheduled || [],
+      ...(Object.keys(meta).length ? { meta } : {}),
+    };
+  }
+  return out;
+}
+
 export async function GET(request, ctx) {
   try {
     const params = await ctx.params;
@@ -154,7 +171,10 @@ export async function GET(request, ctx) {
       })),
       settings: v3Shape.settings,        // buddy weights
       closedDays: v3Shape.closedDays,
-      dailyOverrides: v3Shape.dailyOverrides,
+      // Who is in and out on a hand-changed day, and which way each person
+      // was changed - never who changed it or when (meta.by is a staff
+      // name or email).
+      dailyOverrides: toPublicOverrides(v3Shape.dailyOverrides),
       allocationHistory,
     }, {
       headers: {

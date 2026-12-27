@@ -59,7 +59,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
   const canEdit = canEditPracticeData(data);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const { ensureArray, getDateKey, getDateKeyForDay, getTodayKey, isPastDate, isToday, isClosedDay, getClosedReason, toggleClosedDay, hasPlannedAbsence, getPlannedAbsenceReason, getPresentClinicians, getAbsentClinicians, getDayOffClinicians, getClinicianStatus, togglePresence, getCurrentAllocations, getClinicianById, getWeekAbsences, dataVersion, setDataVersion, setData } = helpers;
+  const { ensureArray, getDateKey, getDateKeyForDay, getTodayKey, isPastDate, isToday, isClosedDay, getClosedReason, toggleClosedDay, hasPlannedAbsence, getPlannedAbsenceReason, getPresentClinicians, getAbsentClinicians, getDayOffClinicians, getClinicianStatus, getDayStatus, emis, togglePresence, getCurrentAllocations, getClinicianById, getWeekAbsences, dataVersion, setDataVersion, setData } = helpers;
 
   // Lazy supabase client for the manual override audit-log insert.
   // Allocations themselves still flow through saveData → /api/v4/data
@@ -103,25 +103,12 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
   const hasAllocations = currentAlloc && (Object.keys(currentAlloc.allocations || {}).length > 0 || Object.keys(currentAlloc.dayOffAllocations || {}).length > 0);
   const groupedAllocations = currentAlloc ? groupAllocationsByCovering(currentAlloc.allocations || {}, currentAlloc.dayOffAllocations || {}, presentIds) : {};
 
-  const overriddenIds = (() => {
-    const dateKey = getDateKey();
-    const dayKey = `${dateKey}-${selectedDay}`;
-    const override = data?.dailyOverrides?.[dayKey];
-    if (!override?.present) return new Set();
-    const plannedAbs = Array.isArray(data.plannedAbsences) ? data.plannedAbsences : Object.values(data.plannedAbsences || {});
-    const rota = data.weeklyRota?.[selectedDay] || [];
-    const scheduled = Array.isArray(rota) ? rota : Object.values(rota);
-    const naturalPresent = new Set(scheduled.filter(id => {
-      const c = cliniciansList.find(c => c.id === id);
-      if (!c || c.longTermAbsent) return false;
-      return !plannedAbs.some(a => a.clinicianId === id && dateKey >= a.startDate && dateKey <= a.endDate);
-    }));
-    const overridePresent = new Set(Array.isArray(override.present) ? override.present : Object.values(override.present));
-    const changed = new Set();
-    overridePresent.forEach(id => { if (!naturalPresent.has(id)) changed.add(id); });
-    naturalPresent.forEach(id => { if (!overridePresent.has(id)) changed.add(id); });
-    return changed;
-  })();
+  // One source for the day: who is in, why, and who was changed by hand.
+  // (This used to recompute "natural" attendance from the rota here, which
+  // could not know about EMIS.)
+  const dayStatus = getDayStatus ? getDayStatus(selectedDay) : null;
+  const overriddenIds = new Set(dayStatus?.overriddenIds || []);
+  const whyOf = (id) => dayStatus?.why?.[id] || null;
 
   const csvMismatches = (() => {
     if (!huddleData) return { presentNoCSV: new Set(), absentHasCSV: new Set() };
@@ -201,29 +188,48 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
     const scheduled = (Array.isArray(dayRota) ? dayRota : Object.values(dayRota)).includes(c.id);
     const planned = hasPlannedAbsence(c.id, dateKey);
     const reason = planned ? getPlannedAbsenceReason(c.id, dateKey) : null;
-    const isOverridden = overriddenIds.has(c.id) && currentAlloc?.hasOverride;
-    const cpd = !isOverridden && (computeDayStatus(data, dateKey, selectedDay).cpd || []).includes(c.id);
+    const isOverridden = overriddenIds.has(c.id) || whyOf(c.id) === 'manual';
+    const cpd = !isOverridden && (dayStatus?.cpd || []).includes(c.id);
+    const why = whyOf(c.id);
     const lines = [];
 
     if (c.longTermAbsent) {
       lines.push('Flagged as long-term absent, so always counted as away until that flag is cleared.');
+    } else if (isOverridden) {
+      lines.push(status === 'present' ? 'Manually set to present for today. This wins over EMIS and TeamNet.'
+        : status === 'absent' ? 'Manually set to absent for today. This wins over EMIS and TeamNet.'
+        : 'Manually set to a day off for today. This wins over EMIS and TeamNet.');
+    } else if (why === 'emis-in') {
+      lines.push('EMIS has sessions for them today, so they are counted as in.');
+    } else if (why === 'emis-in-extra') {
+      lines.push(`EMIS has sessions for them today, so they are counted as in, although ${selectedDay} is not one of their usual working days.`);
+    } else if (why === 'emis-in-clash') {
+      lines.push(`EMIS has sessions for them today, so they are counted as in. TeamNet has them on leave${reason ? ` (${reason})` : ''} - one of the two needs correcting.`);
+    } else if (why === 'emis-out-leave') {
+      lines.push(`Nothing in EMIS for them today, and leave is recorded${reason ? ` (${reason})` : ''}.`);
+    } else if (why === 'emis-out-cpd') {
+      lines.push(status === 'absent'
+        ? 'On CPD today and away the next day they are due in, so cover files and actions their results.'
+        : 'On CPD today - treated like a day off, so cover only views results.');
+    } else if (why === 'emis-out-swap') {
+      lines.push(`${selectedDay} is a usual working day, but EMIS has nothing for them today and no leave is recorded. They are working either side, so this is treated as a swapped day off - cover only views results.`);
+    } else if (why === 'emis-out-run') {
+      lines.push(`${selectedDay} is a usual working day, but EMIS has nothing for them today or on a neighbouring working day, and no leave is recorded. Treated as away - cover files and actions their results.`);
     } else if (status === 'present') {
-      lines.push(isOverridden
-        ? `Manually set to present for today — this overrides the usual ${selectedDay} pattern.`
-        : `Works ${selectedDay}s in the working-days grid, and has no leave recorded for today.`);
+      lines.push(`Works ${selectedDay}s in the working-days grid, and has no leave recorded for today.`);
     } else if (cpd && status === 'dayoff') {
       lines.push('On CPD today - treated like a day off, so cover only views results.');
     } else if (cpd && status === 'absent') {
       lines.push('On CPD today and on leave the next day they are in, so cover files and actions their results.');
     } else if (status === 'dayOff' || status === 'dayoff') {
-      lines.push(`Does not work ${selectedDay}s in the working-days grid, so today is a normal day off — no cover needed.`);
+      lines.push(dayStatus?.emisLed
+        ? `Nothing in EMIS for them today, and ${selectedDay} is not one of their usual working days - a normal day off.`
+        : `Does not work ${selectedDay}s in the working-days grid, so today is a normal day off — no cover needed.`);
     } else if (status === 'absent') {
-      if (isOverridden) {
-        lines.push('Manually set to absent for today.');
-      } else if (planned) {
+      if (planned) {
         lines.push(`On planned leave today${reason ? ` — ${reason}` : ''}.`);
       } else if (!scheduled) {
-        lines.push(`Normally off on ${selectedDay}s, but flagged for cover because an adjacent working day falls inside a leave block.`);
+        lines.push(`Normally off on ${selectedDay}s, but flagged for cover because the working day before or after is away.`);
       } else {
         lines.push('Counted as away because today sits inside a multi-day leave block (the leave was recorded on a working day either side).');
       }
@@ -245,9 +251,9 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
     const dateKey = getDateKey();
     const day = selectedDay;
     const cls = ensureArray(data.clinicians).filter(c => c.buddyCover && c.status !== 'left' && c.status !== 'administrative');
-    const status = computeDayStatus(data, dateKey, day);
+    const status = computeDayStatus(data, dateKey, day, emis);
     const { allocations, dayOffAllocations } = generateBuddyAllocations(cls, status.present, status.absent, status.dayOff, data.settings || DEFAULT_SETTINGS);
-    const newHistory = { ...data.allocationHistory, [dateKey]: { date: dateKey, day, allocations, dayOffAllocations, presentIds: status.present, absentIds: status.absent, dayOffIds: status.dayOff, hasOverride: status.hasOverride, overriddenIds: status.overriddenIds } };
+    const newHistory = { ...data.allocationHistory, [dateKey]: { date: dateKey, day, allocations, dayOffAllocations, presentIds: status.present, absentIds: status.absent, dayOffIds: status.dayOff, hasOverride: status.hasOverride, overriddenIds: status.overriddenIds , emisLed: status.emisLed} };
     saveData(logEvent({ ...data, allocationHistory: newHistory }, 'allocation', `Buddy allocation generated for ${day} ${dateKey}`));
   };
 
@@ -430,6 +436,8 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
         const inCSV = csvClinicians.some((csv) => matchesStaffMember(csv, c));
         if (status === 'present' && !inCSV) out.push({ id: c.id, name: c.name, day, type: 'presentNoCSV' });
         else if (status === 'absent' && inCSV) out.push({ id: c.id, name: c.name, day, type: 'absentHasCSV' });
+        // EMIS leads, so they are shown as in - but TeamNet says leave.
+        else if (status === 'present' && inCSV && (getDayStatus?.(day)?.flags?.leaveClash || []).includes(c.id)) out.push({ id: c.id, name: c.name, day, type: 'leaveClash' });
       });
     });
     return out;
@@ -1277,7 +1285,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
           <aside className="xl:w-[300px] xl:shrink-0">
             <div className="rounded-xl px-4 py-2.5 flex items-center gap-2" style={{ border: '1px solid rgba(52,211,153,0.3)', background: 'rgba(52,211,153,0.05)' }}>
               <span style={{ color: 'var(--c-green-2)' }}>&#10003;</span>
-              <span className="text-body-sm" style={{ color: 'var(--g-text-hi)' }}>Board matches EMIS</span>
+              <span className="text-body-sm" style={{ color: 'var(--g-text-hi)' }}>{dayStatus?.emisLed ? `Following EMIS${emis?.asOf ? ` \u00b7 upload of ${String(emis.asOf).replace(/-/g, ' ').replace(/ \d{4}$/, '')}` : ''}` : 'Beyond the EMIS upload \u00b7 using working days and TeamNet'}</span>
               {data?._v4?.practiceId && (
                 <a href={`/v4/practice/${data._v4.practiceId}`} className="ml-auto text-caption" style={{ color: 'var(--accent-text)', textDecoration: 'none' }}>Edit working days &rarr;</a>
               )}
@@ -1447,22 +1455,22 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
               )}
               <div className="flex flex-col gap-2">
                 {singleMismatches.map((m) => (
-                  <div key={`${m.id}-${m.day}`} onMouseEnter={(ev) => m.type === 'absentHasCSV' && showSlotTip(ev, m)} onMouseLeave={() => setSlotTip(null)} className="px-3 py-2.5 rounded-lg bg-tile border" style={{ borderColor: 'rgba(251,191,36,0.35)' }}>
+                  <div key={`${m.id}-${m.day}`} onMouseEnter={(ev) => (m.type === 'absentHasCSV' || m.type === 'leaveClash') && showSlotTip(ev, m)} onMouseLeave={() => setSlotTip(null)} className="px-3 py-2.5 rounded-lg bg-tile border" style={{ borderColor: 'rgba(251,191,36,0.35)' }}>
                     <div className="flex items-baseline gap-2">
                       <span className="text-body-sm font-semibold text-hi">{m.name}</span>
                       <span className="text-caption text-mid">{m.day}</span>
                     </div>
                     <div className="text-caption mt-0.5 mb-2" style={{ color: 'var(--c-amber)' }}>
-                      {m.type === 'presentNoCSV' ? 'Marked present — EMIS has no sessions' : 'Marked absent — EMIS has sessions'}
+                      {m.type === 'presentNoCSV' ? 'Marked present — EMIS has no sessions' : m.type === 'leaveClash' ? 'Shown as in — EMIS has sessions, but TeamNet has leave' : 'Marked absent — EMIS has sessions'}
                     </div>
                     <div className="flex gap-1.5 flex-wrap">
                       <button
-                        onClick={() => togglePresence(m.id, m.day, 'present')}
+                        onClick={() => togglePresence(m.id, m.day, 'present', { confirm: true })}
                         className="text-caption font-semibold px-2.5 py-1 rounded-lg cursor-pointer"
                         style={{ background: 'rgba(16,185,129,0.15)', color: 'var(--c-mint)', border: '1px solid rgba(16,185,129,0.35)' }}
                       >Present</button>
                       <button
-                        onClick={() => togglePresence(m.id, m.day, 'absent')}
+                        onClick={() => togglePresence(m.id, m.day, 'absent', { confirm: true })}
                         className="text-caption font-semibold px-2.5 py-1 rounded-lg cursor-pointer"
                         style={{ background: 'rgba(239,68,68,0.12)', color: 'var(--c-red)', border: '1px solid rgba(239,68,68,0.3)' }}
                       >Absent</button>

@@ -1,7 +1,7 @@
 'use client';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { EmptyState } from '@/components/ui';
-import { DAYS, STAFF_GROUPS, matchesStaffMember, toLocalIso, toHuddleDateStr } from '@/lib/data';
+import { DAYS, STAFF_GROUPS, matchesStaffMember, toLocalIso, toHuddleDateStr, manualStateFor } from '@/lib/data';
 import { getCliniciansForDate, getClinicianLocationsForDate, getClinicianSessionLocations, getSiteColour } from '@/lib/huddle';
 import { canEditPracticeData } from '@/lib/permissions';
 import { createClient } from '@/utils/supabase/client';
@@ -192,7 +192,6 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
   const dayIndex = vd.getDay();
   const dayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][dayIndex];
   const dateKey = toLocalIso(vd);
-  const dayKey = `${dateKey}-${dayName}`;
   const isViewingToday = useMemo(() => { const n = new Date(); n.setHours(0,0,0,0); const v = new Date(vd); v.setHours(0,0,0,0); return v.getTime() === n.getTime(); }, [vd]);
 
   // Only show people who are visible, not left, not administrative
@@ -246,13 +245,17 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
     });
     return map;
   }, [data.plannedAbsences, dateKey]);
+  // Absences entered by hand in GPDash (and leaving / long-term periods).
+  // These are a person telling us otherwise, so they win over EMIS; only
+  // TeamNet leave gives way to an EMIS session. Same rule as Buddy cover.
+  const handAway = useMemo(() => {
+    const ids = new Set();
+    ensureArray(data.plannedAbsences).forEach(a => {
+      if (dateKey >= a.startDate && dateKey <= a.endDate && a.source !== 'teamnet' && a.session !== 'am' && a.session !== 'pm') ids.add(a.clinicianId);
+    });
+    return ids;
+  }, [data.plannedAbsences, dateKey]);
 
-  // 3. Manual overrides from drag-drop (only if user has dragged today)
-  const manualOverride = data.dailyOverrides?.[dayKey];
-  const manualPresent = useMemo(
-    () => (manualOverride?.present ? new Set(ensureArray(manualOverride.present)) : null),
-    [manualOverride],
-  );
 
   // 4. Rota (fallback when no CSV)
   const rotaScheduled = ensureArray(data.weeklyRota?.[dayName]);
@@ -268,23 +271,22 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
         leaveAbsent.push({ person, reason: 'Long-term absent' });
         return;
       }
-      if (manualPresent !== null) {
-        const isManualScheduled = ensureArray(manualOverride?.scheduled || []).includes(person.id);
-        if (isManualScheduled && !manualPresent.has(person.id)) {
-          leaveAbsent.push({ person, reason: absenceMap[person.id] || 'Absent' });
-          return;
-        }
-        if (manualPresent.has(person.id)) {
-          inPractice.push({ person });
-          return;
-        }
+      // 1. A manual change for this person wins.
+      const manual = manualStateFor(data, dateKey, dayName, person.id);
+      if (manual === 'absent') { leaveAbsent.push({ person, reason: absenceMap[person.id] || 'Absent' }); return; }
+      if (manual === 'present') { inPractice.push({ person }); return; }
+      if (manual === 'dayoff') { dayOff.push({ person }); return; }
+      if (handAway.has(person.id)) {
+        leaveAbsent.push({ person, reason: absenceMap[person.id] || 'Absent' });
+        return;
+      }
+      // 2. EMIS leads: a session today means in, even if TeamNet has leave.
+      if (hasCSV && csvPresentIds.has(person.id)) {
+        inPractice.push({ person });
+        return;
       }
       if (absenceMap[person.id]) {
         leaveAbsent.push({ person, reason: absenceMap[person.id] });
-        return;
-      }
-      if (hasCSV && csvPresentIds.has(person.id)) {
-        inPractice.push({ person });
         return;
       }
       if (!hasCSV && person.buddyCover && rotaScheduled.includes(person.id)) {
@@ -295,7 +297,7 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
     });
 
     return { inPractice, leaveAbsent, dayOff };
-  }, [visibleStaff, csvPresentIds, absenceMap, manualPresent, manualOverride, hasCSV, rotaScheduled]);
+  }, [visibleStaff, csvPresentIds, absenceMap, handAway, data, dateKey, dayName, hasCSV, rotaScheduled]);
 
   // Map person IDs to their CSV location
   const personLocationMap = useMemo(() => {

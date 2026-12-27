@@ -18,10 +18,11 @@
 import { Suspense, lazy, Component } from 'react';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { DAYS, getWeekStart, getActiveWeekStart, getCurrentDay, generateBuddyAllocations, getDefaultData, DEFAULT_SETTINGS, guessGroupFromRole, titleCaseName, toLocalIso, computeDayStatus, logEvent } from '@/lib/data';
+import { DAYS, getWeekStart, getActiveWeekStart, getCurrentDay, generateBuddyAllocations, getDefaultData, DEFAULT_SETTINGS, guessGroupFromRole, titleCaseName, toLocalIso, computeDayStatus, applyManualPresence, logEvent } from '@/lib/data';
 import { predictDemand } from '@/lib/demandPredictor';
 import { sweepWindDowns } from '@/lib/status-transitions';
 import { regenerateCoverWindow, coverInputsFingerprint } from '@/lib/cover-regen';
+import { buildEmisAttendance } from '@/lib/emis-attendance';
 import { ToastProvider, useToast, PageSkeleton, confirmDialog } from '@/components/ui';
 import CommandPalette from '@/components/CommandPalette';
 import { APP_VERSION } from '@/lib/version';
@@ -847,25 +848,34 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
   const toggleClosedDay = (dateKey, reason = 'Bank Holiday') => { if (isPastDate(dateKey)) return; const newClosedDays = { ...data.closedDays }; if (newClosedDays[dateKey]) delete newClosedDays[dateKey]; else newClosedDays[dateKey] = reason; saveData({ ...data, closedDays: newClosedDays }); };
   const hasPlannedAbsence = (clinicianId, dateKey) => ensureArray(data?.plannedAbsences).some(a => a.clinicianId === clinicianId && dateKey >= a.startDate && dateKey <= a.endDate);
   const getPlannedAbsenceReason = (clinicianId, dateKey) => { const absence = ensureArray(data?.plannedAbsences).find(a => a.clinicianId === clinicianId && dateKey >= a.startDate && dateKey <= a.endDate); return absence?.reason || 'Leave'; };
-  const getScheduledForDay = (day) => { const dateKey = getDateKeyForDay(day); const dayKey = `${dateKey}-${day}`; if (data?.dailyOverrides?.[dayKey]?.scheduled) return ensureArray(data.dailyOverrides[dayKey].scheduled); const rota = ensureArray(data?.weeklyRota?.[day]); return rota.filter(id => { const c = data?.clinicians?.find(c => c.id === id); return c && !c.longTermAbsent; }); };
   // Cache day-status computations keyed by (dateKey, day, dataVersion).
   // The previous implementation reset the entire cache on every miss,
   // making it useless. Now we accumulate but evict stale entries (those
   // from a previous dataVersion) to bound memory.
-  const dayStatusCache = useRef({ version: 0, entries: {} });
+  // EMIS attendance: who the appointment report says is working, per date.
+  // It leads Buddy cover wherever the upload covers the date (see the
+  // attendance rule above computeDayStatus in lib/data.js).
+  const emisClinicians = data?.clinicians;
+  const emis = useMemo(() => {
+    try { return buildEmisAttendance(huddleData, emisClinicians); }
+    catch (e) { console.error('[gpdash] EMIS attendance failed:', e?.message); return null; }
+  }, [huddleData, emisClinicians]);
+  const dayStatusCache = useRef({ version: 0, emis: null, entries: {} });
   const getCachedDayStatus = (dateKey, day) => {
     const cache = dayStatusCache.current;
-    if (cache.version !== dataVersion) {
-      // dataVersion bumped — drop stale entries
+    if (cache.version !== dataVersion || cache.emis !== emis) {
+      // dataVersion bumped or a new EMIS upload — drop stale entries
       cache.version = dataVersion;
+      cache.emis = emis;
       cache.entries = {};
     }
     const cacheKey = `${dateKey}-${day}`;
     if (cache.entries[cacheKey] === undefined) {
-      cache.entries[cacheKey] = computeDayStatus(data, dateKey, day);
+      cache.entries[cacheKey] = computeDayStatus(data, dateKey, day, emis);
     }
     return cache.entries[cacheKey];
   };
+  const getDayStatus = (day) => getCachedDayStatus(getDateKeyForDay(day), day);
   const getPresentClinicians = (day) => getCachedDayStatus(getDateKeyForDay(day), day).present;
   const getAbsentClinicians = (day) => getCachedDayStatus(getDateKeyForDay(day), day).absent;
   const getDayOffClinicians = (day) => getCachedDayStatus(getDateKeyForDay(day), day).dayOff;
@@ -889,31 +899,23 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
     }
   };
 
-  const togglePresence = (id, day, targetStatus) => {
+  // A manual change for ONE person on ONE day. It is recorded against that
+  // person only (dailyOverrides[dayKey].meta[id]); everyone else on the day
+  // keeps following EMIS. Setting someone back to what EMIS / the pattern
+  // already says removes their manual change, and the last one removed
+  // clears the day's override altogether.
+  // opts.confirm: record the decision even when it matches what EMIS says
+  // (used when someone reviews a flagged clash and confirms it).
+  const togglePresence = (id, day, targetStatus, opts = {}) => {
     const dateKey = getDateKeyForDay(day); if (isPastDate(dateKey)) return;
-    const dayKey = `${dateKey}-${day}`; const scheduled = getScheduledForDay(day); const currentPresent = ensureArray(getPresentClinicians(day));
     const currentStatus = getClinicianStatus(id, day);
     const next = targetStatus || (currentStatus === 'present' ? 'dayoff' : currentStatus === 'dayoff' ? 'absent' : 'present');
-    let newPresent = [...currentPresent];
-    let newScheduled = [...scheduled];
-    if (next === 'present') { if (!newPresent.includes(id)) newPresent.push(id); if (!newScheduled.includes(id)) newScheduled.push(id); }
-    else if (next === 'absent') { newPresent = newPresent.filter(cid => cid !== id); if (!newScheduled.includes(id)) newScheduled.push(id); }
-    else { newPresent = newPresent.filter(cid => cid !== id); newScheduled = newScheduled.filter(cid => cid !== id); }
-    const prevDayMeta = data.dailyOverrides?.[dayKey]?.meta || {};
-    const overrideMeta = { ...prevDayMeta, [id]: { at: new Date().toISOString(), by: data?._v4?.userDisplayName || data?._v4?.userEmail || null, to: next } };
-    const newOverrides = { ...data.dailyOverrides, [dayKey]: { present: newPresent, scheduled: newScheduled, meta: overrideMeta } };
+    const { dailyOverrides: newOverrides, status: after } = applyManualPresence(data, dateKey, day, id, next, {
+      emis, confirm: !!opts.confirm, by: data?._v4?.userDisplayName || data?._v4?.userEmail || null,
+    });
     const clins = ensureArray(data.clinicians).filter(c => c.buddyCover && c.status !== 'left' && c.status !== 'administrative');
-    const absentIds = newScheduled.filter(sid => !newPresent.includes(sid));
-    const dayOffIds = clins.filter(c => !newScheduled.includes(c.id) && !c.longTermAbsent).map(c => c.id);
-    const { allocations, dayOffAllocations } = generateBuddyAllocations(clins, newPresent, absentIds, dayOffIds, data.settings || DEFAULT_SETTINGS);
-    const plannedAbs = ensureArray(data.plannedAbsences);
-    const rota = ensureArray(data.weeklyRota?.[day]);
-    const naturalPresent = new Set(rota.filter(rid => { const c = clins.find(c => c.id === rid); return c && !c.longTermAbsent && !plannedAbs.some(a => a.clinicianId === rid && dateKey >= a.startDate && dateKey <= a.endDate); }));
-    const overrideSet = new Set(newPresent);
-    const overriddenIds = [];
-    overrideSet.forEach(oid => { if (!naturalPresent.has(oid)) overriddenIds.push(oid); });
-    naturalPresent.forEach(nid => { if (!overrideSet.has(nid)) overriddenIds.push(nid); });
-    const newHistory = { ...data.allocationHistory, [dateKey]: { date: dateKey, day, allocations, dayOffAllocations, presentIds: newPresent, absentIds, dayOffIds, hasOverride: overriddenIds.length > 0, overriddenIds } };
+    const { allocations, dayOffAllocations } = generateBuddyAllocations(clins, after.present, after.absent, after.dayOff, data.settings || DEFAULT_SETTINGS);
+    const newHistory = { ...data.allocationHistory, [dateKey]: { date: dateKey, day, allocations, dayOffAllocations, presentIds: after.present, absentIds: after.absent, dayOffIds: after.dayOff, hasOverride: after.hasOverride, overriddenIds: after.overriddenIds, emisLed: after.emisLed } };
     saveData(withChange({ ...data, dailyOverrides: newOverrides, allocationHistory: newHistory }, { type: 'status', day, dateKey, clinicianId: id, clinician: clinicianLabel(id), from: currentStatus, to: next }));
   };
 
@@ -976,7 +978,11 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
   const coverRegenTimer = useRef(null);
   useEffect(() => {
     if (!data) return;
-    const fp = coverInputsFingerprint(data);
+    // EMIS leads attendance, so wait for the upload to load. Regenerating
+    // without it would rebuild every day from the working pattern and then
+    // rebuild them all again a second later.
+    if (huddleLoading) return;
+    const fp = coverInputsFingerprint(data, emis);
     if (coverFpRef.current === null) {
       // Baseline on load - and fill the window while we are here. Watching
       // only for CHANGES left a real gap: on a quiet week nothing changes,
@@ -986,7 +992,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
       coverFpRef.current = fp;
       if (!canEditPracticeData(data)) return;
       try {
-        const res = regenerateCoverWindow(data);
+        const res = regenerateCoverWindow(data, { emis });
         if (res.changed) saveData(res.data, false);
       } catch (e) {
         console.error('[gpdash] initial cover fill failed:', e?.message);
@@ -999,7 +1005,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
     if (coverRegenTimer.current) clearTimeout(coverRegenTimer.current);
     coverRegenTimer.current = setTimeout(() => {
       try {
-        const res = regenerateCoverWindow(data);
+        const res = regenerateCoverWindow(data, { emis });
         if (res.changed) {
           saveData(res.data, false);
           toast('Buddy cover updated for the next 4 weeks', 'info', 3500);
@@ -1010,7 +1016,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
     }, 1200);
     return () => { if (coverRegenTimer.current) clearTimeout(coverRegenTimer.current); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data]);
+  }, [data, emis, huddleLoading]);
 
   // Two passes. A finished leaver needs nothing from EMIS, so that half runs
   // as soon as the practice data is here; it used to wait for the huddle
@@ -1129,7 +1135,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
     return <div className="min-h-screen flex items-center justify-center" style={{ background: '#0f172a', color: 'var(--g-text-mid)', fontSize: 14 }}>No data loaded.</div>;
   }
 
-  const helpers = { ensureArray, getDateKey, getDateKeyForDay, getTodayKey, isPastDate, isToday, isClosedDay, getClosedReason, toggleClosedDay, hasPlannedAbsence, getPlannedAbsenceReason, getPresentClinicians, getAbsentClinicians, getDayOffClinicians, getClinicianStatus, togglePresence, getCurrentAllocations, getClinicianById, getWeekAbsences, syncTeamNet, toggleRotaDay, removeClinician, updateClinicianField, dataVersion, setDataVersion, setData, reloadData };
+  const helpers = { ensureArray, getDateKey, getDateKeyForDay, getTodayKey, isPastDate, isToday, isClosedDay, getClosedReason, toggleClosedDay, hasPlannedAbsence, getPlannedAbsenceReason, getPresentClinicians, getAbsentClinicians, getDayOffClinicians, getClinicianStatus, getDayStatus, emis, togglePresence, getCurrentAllocations, getClinicianById, getWeekAbsences, syncTeamNet, toggleRotaDay, removeClinician, updateClinicianField, dataVersion, setDataVersion, setData, reloadData };
 
   // password is empty in v4 — components that look at it will get '' (BuddyDaily uses it for sync-teamnet which we've stubbed)
   const password = '';

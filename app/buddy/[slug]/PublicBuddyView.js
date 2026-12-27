@@ -107,8 +107,16 @@ function BuddyCoverView({ data, practiceName, lastRefresh, onRefresh }) {
   const isClosed = data.closedDays?.[dateKey];
   const isWeekend = viewDate.getDay() === 0 || viewDate.getDay() === 6;
 
+  // Who is in and out comes from the stored cover for the day when there
+  // is one: that is what the cover was built from, and the dashboard builds
+  // it from EMIS. This page has no EMIS upload of its own, so working it
+  // out again here could disagree with the cover shown beside it.
   const status = useMemo(() => {
     if (isClosed || isWeekend) return null;
+    const stored = data.allocationHistory?.[dateKey];
+    if (stored && Array.isArray(stored.presentIds)) {
+      return { present: stored.presentIds, absent: stored.absentIds || [], dayOff: stored.dayOffIds || [] };
+    }
     return computeDayStatus(data, dateKey, dayName);
   }, [data, dateKey, dayName, isClosed, isWeekend]);
 
