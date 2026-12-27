@@ -1,12 +1,12 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { confirmDialog, useToast, Skeleton } from '@/components/ui';
 import { PageTop, Panel, Chip } from '@/components/ui/slate';
 import AgendaDocument from './AgendaDocument';
-import { field, fieldSm, Label, ErrorNote, Empty, Check, ToneToggle, typeLabel } from './kit';
-import { fmt, fmtShort, plural, isOpenAction } from './overview';
+import { field, fieldSm, Label, ErrorNote, Empty, Check, ToneToggle, typeLabel, MeetingStyles, TitleField } from './kit';
+import { fmt, fmtShort, plural, isOpenAction, clock } from './overview';
 
 const OUTCOME_META = {
   decision: { label: 'Decision', tone: 'ok' },
@@ -30,6 +30,7 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
   const [carried, setCarried] = useState([]); // open actions from earlier meetings
   const [error, setError] = useState('');
   const [newItem, setNewItem] = useState('');
+  const uid = useId();
 
   const load = useCallback(async () => {
     setError('');
@@ -43,6 +44,10 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
       setMeeting(mRes.data);
       setItems(iRes.data || []);
       setActions(aRes.data || []);
+      // The meeting itself loaded; a list that did not must say so rather
+      // than read as an empty agenda.
+      const failed = iRes.error ? ['The agenda', iRes.error] : aRes.error ? ['The actions', aRes.error] : null;
+      if (failed) setError(`${failed[0]} could not be loaded: ${failed[1].message || 'the request failed'}`);
 
       // Carry-forward: open/in-progress actions from EARLIER meetings (so they
       // are not lost). If this meeting belongs to a recurring series, restrict
@@ -70,7 +75,7 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
         }
       } catch { setCarried([]); }
     } catch (e) {
-      setError(e?.message || 'Could not load this meeting');
+      setError(`This meeting could not be loaded: ${e?.message || 'the request failed'}`);
     }
   }, [meetingId, supabase, practiceId]);
 
@@ -81,11 +86,11 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
     try {
       const { error } = await supabase.from('meetings').update({ ...patch, updated_by: userId }).eq('id', meetingId);
       if (error) throw error;
-    } catch (e) { setError(e?.message || 'Could not save'); load(); }
+    } catch (e) { setError(`The meeting could not be saved: ${e?.message || 'the request failed'}`); load(); }
   };
 
   const deleteMeeting = async () => {
-    const openActions = actions.filter((a) => a.status === 'open' || a.status === 'in_progress').length;
+    const openActions = actions.filter(isOpenAction).length;
     const parts = [];
     if (items.length) parts.push(`${items.length} agenda item${items.length === 1 ? '' : 's'}`);
     const consequence = parts.length ? ` This also deletes ${parts.join(' and ')}.` : '';
@@ -104,7 +109,7 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
       if (error) throw error;
       toast('Meeting deleted', 'success');
       onBack();
-    } catch (e) { setError(e?.message || 'Could not delete the meeting'); }
+    } catch (e) { setError(`The meeting could not be deleted: ${e?.message || 'the request failed'}`); }
   };
 
   const addItem = async (itemStatus = 'confirmed') => {
@@ -123,7 +128,7 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
       });
       if (error) throw error;
       load();
-    } catch (e) { setError(e?.message || 'Could not add item'); }
+    } catch (e) { setNewItem(title); setError(`The agenda item could not be added: ${e?.message || 'the request failed'}`); }
   };
 
   const updateItem = async (id, patch) => {
@@ -131,7 +136,7 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
     try {
       const { error } = await supabase.from('agenda_items').update(patch).eq('id', id);
       if (error) throw error;
-    } catch (e) { setError(e?.message || 'Could not save item'); load(); }
+    } catch (e) { setError(`The agenda item could not be saved: ${e?.message || 'the request failed'}`); load(); }
   };
 
   const deleteItem = async (id) => {
@@ -145,9 +150,10 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
     if (!ok) return;
     setItems((arr) => arr.filter((it) => it.id !== id));
     try {
-      await supabase.from('agenda_items').delete().eq('id', id);
+      const { error } = await supabase.from('agenda_items').delete().eq('id', id);
+      if (error) throw error;
       toast('Agenda item deleted', 'success');
-    } catch (e) { setError(e?.message || 'Could not delete item'); load(); }
+    } catch (e) { setError(`The agenda item could not be deleted: ${e?.message || 'the request failed'}`); load(); }
   };
 
   const addAction = async (agendaItemId, description) => {
@@ -162,7 +168,7 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
       });
       if (error) throw error;
       load();
-    } catch (e) { setError(e?.message || 'Could not add action'); }
+    } catch (e) { setError(`The action could not be added: ${e?.message || 'the request failed'}`); }
   };
 
   const updateAction = async (id, patch) => {
@@ -173,7 +179,7 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
       if (patch.status && patch.status !== 'done') finalPatch.completed_at = null;
       const { error } = await supabase.from('meeting_actions').update(finalPatch).eq('id', id);
       if (error) throw error;
-    } catch (e) { setError(e?.message || 'Could not save action'); load(); }
+    } catch (e) { setError(`The action could not be saved: ${e?.message || 'the request failed'}`); load(); }
   };
 
   // Update a carried-forward action (from an earlier meeting) in place.
@@ -187,14 +193,15 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
       if (error) throw error;
       // Keep the row visible (greyed) rather than removing it, so completion
       // is confirmed and reversible until the next refresh.
-    } catch (e) { setError(e?.message || 'Could not save action'); load(); }
+    } catch (e) { setError(`The action could not be saved: ${e?.message || 'the request failed'}`); load(); }
   };
 
   const back = <button type="button" className="sl-btn" onClick={onBack}>Back to meetings</button>;
 
   if (!meeting) {
     return (
-      <div>
+      <div className="mt-scope">
+        <MeetingStyles />
         <PageTop headline="Meetings." sub="Leadership only" actions={back} />
         {error
           ? <ErrorNote>{error}</ErrorNote>
@@ -206,10 +213,11 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
   const openCount = actions.filter(isOpenAction).length;
   const confirmedCount = items.filter((x) => x.item_status !== 'proposed').length;
   const proposedCount = items.length - confirmedCount;
-  const whenLine = [fmt(meeting.meeting_date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), meeting.start_time ? String(meeting.start_time).slice(0, 5) : null, meeting.location].filter(Boolean).join(', ');
+  const whenLine = [fmt(meeting.meeting_date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), clock(meeting.start_time) || null, meeting.location].filter(Boolean).join(', ');
 
   return (
-    <div>
+    <div className="mt-scope">
+      <MeetingStyles />
       <PageTop
         headline={`${(meeting.title || 'Untitled meeting').replace(/[.\s]+$/, '')}.`}
         sub={['Leadership only', typeLabel(meeting.meeting_type), whenLine, STATUS_LABEL[meeting.status]].filter(Boolean).join(' · ')}
@@ -260,8 +268,8 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
               onKeyDown={(e) => { if (e.key === 'Enter') addItem('confirmed'); }}
               placeholder="Add an agenda item, or propose a point for discussion"
             />
-            <button type="button" className="sl-btn" onClick={() => addItem('proposed')}>Propose</button>
-            <button type="button" className="sl-btn sl-btn-primary" onClick={() => addItem('confirmed')}>Add</button>
+            <button type="button" className="sl-btn" onClick={() => addItem('proposed')} disabled={!newItem.trim()} title="Put it forward for discussion without adding it to the agenda yet">Propose</button>
+            <button type="button" className="sl-btn sl-btn-primary" onClick={() => addItem('confirmed')} disabled={!newItem.trim()}>Add</button>
           </div>
         </Panel>
 
@@ -269,30 +277,30 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
           {/* Header / meeting meta */}
           <Panel title="Details">
             <div style={{ padding: '14px 20px 16px' }}>
-              <Label>Title</Label>
+              <Label htmlFor={`${uid}-title`}>Title</Label>
               <input
+                id={`${uid}-title`}
                 style={field}
-                aria-label="Meeting title"
                 value={meeting.title}
                 onChange={(e) => setMeeting((m) => ({ ...m, title: e.target.value }))}
                 onBlur={(e) => updateMeeting({ title: e.target.value.trim() || 'Untitled meeting' })}
               />
               <div className="flex gap-3 flex-wrap mt-3">
                 <div style={{ flex: '1 1 150px' }}>
-                  <Label>Date</Label>
+                  <Label htmlFor={`${uid}-date`}>Date</Label>
                   <input
+                    id={`${uid}-date`}
                     style={field}
                     type="date"
-                    aria-label="Meeting date"
                     value={meeting.meeting_date || ''}
-                    onChange={(e) => updateMeeting({ meeting_date: e.target.value })}
+                    onChange={(e) => { if (e.target.value) updateMeeting({ meeting_date: e.target.value }); }}
                   />
                 </div>
                 <div style={{ flex: '1 1 150px' }}>
-                  <Label>Status</Label>
+                  <Label htmlFor={`${uid}-status`}>Status</Label>
                   <select
+                    id={`${uid}-status`}
                     style={{ ...field, cursor: 'pointer' }}
-                    aria-label="Meeting status"
                     value={meeting.status}
                     onChange={(e) => updateMeeting({ status: e.target.value })}
                   >
@@ -301,7 +309,7 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
                 </div>
               </div>
               <div className="sl-sb" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--sl-line)' }}>
-                <span className="sl-d" style={{ fontSize: 13 }}>Deleting removes the agenda and minutes.</span>
+                <span className="sl-d" style={{ fontSize: 13 }}>Deleting removes the agenda and minutes. Open actions are kept.</span>
                 <button type="button" className="sl-btn sl-btn-sm" onClick={deleteMeeting} style={{ color: 'var(--sl-short-fg)' }}>Delete meeting</button>
               </div>
             </div>
@@ -318,7 +326,7 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
                   const from = a.meetings;
                   return (
                     <div key={a.id} className="flex items-center gap-3 flex-wrap" style={{ padding: '10px 0', borderTop: i ? '1px solid var(--sl-line)' : 0, opacity: done ? 0.62 : 1, transition: 'opacity 0.2s' }}>
-                      <Check size={26} done={done} onClick={() => updateCarried(a.id, { status: done ? 'open' : 'done' })} />
+                      <Check size={26} done={done} name={a.description} onClick={() => updateCarried(a.id, { status: done ? 'open' : 'done' })} />
                       <span style={{ flex: '1 1 150px', minWidth: 0, lineHeight: 1.35 }}>
                         <span className="block" style={{ color: 'var(--g-text-hi)', textDecoration: done ? 'line-through' : 'none', overflowWrap: 'anywhere' }}>{a.description}</span>
                         {(a.assignee_name || from?.meeting_date) && (
@@ -345,7 +353,7 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
           <Panel title="Action log" right={actions.length ? `${openCount} open of ${actions.length}` : null}>
             <div style={{ padding: '6px 20px 10px' }}>
               {actions.length === 0 ? (
-                <Empty title="No actions yet">Add actions against an agenda item: open it with Minute.</Empty>
+                <Empty title="No actions yet">Open an agenda item with Minute to add the actions that come out of it.</Empty>
               ) : actions.map((a, i) => (
                 <ActionRow key={a.id} first={i === 0} action={a} onUpdate={(patch) => updateAction(a.id, patch)} />
               ))}
@@ -357,56 +365,52 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
   );
 }
 
-// The agenda title is edited in place and reads as a heading, so it must not
-// take the boxed look the theme gives every input (that rule is !important).
-const bare = (el) => {
-  if (!el) return;
-  el.style.setProperty('background', 'transparent', 'important');
-  el.style.setProperty('border-color', 'transparent', 'important');
-};
-
 function AgendaItem({ item, index, first, actions, onUpdate, onDelete, onAddAction, onUpdateAction }) {
   const [expanded, setExpanded] = useState(false);
   const [actionText, setActionText] = useState('');
+  const uid = useId();
   const outcome = item.outcome ? OUTCOME_META[item.outcome] : null;
   const proposed = item.item_status === 'proposed';
+  const name = proposed ? 'Proposed item' : `Agenda item ${index}`;
+  const tags = proposed || outcome || (!expanded && actions.length > 0);
+  const addAction = () => { if (!actionText.trim()) return; onAddAction(actionText); setActionText(''); };
 
   return (
     <div style={{ borderTop: first ? 0 : '1px solid var(--sl-line)' }}>
-      <div className="flex items-center gap-2.5 flex-wrap" style={{ padding: '10px 0', minHeight: 44 }}>
-        <span className="sl-in sl-h" aria-hidden="true" style={{ flex: 'none', width: 30, height: 30, borderRadius: 8, fontSize: 13, fontWeight: 600, color: proposed ? 'var(--sl-tight-fg)' : 'var(--g-text-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{proposed ? '·' : index}</span>
-        <input
-          aria-label={`Agenda item ${proposed ? 'proposed' : index} title`}
-          ref={bare}
-          style={{ flex: '1 1 180px', minWidth: 0, minHeight: 34, fontSize: 15, fontWeight: 600, background: 'transparent', border: 'none', color: 'var(--g-text-max)', padding: '2px 0', outline: 'none' }}
-          value={item.title}
-          onChange={(e) => onUpdate({ title: e.target.value })}
-          onBlur={(e) => onUpdate({ title: e.target.value.trim() || 'Untitled item' })}
-        />
-        {proposed && (
-          <>
-            <Chip tone="tight">Proposed{item.added_by_name ? ` · ${item.added_by_name.split('@')[0]}` : ''}</Chip>
-            <button type="button" className="sl-btn sl-btn-sm" onClick={() => onUpdate({ item_status: 'confirmed' })} style={{ color: 'var(--sl-ok-fg)' }}>Add to agenda</button>
-          </>
+      {/* The number, the title and Minute share one line at any width; the
+          chips sit underneath, so a long title never pushes Minute away. */}
+      <div className="mt-item">
+        <span className="sl-in sl-h" aria-hidden="true" style={{ width: 30, height: 30, marginTop: 2, borderRadius: 8, fontSize: 13, fontWeight: 600, color: proposed ? 'var(--sl-tight-fg)' : 'var(--g-text-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{proposed ? '?' : index}</span>
+        <TitleField label={`${name} title`} value={item.title} fallback="Untitled item" onSave={(title) => onUpdate({ title })} />
+        <button type="button" className="sl-btn sl-btn-sm" aria-expanded={expanded} aria-controls={`${uid}-minute`} aria-label={`${expanded ? 'Close' : 'Minute'} ${name.toLowerCase()}: ${item.title}`} onClick={() => setExpanded((v) => !v)}>{expanded ? 'Close' : 'Minute'}</button>
+        {tags && (
+          <div className="mt-tags">
+            {proposed && (
+              <>
+                <Chip tone="tight">Proposed{item.added_by_name ? ` by ${item.added_by_name.split('@')[0]}` : ''}</Chip>
+                <button type="button" className="sl-btn sl-btn-sm" onClick={() => onUpdate({ item_status: 'confirmed' })}>Add to agenda</button>
+              </>
+            )}
+            {!proposed && outcome && <Chip tone={outcome.tone}>{outcome.label}</Chip>}
+            {!expanded && actions.length > 0 && <span className="sl-d" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{plural(actions.length, 'action')}</span>}
+          </div>
         )}
-        {!proposed && outcome && <Chip tone={outcome.tone}>{outcome.label}</Chip>}
-        {!expanded && actions.length > 0 && <span className="sl-d" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{plural(actions.length, 'action')}</span>}
-        <button type="button" className="sl-btn sl-btn-sm" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>{expanded ? 'Close' : 'Minute'}</button>
       </div>
 
       {expanded && (
-        <div className="sl-in" style={{ padding: '14px 16px', marginBottom: 12 }}>
+        <div id={`${uid}-minute`} className="sl-in" style={{ padding: '14px 16px', marginBottom: 12 }}>
           <div>
-            <Label>Discussion / minute</Label>
+            <Label htmlFor={`${uid}-note`}>Discussion and minute</Label>
             <textarea
+              id={`${uid}-note`}
               style={{ ...field, minHeight: 88, padding: '10px 12px', resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.45 }}
               defaultValue={item.minute_note || ''}
-              onBlur={(e) => onUpdate({ minute_note: e.target.value })}
-              placeholder="What was discussed and agreed…"
+              onBlur={(e) => { if (e.target.value !== (item.minute_note || '')) onUpdate({ minute_note: e.target.value }); }}
+              placeholder="What was discussed and agreed"
             />
           </div>
-          <div className="mt-3">
-            <Label>Outcome</Label>
+          <div className="mt-3" role="group" aria-label="Outcome">
+            <span style={labelLike}>Outcome</span>
             <div className="flex gap-1.5 flex-wrap">
               {Object.keys(OUTCOME_META).map((key) => {
                 const active = item.outcome === key;
@@ -420,7 +424,7 @@ function AgendaItem({ item, index, first, actions, onUpdate, onDelete, onAddActi
 
           {/* Actions for this item */}
           <div className="mt-3.5">
-            <Label>Actions from this item</Label>
+            <Label htmlFor={`${uid}-action`}>Actions from this item</Label>
             {actions.length > 0 && (
               <div style={{ marginBottom: 8 }}>
                 {actions.map((a, i) => (
@@ -428,14 +432,17 @@ function AgendaItem({ item, index, first, actions, onUpdate, onDelete, onAddActi
                 ))}
               </div>
             )}
-            <input
-              style={field}
-              aria-label="New action for this item"
-              value={actionText}
-              onChange={(e) => setActionText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') { onAddAction(actionText); setActionText(''); } }}
-              placeholder="Add an action and press Enter"
-            />
+            <div className="flex gap-2">
+              <input
+                id={`${uid}-action`}
+                style={{ ...field, flex: 1, width: 'auto', minWidth: 0 }}
+                value={actionText}
+                onChange={(e) => setActionText(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') addAction(); }}
+                placeholder="What needs doing"
+              />
+              <button type="button" className="sl-btn" onClick={addAction} disabled={!actionText.trim()}>Add action</button>
+            </div>
           </div>
 
           <div className="mt-3 text-right">
@@ -446,13 +453,19 @@ function AgendaItem({ item, index, first, actions, onUpdate, onDelete, onAddActi
     </div>
   );
 }
+const labelLike = { fontSize: 13, fontWeight: 500, color: 'var(--g-text-mid)', marginBottom: 5, display: 'block' };
 
+// The assignee is typed freely here; it is saved when focus leaves the box
+// or Enter is pressed, not on every keystroke.
 function ActionRow({ action, onUpdate, first }) {
   const done = action.status === 'done';
   const inProgress = action.status === 'in_progress';
+  const [who, setWho] = useState(action.assignee_name || '');
+  useEffect(() => { setWho(action.assignee_name || ''); }, [action.assignee_name]);
+  const saveWho = () => { if (who.trim() !== (action.assignee_name || '')) onUpdate({ assignee_name: who.trim() || null }); };
   return (
     <div className="flex items-center gap-2.5 flex-wrap" style={{ padding: '10px 0', borderTop: first ? 0 : '1px solid var(--sl-line)', opacity: done ? 0.62 : 1, transition: 'opacity 0.2s' }}>
-      <Check size={26} done={done} onClick={() => onUpdate({ status: done ? 'open' : 'done' })} />
+      <Check size={26} done={done} name={action.description} onClick={() => onUpdate({ status: done ? 'open' : 'done' })} />
       <span style={{ flex: '1 1 150px', minWidth: 0, color: 'var(--g-text-hi)', textDecoration: done ? 'line-through' : 'none', overflowWrap: 'anywhere' }}>
         {action.description}
       </span>
@@ -464,11 +477,14 @@ function ActionRow({ action, onUpdate, first }) {
             {inProgress ? 'In progress' : 'Start'}
           </ToneToggle>
           <input
+            className="mt-field-sm"
             style={{ ...fieldSm, flex: 'none', width: 140 }}
-            aria-label="Assigned to"
-            value={action.assignee_name || ''}
-            onChange={(e) => onUpdate({ assignee_name: e.target.value })}
-            placeholder="Assign to…"
+            aria-label={`Assigned to, for: ${action.description}`}
+            value={who}
+            onChange={(e) => setWho(e.target.value)}
+            onBlur={saveWho}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+            placeholder="Assign to"
           />
         </>
       )}

@@ -11,13 +11,21 @@
 // it back. Saves run one at a time so a dragged slider cannot land out of
 // order.
 //
+// The database only lets an admin member of the practice change this row,
+// and it answers a refused change with "nothing updated" instead of an
+// error. So a save asks for the changed row back and treats an empty
+// answer as a failure, with a message that says why.
+//
 // It also remembers when the last save on this page landed, for the
-// "Saved 09:12" note in the page's top row.
+// "Saved 09:12" note in the page's top row. Every editor on the page that
+// saves by itself calls markSaved() when its own write lands.
 
 import { useSyncExternalStore } from 'react';
 import { createClient } from '@/utils/supabase/client';
 
 const supabase = createClient();
+
+export const NOT_ALLOWED = 'The database did not accept it. Only an owner, partner, practice manager or admin who is a member of this practice can read or change its settings.';
 
 let queue = Promise.resolve();
 let savedAt = null;
@@ -42,7 +50,8 @@ export async function loadHuddleSettings(practiceId) {
     .eq('practice_id', practiceId)
     .maybeSingle();
   if (error) return { hs: null, error: error.message };
-  return { hs: data?.huddle_settings || {}, error: null };
+  if (!data) return { hs: null, error: NOT_ALLOWED };
+  return { hs: data.huddle_settings || {}, error: null };
 }
 
 // Apply `change(current)` to the stored settings and save the result.
@@ -52,11 +61,13 @@ export function saveHuddleSettings(practiceId, change) {
     const fresh = await loadHuddleSettings(practiceId);
     if (fresh.error) return fresh;
     const next = change(fresh.hs);
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('practice_settings')
       .update({ huddle_settings: next })
-      .eq('practice_id', practiceId);
+      .eq('practice_id', practiceId)
+      .select('practice_id');
     if (error) return { hs: null, error: error.message };
+    if (!data || data.length === 0) return { hs: null, error: NOT_ALLOWED };
     markSaved();
     return { hs: next, error: null };
   };

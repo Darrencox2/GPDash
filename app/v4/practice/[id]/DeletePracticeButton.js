@@ -1,7 +1,7 @@
 'use client';
 
-// DeletePracticeButton — opens a modal that requires the user to type
-// the practice name (matching) before the delete RPC can be called.
+// DeletePracticeButton — opens a dialog in which the practice's name must
+// be typed exactly before the delete can be asked for.
 // Platform admin only — page that uses this component must already gate
 // rendering on isPlatformAdmin server-side. Any further check here is
 // defence in depth.
@@ -9,6 +9,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
+import { DANGER_BTN, Dialog, FIELD, Note } from './parts';
 
 export default function DeletePracticeButton({ practiceId, practiceName }) {
   const router = useRouter();
@@ -24,122 +25,51 @@ export default function DeletePracticeButton({ practiceId, practiceName }) {
     if (!matches) return;
     setBusy(true);
     setError('');
-    const { data, error: err } = await supabase.rpc('admin_delete_practice', {
+    const { error: err } = await supabase.rpc('admin_delete_practice', {
       target_practice_id: practiceId,
     });
     setBusy(false);
     if (err) {
-      setError(err.message || 'Delete failed');
+      setError(`The practice was not deleted. ${err.message || ''}`.trim());
       return;
     }
     // Success — bounce to admin practices list
     router.push('/v4/admin');
   }
 
+  const close = () => { if (busy) return; setOpen(false); setTyped(''); setError(''); };
+  const typedWrong = typed.trim() !== '' && !matches;
+
   return (
     <>
-      <button
-        onClick={() => setOpen(true)}
-        style={{
-          padding: '8px 14px',
-          background: '#dc2626',
-          color: 'var(--g-text-max)',
-          border: 'none',
-          borderRadius: 'var(--r-sm)',
-          fontSize: 12,
-          fontWeight: 500,
-          cursor: 'pointer',
-        }}
-      >
-        Delete this practice
-      </button>
+      <button type="button" className="sl-btn" style={DANGER_BTN} onClick={() => setOpen(true)}>Delete this practice</button>
 
       {open && (
-        <div
-          onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-            zIndex: 100,
-          }}
-        >
-          <div style={{
-            maxWidth: 480,
-            width: '100%',
-            background: 'var(--g-surface)',
-            border: '1px solid rgba(239,68,68,0.4)',
-            borderRadius: 'var(--r-lg)',
-            padding: 24,
-          }}>
-            <h2 style={{ fontFamily: "var(--font-heading)", fontSize: 18, fontWeight: 600, color: 'var(--c-red)', marginBottom: 8 }}>
-              ⚠ Delete practice
-            </h2>
-            <p className="text-body-sm text-hi leading-normal mb-3">
-              This is permanent and cannot be undone. Deleting <strong className="text-hi">{practiceName}</strong> will
-              remove every clinician record, working pattern, absence, rota note, room
-              allocation, demand history row, and every member's access to this practice.
-            </p>
-            <p className="text-body-sm text-hi mb-2">
-              Type the practice name below to confirm:
-            </p>
-            <input
-              type="text"
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              placeholder={practiceName}
-              autoFocus
-              style={{
-                width: '100%',
-                padding: '8px 12px',
-                background: 'var(--g-field)',
-                border: `1px solid ${matches ? 'rgba(239,68,68,0.5)' : 'var(--g-line)'}`,
-                borderRadius: 'var(--r-sm)',
-                color: 'var(--g-text-hi)',
-                fontSize: 14,
-                marginBottom: 12,
-              }}
-            />
-            {error && (
-              <div style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--c-red)', padding: 10, borderRadius: 'var(--r-sm)', fontSize: 12, marginBottom: 12 }}>
-                {error}
-              </div>
-            )}
-            <div className="flex gap-2 justify-end">
-              <button
-                onClick={() => setOpen(false)}
-                disabled={busy}
-                style={{
-                  padding: '8px 14px',
-                  background: 'transparent',
-                  color: 'var(--g-text-mid)',
-                  border: '1px solid rgba(255,255,255,0.15)',
-                  borderRadius: 'var(--r-sm)',
-                  fontSize: 13,
-                  cursor: 'pointer',
-                }}
-              >Cancel</button>
-              <button
-                onClick={deleteIt}
-                disabled={!matches || busy}
-                style={{
-                  padding: '8px 14px',
-                  background: matches ? '#dc2626' : 'rgba(220,38,38,0.3)',
-                  color: matches ? 'var(--g-text-max)' : 'rgba(255,255,255,0.5)',
-                  border: 'none',
-                  borderRadius: 'var(--r-sm)',
-                  fontSize: 13,
-                  fontWeight: 500,
-                  cursor: matches && !busy ? 'pointer' : 'not-allowed',
-                }}
-              >{busy ? 'Deleting…' : 'Delete permanently'}</button>
-            </div>
+        <Dialog title={`Delete ${practiceName}?`} onClose={close} tone="short" busy={busy}
+          footer={(
+            <>
+              <button type="button" className="sl-btn" onClick={close} disabled={busy}>Cancel</button>
+              <button type="button" className="sl-btn" style={matches ? DANGER_BTN : undefined} onClick={deleteIt} disabled={!matches || busy}>
+                {busy ? 'Deleting…' : 'Delete permanently'}
+              </button>
+            </>
+          )}>
+          <p style={{ margin: 0, lineHeight: 1.55 }}>
+            This is permanent. It removes every clinician record, working pattern, absence, rota note, room allocation and day of demand history,
+            and every member&apos;s access to the practice. Nothing can be brought back.
+          </p>
+          <label htmlFor="delete-confirm" style={{ display: 'block', fontWeight: 500, margin: '16px 0 6px' }}>
+            Type the practice name to confirm
+          </label>
+          <input id="delete-confirm" data-autofocus type="text" value={typed} onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && matches && !busy) deleteIt(); }}
+            autoComplete="off" spellCheck={false} aria-invalid={typedWrong} aria-describedby="delete-confirm-help"
+            style={FIELD} />
+          <div id="delete-confirm-help" className="sl-d" style={{ fontSize: 13, marginTop: 6, overflowWrap: 'anywhere' }}>
+            Exactly as written: <span style={{ color: 'var(--g-text-hi)' }}>{practiceName}</span>
           </div>
-        </div>
+          {error && <Note tone="short" style={{ marginTop: 12 }}>{error}</Note>}
+        </Dialog>
       )}
     </>
   );

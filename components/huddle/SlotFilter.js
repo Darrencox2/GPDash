@@ -1,25 +1,26 @@
 'use client';
 import { useState, useEffect } from 'react';
-import { confirmDialog } from '@/components/ui';
-import { createPortal } from 'react-dom';
+import { confirmDialog, Input } from '@/components/ui';
+import { Seg, Chip } from '@/components/ui/slate';
+import SidePanel from './SidePanel';
 
-// ─────────────────────────────────────────────────────────────────────────
-// SlotFilter — gear icon + slide-out panel for selecting which appointment
-// slot types count as urgent on the Today page. Also lets admins designate
-// duty-doctor slot types so the duty clinician is highlighted in the
-// session breakdown.
-//
-// Redesigned to match GPDash's dark glass aesthetic. Previously had
-// light-mode residue (amber-900 text on dark, light hover backgrounds)
-// which produced unreadable contrast.
-// ─────────────────────────────────────────────────────────────────────────
+// SlotFilter: a cog and the side panel it opens, for choosing which
+// appointment slot types count towards a figure (urgent on the day, routine
+// capacity, one capacity card). The urgent one also names the slot types
+// that mark the duty doctor; a capacity card's also holds the card's own
+// settings.
 
-// ── Gear icon button ─────────────────────────────────────────────────────
-export function SlotFilterButton({ overrides, setOverrides, knownSlotTypes, show, setShow, variant = 'dark', initialOverrides }) {
+const COG = 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1112 8.4a3.6 3.6 0 010 7.2z';
+
+// ── The cog ──────────────────────────────────────────────────────────────
+// Carries the number of slot types ticked, so a filter that is in force
+// shows without opening it.
+export function SlotFilterButton({ overrides, setOverrides, knownSlotTypes, show, setShow, initialOverrides, title }) {
   const selectedCount = overrides ? Object.values(overrides).filter(Boolean).length : 0;
-  const hasFilter = selectedCount > 0;
+  const name = title || 'Slot filter';
   return (
     <button
+      type="button"
       onClick={() => {
         if (!show && !overrides) {
           if (initialOverrides) {
@@ -30,415 +31,198 @@ export function SlotFilterButton({ overrides, setOverrides, knownSlotTypes, show
         }
         setShow(!show);
       }}
-      className={`glass-cog ${show ? 'glass-cog-active' : ''} relative w-8 h-8 rounded-lg flex items-center justify-center`}
-      title={`Filter slots${selectedCount > 0 ? ` (${selectedCount} selected)` : ''}`}
+      className="sl-btn sl-btn-sm max-sm:!min-h-[44px] max-sm:!min-w-[44px]"
+      style={{ padding: selectedCount > 0 ? '0 9px' : 0, minWidth: 34, gap: 6, flex: 'none' }}
+      aria-haspopup="dialog"
+      aria-expanded={show}
+      aria-label={`${name}${selectedCount > 0 ? `, ${selectedCount} slot type${selectedCount === 1 ? '' : 's'} selected` : ''}`}
+      title={`${name}${selectedCount > 0 ? ` (${selectedCount} selected)` : ''}`}
     >
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-        <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1112 8.4a3.6 3.6 0 010 7.2z" />
-      </svg>
-      {hasFilter && !show && (
-        <span
-          className="absolute -top-1 -right-1 w-4 h-4 rounded-full text-xs font-bold flex items-center justify-center"
-          style={{ background: '#06b6d4', color: '#0f172a' }}
-        >
-          {selectedCount}
-        </span>
-      )}
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d={COG} /></svg>
+      {selectedCount > 0 && <span aria-hidden="true" style={{ fontSize: 12, fontWeight: 600, color: 'var(--g-text-soft)' }}>{selectedCount}</span>}
     </button>
   );
 }
 
-// ── Slide-out panel ──────────────────────────────────────────────────────
-//
-// Optional `cardSettings` prop: when present, the panel renders a card-level
-// editor block at the top (title, colour, duration, full-width toggle). Used
-// by capacity cards on the Today page so all card configuration lives behind
-// one cog. Caller passes { card, palette, onChange, onDelete } where palette
-// is a list of {key, label, hex} colour options.
-export function SlotFilterPanel({ overrides, setOverrides, knownSlotTypes, activeSlotTypes, show, setShow, title, dutyDoctorSlot, setDutyDoctorSlot, cardSettings }) {
-  const [search, setSearch] = useState('');
-  // Same portal pattern as SidePanel — without it, position: fixed on this
-  // panel ends up positioned relative to whichever .glass card hosts the
-  // cog (because backdrop-filter creates a stacking context). Result: the
-  // panel sits inside the card instead of sliding out from the viewport.
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => { setMounted(true); }, []);
+const blockStyle = { padding: '14px 20px', borderBottom: '1px solid var(--sl-line)', display: 'flex', flexDirection: 'column', gap: 12 };
+const rowStyle = (on) => ({ display: 'flex', alignItems: 'center', gap: 10, minHeight: 40, padding: '4px 10px', borderRadius: 8, cursor: 'pointer', background: on ? 'var(--sl-mute-soft)' : 'transparent', color: on ? 'var(--g-text-max)' : 'var(--g-text-soft)' });
+const boxStyle = { width: 18, height: 18, flex: 'none', cursor: 'pointer', accentColor: '#6366f1' };
 
-  if (!show || !overrides || !mounted) return null;
+// ── The panel ────────────────────────────────────────────────────────────
+// `cardSettings` ({ card, palette, onChange, onDelete }, palette being
+// [{ key, label, hex }]) adds the card's own settings above the slot types:
+// title, colour, period, full width, remove.
+export function SlotFilterPanel({ overrides, setOverrides, knownSlotTypes, activeSlotTypes, show, setShow, title, dutyDoctorSlot, setDutyDoctorSlot, cardSettings, readOnly = false }) {
+  const [search, setSearch] = useState('');
+
+  if (!show || !overrides) return null;
 
   const slots = (knownSlotTypes || []).slice().sort();
   const filteredSlots = search ? slots.filter(s => s.toLowerCase().includes(search.toLowerCase())) : slots;
   const selectedCount = Object.values(overrides).filter(Boolean).length;
   const totalCount = slots.length;
 
-  // activeSlotTypes is a Set of slot type names that have actual count
-  // data in the current huddleData. knownSlotTypes is a permanent union
-  // of every slot type ever seen — once a name lands there it stays
-  // forever, even if EMIS renames it. If a slot type is in knownSlotTypes
-  // but NOT in activeSlotTypes, it's stale: the UI still offers it, but
-  // selecting it does nothing because no data is stored under that name.
-  // We surface this so the user can spot the mismatch and reselect.
+  // activeSlotTypes holds the slot types that have counts in the current
+  // upload. knownSlotTypes is every slot type ever seen, so a name EMIS has
+  // since renamed stays in it. One that is known but not active is stale:
+  // it can be ticked, and ticking it does nothing.
   const activeSet = activeSlotTypes instanceof Set ? activeSlotTypes : new Set(activeSlotTypes || []);
   const hasActiveInfo = activeSet.size > 0;
   const isStale = (s) => hasActiveInfo && !activeSet.has(s);
 
-  const dutySelectedSet = new Set(
-    Array.isArray(dutyDoctorSlot) ? dutyDoctorSlot : (dutyDoctorSlot ? [dutyDoctorSlot] : [])
-  );
+  const dutyList = Array.isArray(dutyDoctorSlot) ? dutyDoctorSlot : (dutyDoctorSlot ? [dutyDoctorSlot] : []);
+  const dutySelectedSet = new Set(dutyList);
+  // The usual cause of "duty doctor not detected": a saved duty slot type
+  // that the current upload no longer contains.
+  const staleSelectedDuty = hasActiveInfo ? dutyList.filter(s => !activeSet.has(s)) : [];
 
-  // Warn loudly if any SELECTED duty doctor slot type is no longer in the
-  // current data — that's the most common cause of "duty doctor not
-  // detected anywhere" reports.
-  const staleSelectedDuty = hasActiveInfo
-    ? Array.from(dutySelectedSet).filter(s => !activeSet.has(s))
-    : [];
+  const setAll = (value) => { const o = {}; slots.forEach(s => { o[s] = value; }); setOverrides(o); };
+  const staleTag = <Chip tone="mute" title="Not in the current EMIS export. Ticking it has no effect." style={{ fontSize: 12, padding: '0 6px' }}>not in export</Chip>;
 
-  const panel = (
-    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={title || 'Slot filter'}>
-      {/* Backdrop */}
-      <div
-        className="flex-1 transition-opacity"
-        style={{ background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(2px)', WebkitBackdropFilter: 'blur(2px)' }}
-        onClick={() => setShow(false)}
-      />
+  return (
+    <SidePanel open onClose={() => setShow(false)} title={title || 'Slot filter'}
+      subtitle={cardSettings ? 'The card and the slot types it counts' : 'Tick the slot types that count here'} width="md">
+      <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
+        {readOnly && (
+          <p className="sl-d" style={{ margin: 0, padding: '10px 20px', borderBottom: '1px solid var(--sl-line)', fontSize: 13 }}>You can look at this filter. Only people who can edit the practice can change it.</p>
+        )}
 
-      {/* Panel */}
-      <div
-        className="w-96 max-w-full shadow-2xl flex flex-col h-full animate-slide-in-right"
-        style={{
-          background: 'linear-gradient(180deg, #111c33 0%, #0b1224 100%)',
-          borderLeft: '1px solid rgba(255,255,255,0.08)',
-        }}
-      >
-        {/* Header */}
-        <div className="px-5 pt-4 pb-3 flex-shrink-0" style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-          <div className="flex items-start justify-between mb-2">
-            <div>
-              <div className="text-base font-medium text-slate-100">{title || 'Slot filter'}</div>
-              <div className="text-sm text-slate-400 mt-0.5">
-                Choose which slot types count toward urgent capacity
-              </div>
-            </div>
-            <button
-              onClick={() => setShow(false)}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/8 transition-colors flex-shrink-0"
-              aria-label="Close"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M18 6L6 18M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-
-          {/* Selection summary */}
-          <div className="flex items-center gap-2 mt-2">
-            <div
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-sm"
-              style={{ background: 'rgba(34,211,238,0.12)', color: 'var(--c-cyan)', border: '1px solid rgba(34,211,238,0.2)' }}
-            >
-              <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700 }}>{selectedCount}</span>
-              <span style={{ color: 'var(--c-cyan)', opacity: 0.53 }}>of</span>
-              <span style={{ fontFamily: "var(--font-mono)" }}>{totalCount}</span>
-              <span>selected</span>
-            </div>
-            <button
-              onClick={() => { const o = {}; slots.forEach(s => { o[s] = true; }); setOverrides(o); }}
-              className="text-sm text-slate-400 hover:text-cyan-300 transition-colors px-2 py-1 rounded hover:bg-white/5"
-            >
-              All
-            </button>
-            <button
-              onClick={() => { const o = {}; slots.forEach(s => { o[s] = false; }); setOverrides(o); }}
-              className="text-sm text-slate-400 hover:text-slate-200 transition-colors px-2 py-1 rounded hover:bg-white/5"
-            >
-              None
-            </button>
-          </div>
-        </div>
-
-        {/* Card-level settings — only rendered when cardSettings prop is
-            provided. Lets editors change the card's title, accent colour,
-            visible period, and full-width toggle without leaving the panel.
-            All four were previously either un-editable, in a separate
-            picker, or required delete-and-recreate. */}
         {cardSettings && (
-          <div
-            className="px-5 py-3 flex-shrink-0 space-y-3"
-            style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}
-          >
-            {/* Title */}
-            <div>
-              <label className="text-sm text-slate-400 uppercase tracking-wider">Title</label>
-              <input
-                type="text"
-                value={cardSettings.card.title}
-                onChange={e => cardSettings.onChange({ title: e.target.value })}
-                className="w-full mt-1 px-2.5 py-1.5 rounded-lg text-base focus:outline-none focus:ring-1 focus:ring-cyan-500/50"
-                style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)', color: 'var(--g-text-hi)' }}
-              />
-            </div>
+          <div style={blockStyle}>
+            <label style={{ display: 'block' }}>
+              <span className="sl-k" style={{ display: 'block', marginBottom: 6 }}>Title</span>
+              <Input type="text" value={cardSettings.card.title} onChange={e => cardSettings.onChange({ title: e.target.value })} />
+            </label>
 
-            {/* Colour */}
-            <div>
-              <label className="text-sm text-slate-400 uppercase tracking-wider">Accent colour</label>
-              <div className="flex flex-wrap gap-1.5 mt-1.5">
+            <div role="group" aria-label="Card colour">
+              <div className="sl-k" style={{ marginBottom: 6 }}>Colour</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {cardSettings.palette.map(c => {
                   const isActive = cardSettings.card.colour === c.key;
                   return (
-                    <button
-                      key={c.key}
-                      onClick={() => cardSettings.onChange({ colour: c.key })}
-                      title={c.label}
-                      className={`w-6 h-6 rounded-md transition-all ${isActive ? 'scale-110' : 'opacity-60 hover:opacity-100'}`}
-                      style={{
-                        background: c.hex,
-                        boxShadow: isActive ? `0 0 0 2px rgba(255,255,255,0.4), 0 0 8px ${c.hex}88` : 'none',
-                      }}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Period */}
-            <div>
-              <label className="text-sm text-slate-400 uppercase tracking-wider">Period</label>
-              <div className="flex gap-1 mt-1.5">
-                {[7, 14, 21, 28].map(d => {
-                  const isActive = (cardSettings.card.days || 14) === d;
-                  return (
-                    <button
-                      key={d}
-                      onClick={() => cardSettings.onChange({ days: d })}
-                      className={`flex-1 px-2 py-1.5 rounded-md text-sm font-medium transition-colors ${isActive ? 'text-cyan-300' : 'text-slate-400 hover:text-slate-200'}`}
-                      style={{
-                        background: isActive ? 'rgba(34,211,238,0.15)' : 'rgba(255,255,255,0.03)',
-                        border: isActive ? '1px solid rgba(34,211,238,0.35)' : '1px solid rgba(255,255,255,0.06)',
-                      }}
-                    >
-                      {d} days
+                    <button key={c.key} type="button" onClick={() => cardSettings.onChange({ colour: c.key })} title={c.label} aria-label={c.label} aria-pressed={isActive}
+                      style={{ width: 30, height: 30, borderRadius: 8, border: 0, cursor: 'pointer', background: c.hex, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#04130d', boxShadow: isActive ? '0 0 0 2px var(--g-panel), 0 0 0 4px var(--g-text-max)' : 'none' }}>
+                      {isActive && <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5 9-10" /></svg>}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Span (full-width toggle) */}
             <div>
-              <label className="flex items-center justify-between cursor-pointer text-base text-slate-300">
-                <span>
-                  <span className="block">Full-width card</span>
-                  <span className="block text-sm text-slate-400 mt-0.5">Spans the full row instead of half</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={!!cardSettings.card.fullWidth}
-                  onChange={e => cardSettings.onChange({ fullWidth: e.target.checked })}
-                  className="w-4 h-4 cursor-pointer"
-                  style={{ accentColor: '#06b6d4' }}
-                />
-              </label>
+              <div className="sl-k" style={{ marginBottom: 6 }}>Period</div>
+              <Seg label="Period" options={[7, 14, 21, 28].map(d => ({ id: d, label: `${d} days` }))} value={cardSettings.card.days || 14} onChange={(d) => cardSettings.onChange({ days: d })} />
             </div>
 
-            {/* Delete card */}
+            <label style={{ display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer', minHeight: 44 }}>
+              <span style={{ flex: 1, lineHeight: 1.35 }}>
+                <span style={{ display: 'block', color: 'var(--g-text-hi)' }}>Full width</span>
+                <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>The card takes the whole row instead of half.</span>
+              </span>
+              <input type="checkbox" checked={!!cardSettings.card.fullWidth} onChange={e => cardSettings.onChange({ fullWidth: e.target.checked })} style={boxStyle} />
+            </label>
+
             {cardSettings.onDelete && (
-              <button
+              <button type="button" className="sl-btn" style={{ color: 'var(--sl-short-fg)', alignSelf: 'flex-start' }}
                 onClick={async () => {
-                  if ((await confirmDialog({ message: `Remove "${cardSettings.card.title}" card?`, danger: true }))) {
+                  if (await confirmDialog({ title: `Remove the ${cardSettings.card.title} card?`, message: 'The card and its slot type selection are removed from Today for everyone. The appointments themselves are not touched.', confirmLabel: 'Remove card', danger: true })) {
                     cardSettings.onDelete();
                     setShow(false);
                   }
-                }}
-                className="w-full px-2.5 py-1.5 rounded-lg text-sm text-red-400/80 hover:text-red-300 transition-colors"
-                style={{ background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.15)' }}
-              >
+                }}>
                 Remove card
               </button>
             )}
           </div>
         )}
 
-        {/* Duty doctor block */}
         {setDutyDoctorSlot && (
-          <div
-            className="px-5 py-3 flex-shrink-0"
-            style={{ borderBottom: '1px solid rgba(255,255,255,0.06)', background: 'rgba(245,158,11,0.04)' }}
-          >
-            <div className="flex items-center gap-2 mb-2">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--c-amber-2)" strokeWidth="2">
-                <path d="M12 2l2.39 7.36H22l-6.19 4.5L18.2 21 12 16.5 5.8 21l2.39-7.14L2 9.36h7.61L12 2z" />
-              </svg>
-              <span className="text-sm font-medium text-amber-300 uppercase tracking-wider">
-                Duty doctor slot{dutySelectedSet.size > 1 ? 's' : ''}
+          <div style={{ ...blockStyle, gap: 8 }}>
+            <div className="sl-sb">
+              <span className="sl-r" style={{ gap: 8 }}>
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="var(--sl-tight)"><path d="M12 2l3 6.5 7 .9-5 4.9 1.3 7L12 17.8 5.7 21.3 7 14.3 2 9.4l7-.9z" /></svg>
+                <span className="sl-k">Duty doctor slot types</span>
               </span>
-              {dutySelectedSet.size > 0 && (
-                <span className="text-sm text-amber-400/70" style={{ fontFamily: "var(--font-mono)" }}>
-                  {dutySelectedSet.size}
-                </span>
-              )}
+              <span className="sl-d" style={{ fontSize: 13 }}>{dutySelectedSet.size} selected</span>
             </div>
+            <p className="sl-d" style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>Whoever holds one of these in a session is shown as that session&apos;s duty doctor.</p>
 
-            {/* Stale-selection warning — surfaces the common "duty doctor
-                stopped working" case where a saved slot type no longer
-                appears in current CSV data. */}
             {staleSelectedDuty.length > 0 && (
-              <div
-                className="text-sm mb-2 px-2.5 py-2 rounded-md leading-relaxed"
-                style={{
-                  background: 'rgba(239,68,68,0.10)',
-                  border: '1px solid rgba(239,68,68,0.30)',
-                  color: 'var(--c-red)',
-                }}
-              >
-                <div className="font-semibold mb-1" style={{ color: '#fecaca' }}>
-                  Selected slot type isn&apos;t in your current data
-                </div>
-                <div>
-                  <span className="opacity-80">Not found in current CSV:</span>{' '}
-                  <span style={{ fontFamily: "var(--font-mono)" }}>
-                    {staleSelectedDuty.map(s => `"${s}"`).join(', ')}
-                  </span>
-                </div>
-                <div className="mt-1 opacity-80">
-                  Duty doctor won&apos;t be detected. Untick the stale entry and pick a slot type that&apos;s in your current data (marked below without &quot;stale&quot;).
-                </div>
+              <div role="alert" style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--sl-short-soft)', color: 'var(--sl-short-fg)', fontSize: 13, lineHeight: 1.45 }}>
+                <b>A selected duty slot type is not in the current export.</b>
+                <div>Not found: <span className="sl-m" style={{ fontSize: 12 }}>{staleSelectedDuty.map(s => `"${s}"`).join(', ')}</span></div>
+                <div>The duty doctor will not be detected from it. Untick it and choose a slot type that is in the export.</div>
               </div>
             )}
 
-            <div className="space-y-0.5 max-h-32 overflow-y-auto pr-1 -mr-1" style={{ scrollbarWidth: 'thin' }}>
+            <div style={{ maxHeight: 176, overflowY: 'auto', scrollbarWidth: 'thin', margin: '0 -10px' }}>
+              {slots.length === 0 && <p className="sl-d" style={{ margin: '0 10px', fontSize: 13 }}>No slot types yet. They appear once an EMIS export has been uploaded.</p>}
               {slots.map(s => {
                 const selected = dutySelectedSet.has(s);
                 const stale = isStale(s);
                 return (
-                  <label
-                    key={s}
-                    className="flex items-center gap-2 text-sm cursor-pointer rounded-md px-2 py-1.5 transition-colors"
-                    style={{
-                      background: selected ? 'rgba(245,158,11,0.12)' : 'transparent',
-                      color: selected ? 'var(--c-sand)' : (stale ? '#64748b' : 'var(--g-text-mid)'),
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selected}
-                      onChange={e => {
-                        const current = Array.isArray(dutyDoctorSlot) ? dutyDoctorSlot : (dutyDoctorSlot ? [dutyDoctorSlot] : []);
-                        setDutyDoctorSlot(e.target.checked ? [...current, s] : current.filter(x => x !== s));
-                      }}
-                      className="flex-shrink-0 w-3.5 h-3.5 cursor-pointer"
-                      style={{ accentColor: '#f59e0b' }}
-                    />
-                    <span className="truncate flex-1" title={s} style={stale ? { textDecoration: 'line-through' } : undefined}>{s}</span>
-                    {stale && (
-                      <span
-                        className="text-xs px-1 py-0.5 rounded uppercase tracking-wider flex-shrink-0"
-                        style={{ background: 'rgba(100,116,139,0.20)', color: 'var(--g-text-mid)' }}
-                        title="This slot type isn't in your current CSV data. Selecting it has no effect."
-                      >
-                        stale
-                      </span>
-                    )}
+                  <label key={s} style={rowStyle(selected)}>
+                    <input type="checkbox" checked={selected} disabled={readOnly} style={boxStyle}
+                      onChange={e => setDutyDoctorSlot(e.target.checked ? [...dutyList, s] : dutyList.filter(x => x !== s))} />
+                    <span className="truncate" title={s} style={{ flex: 1, minWidth: 0 }}>{s}</span>
+                    {stale && staleTag}
                   </label>
                 );
               })}
             </div>
-            <div className="text-sm text-amber-500/70 mt-2 leading-relaxed">
-              Slot types that identify the duty doctor — used in the session breakdown
-            </div>
           </div>
         )}
 
-        {/* Search box (only when many slots) */}
-        {slots.length > 8 && (
-          <div className="px-5 py-2.5 flex-shrink-0" style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-            <div className="relative">
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <path d="M21 21l-4.35-4.35" />
-              </svg>
-              <input
-                type="text"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Search slot types"
-                className="w-full pl-8 pr-2 py-1.5 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-cyan-500/50"
-                style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)', color: 'var(--g-text-hi)' }}
-              />
-            </div>
+        <div style={{ ...blockStyle, gap: 10, borderBottom: 0, paddingBottom: 6 }}>
+          <div className="sl-sb" style={{ flexWrap: 'wrap' }}>
+            <span className="sl-r" style={{ gap: 8 }}>
+              <span className="sl-k">Slot types</span>
+              <span className="sl-d" style={{ fontSize: 13 }} aria-live="polite">{selectedCount} of {totalCount} selected</span>
+            </span>
+            {!readOnly && totalCount > 0 && (
+              <span className="sl-r" style={{ gap: 14 }}>
+                <button type="button" className="sl-link" style={{ minHeight: 28 }} onClick={() => setAll(true)}>Select all</button>
+                <button type="button" className="sl-link" style={{ minHeight: 28 }} onClick={() => setAll(false)}>Clear</button>
+              </span>
+            )}
           </div>
-        )}
-
-        {/* Slot list */}
-        <div className="flex-1 overflow-y-auto px-3 py-2" style={{ scrollbarWidth: 'thin' }}>
-          {filteredSlots.length === 0 && (
-            <div className="text-center py-8 text-sm text-slate-400">
-              No slot types match {search ? `"${search}"` : 'the filter'}.
-            </div>
+          {slots.length > 8 && (
+            <Input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search slot types" aria-label="Search slot types" />
           )}
-          <div className="space-y-0.5">
-            {filteredSlots.map(slot => {
-              const checked = !!overrides[slot];
-              return (
-                <label
-                  key={slot}
-                  className="flex items-center gap-2.5 text-base cursor-pointer rounded-lg px-2.5 py-2 transition-colors"
-                  style={{
-                    background: checked ? 'rgba(34,211,238,0.08)' : 'transparent',
-                    color: checked ? '#e0f2fe' : 'var(--g-text-soft)',
-                  }}
-                  onMouseEnter={e => { if (!checked) e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; }}
-                  onMouseLeave={e => { if (!checked) e.currentTarget.style.background = 'transparent'; }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={e => setOverrides({ ...overrides, [slot]: e.target.checked })}
-                    className="flex-shrink-0 w-4 h-4 cursor-pointer"
-                    style={{ accentColor: '#06b6d4' }}
-                  />
-                  <span className="truncate flex-1" title={slot}>{slot}</span>
-                </label>
-              );
-            })}
-          </div>
         </div>
 
-        {/* Footer */}
-        <div
-          className="px-5 py-3 flex-shrink-0 flex items-center justify-between"
-          style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}
-        >
-          <button
-            onClick={() => { setOverrides(null); setShow(false); }}
-            className="text-sm text-slate-400 hover:text-slate-300 transition-colors"
-          >
-            Reset to defaults
-          </button>
-          <button
-            onClick={() => setShow(false)}
-            className="px-3 py-1.5 rounded-lg text-sm font-medium transition-colors"
-            style={{ background: 'rgba(34,211,238,0.15)', border: '1px solid rgba(34,211,238,0.3)', color: 'var(--c-cyan)' }}
-          >
-            Done
-          </button>
+        <div style={{ flex: 1, padding: '0 10px 10px' }}>
+          {filteredSlots.length === 0 && (
+            <p className="sl-d" style={{ margin: 0, padding: '18px 10px', textAlign: 'center' }}>
+              {search ? `No slot types match "${search}".` : 'No slot types yet. They appear once an EMIS export has been uploaded.'}
+            </p>
+          )}
+          {filteredSlots.map(slot => {
+            const checked = !!overrides[slot];
+            return (
+              <label key={slot} style={rowStyle(checked)}>
+                <input type="checkbox" checked={checked} disabled={readOnly} style={boxStyle}
+                  onChange={e => setOverrides({ ...overrides, [slot]: e.target.checked })} />
+                <span className="truncate" title={slot} style={{ flex: 1, minWidth: 0 }}>{slot}</span>
+                {isStale(slot) && staleTag}
+              </label>
+            );
+          })}
+        </div>
+
+        <div className="sl-sb" style={{ position: 'sticky', bottom: 0, padding: '12px 20px', borderTop: '1px solid var(--sl-line)', background: 'var(--g-panel)' }}>
+          {!readOnly
+            ? <button type="button" className="sl-link" style={{ minHeight: 28 }} title="Remove this selection and go back to the starting state" onClick={() => { setOverrides(null); setShow(false); }}>Reset filter</button>
+            : <span />}
+          <button type="button" className="sl-btn sl-btn-primary" onClick={() => setShow(false)}>Done</button>
         </div>
       </div>
-    </div>
+    </SidePanel>
   );
-
-  return createPortal(panel, document.body);
 }
 
-// ── Convenience export combining button + panel ──────────────────────────
-export default function SlotFilter({ overrides, setOverrides, knownSlotTypes, activeSlotTypes, title, variant = 'dark', initialOverrides, dutyDoctorSlot, setDutyDoctorSlot, readOnly, cardSettings, openRequest }) {
+// ── The cog and its panel together ───────────────────────────────────────
+export default function SlotFilter({ overrides, setOverrides, knownSlotTypes, activeSlotTypes, title, initialOverrides, dutyDoctorSlot, setDutyDoctorSlot, readOnly, cardSettings, openRequest }) {
   const [show, setShow] = useState(false);
   // A nonce from a deep link (Settings, Page settings) opens the panel.
   useEffect(() => { if (openRequest) setShow(true); }, [openRequest]);
@@ -454,8 +238,8 @@ export default function SlotFilter({ overrides, setOverrides, knownSlotTypes, ac
         knownSlotTypes={knownSlotTypes}
         show={show}
         setShow={setShow}
-        variant={variant}
         initialOverrides={initialOverrides}
+        title={title}
       />
       <SlotFilterPanel
         overrides={overrides || {}}
@@ -468,6 +252,7 @@ export default function SlotFilter({ overrides, setOverrides, knownSlotTypes, ac
         dutyDoctorSlot={dutyDoctorSlot}
         setDutyDoctorSlot={setDutyDoctorSlotGated}
         cardSettings={cardSettingsGated}
+        readOnly={!!readOnly}
       />
     </>
   );

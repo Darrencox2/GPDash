@@ -24,13 +24,13 @@ import Link from 'next/link';
 
 const GREEN = '#10b981';
 const AMBER = '#f59e0b';
-const NEUTRAL = '#64748b';
 
-// Per-state styling for the completeness strip cards.
-const STATE_STYLE = {
-  done:     { bg: 'rgba(16,185,129,0.08)',  border: 'rgba(16,185,129,0.25)',  text: '#6ee7b7', dot: GREEN },
-  todo:     { bg: 'rgba(245,158,11,0.10)',  border: 'rgba(245,158,11,0.30)',  text: '#fcd34d', dot: AMBER },
-  optional: { bg: 'rgba(148,163,184,0.06)', border: 'rgba(148,163,184,0.18)', text: '#94a3b8', dot: NEUTRAL },
+// Per-state chip for the completeness strip: the state is said in words
+// as well as shown in colour.
+const STATE_CHIP = {
+  done:     { tone: 'ok',    word: 'Done' },
+  todo:     { tone: 'tight', word: 'To do' },
+  optional: { tone: 'mute',  word: 'Optional' },
 };
 
 /* ─── Per-section header stripe ──────────────────────────────────────── */
@@ -51,12 +51,12 @@ export function SectionStatusStripe({ complete, hint, label }) {
       />
       {hint && (
         <div style={{
-          fontSize: 12,
-          color: complete ? 'var(--c-mint)' : 'var(--c-amber)',
+          fontSize: 13,
+          color: complete ? 'var(--sl-ok-fg)' : 'var(--sl-tight-fg)',
           marginTop: 8,
           lineHeight: 1.4,
         }}>
-          {complete ? '✓ ' : '⚠ '}{hint}
+          {complete ? 'Done. ' : 'Needs attention. '}{hint}
         </div>
       )}
     </div>
@@ -102,7 +102,6 @@ export function DashboardCompletenessStrip({ statuses, practicePath }) {
     { key: 'team',       tab: 'users',       ...statuses.team },
   ];
 
-  const doneCount = items.filter(i => i.state === 'done').length;
   const todoCount = items.filter(i => i.state === 'todo').length;
 
   // Hide the strip once nothing needs attention (all required sections
@@ -111,80 +110,30 @@ export function DashboardCompletenessStrip({ statuses, practicePath }) {
   if (todoCount === 0) return null;
 
   return (
-    <div style={{
-      padding: '14px 16px',
-      marginBottom: 20,
-      background: 'rgba(245,158,11,0.06)',
-      border: '1px solid rgba(245,158,11,0.18)',
-      borderRadius: 'var(--r-md)',
-    }}>
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: 12,
-        flexWrap: 'wrap',
-        gap: 8,
-      }}>
-        <div className="text-body-sm text-amber-300 font-medium">
-          Setup completeness — {todoCount} thing{todoCount === 1 ? '' : 's'} to finish
-        </div>
-        <div className="text-caption text-slate-400">
-          Amber = needs attention · Grey = optional · Green = done
-        </div>
+    <section className="sl-panel" aria-label="Setup still to finish" style={{ marginBottom: 20, borderColor: 'var(--sl-tight)' }}>
+      <div className="sl-head">
+        <h2 className="sl-title">Setup: {todoCount} {todoCount === 1 ? 'thing' : 'things'} to finish</h2>
       </div>
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: `repeat(${items.length}, 1fr)`,
-        gap: 6,
-      }}>
+      <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10, padding: 14 }}>
         {items.map((it) => {
-          const st = STATE_STYLE[it.state] || STATE_STYLE.optional;
+          const chip = STATE_CHIP[it.state] || STATE_CHIP.optional;
           const inner = (
-            <div style={{
-              padding: '8px 10px',
-              background: st.bg,
-              border: `1px solid ${st.border}`,
-              borderRadius: 'var(--r-sm)',
-              cursor: practicePath ? 'pointer' : 'default',
-              transition: 'background 0.15s',
-              height: '100%',
-            }}>
-              <div style={{
-                fontSize: 11,
-                fontWeight: 600,
-                color: st.text,
-                letterSpacing: 0.3,
-                marginBottom: 4,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-              }}>
-                <span style={{
-                  display: 'inline-block', width: 6, height: 6, borderRadius: '50%',
-                  background: st.dot,
-                }} />
-                {it.label}
+            <div className="sl-in" style={{ padding: '10px 12px', height: '100%' }}>
+              <div className="sl-sb" style={{ gap: 8, marginBottom: it.hint ? 4 : 0 }}>
+                <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--g-text-max)', minWidth: 0 }}>{it.label}</span>
+                <span className={`sl-chip sl-chip-${chip.tone}`}>{chip.word}</span>
               </div>
-              {it.hint && (
-                <div style={{ fontSize: 11, color: 'var(--g-text-mid)', lineHeight: 1.3 }}>
-                  {it.hint}
-                </div>
-              )}
+              {it.hint && <div className="sl-d" style={{ fontSize: 13, lineHeight: 1.35 }}>{it.hint}</div>}
             </div>
           );
           if (!practicePath) return <div key={it.key}>{inner}</div>;
           return (
-            <Link
-              key={it.key}
-              href={`${practicePath}?tab=${it.tab}`}
-              style={{ textDecoration: 'none' }}
-            >
+            <Link key={it.key} href={`${practicePath}?tab=${it.tab}`} className="hover:brightness-110" style={{ textDecoration: 'none', display: 'block' }}>
               {inner}
             </Link>
           );
         })}
       </div>
-    </div>
+    </section>
   );
 }

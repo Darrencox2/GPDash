@@ -13,7 +13,9 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
 import { mapAuthError } from '@/lib/friendly-errors';
-import { AuthCard, formStyles as f } from '../_lib/auth-ui';
+import { AuthCard, primaryButton, quietButton } from '../_lib/auth-ui';
+import { Notice, TextField } from '@/app/_lib/public-ui';
+import { useErrorFocus } from '@/app/_lib/useErrorFocus';
 import { getSiteUrl } from '@/lib/site-url';
 
 // Outer wrapper provides the Suspense boundary that Next 15 requires
@@ -42,7 +44,7 @@ function LoginPageInner() {
   // mail scanners open links before the human does) landed on a clean
   // login form with no idea what had happened.
   const CALLBACK_ERRORS = {
-    callback_failed: 'That link could not be used. Links in email are often opened by a scanner before you get to them, which uses them up. If you were confirming a new account, sign in below - or enter your email and we will send a fresh confirmation.',
+    callback_failed: 'That link could not be used. Links in email are often opened by a scanner before you get to them, which uses them up. If you were confirming a new account, sign in below, or enter your email and we will send a fresh confirmation.',
     link_expired: 'That link has expired. Request a fresh one below.',
   };
   const errorParam = searchParams.get('error') || '';
@@ -51,6 +53,7 @@ function LoginPageInner() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(CALLBACK_ERRORS[errorParam] || '');
+  const errorRef = useErrorFocus(error);
 
   // "Email not confirmed" used to be a dead end: the message told people
   // to find an email that, in every case we have seen, never arrived.
@@ -67,14 +70,14 @@ function LoginPageInner() {
     });
     setConfirmBusy(false);
     if (err) { setError(mapAuthError(err.message)); return; }
-    setConfirmSent('Confirmation email sent. It contains a 6-digit code and a link - either works. Check your junk folder too.');
+    setConfirmSent('Confirmation email sent. It contains a 6-digit code and a link; either works. Check your junk folder too.');
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     if (!supabase) {
-      setError('Supabase not configured. Check Vercel environment variables.');
+      setError('Sign-in is not available: the site is missing its database settings. Tell the person who runs GPDash.');
       return;
     }
     setLoading(true);
@@ -135,64 +138,42 @@ function LoginPageInner() {
   return (
     <AuthCard title="Sign in to GPDash" subtitle="Practice rota, capacity and huddle dashboard">
       <form onSubmit={handleSubmit}>
-        {error && <div style={f.errorBox}>{error}</div>}
+        {error && <Notice tone="short" id="login-error" ref={errorRef} style={{ marginBottom: 16 }}>{error}</Notice>}
         {(needsConfirm || errorParam === 'callback_failed') && !confirmSent && (
           <button
             type="button" onClick={resendConfirmation} disabled={confirmBusy || !email}
-            style={{ display: 'block', width: '100%', marginBottom: 12, padding: '9px 12px', fontSize: 13,
-              background: 'rgba(99,102,241,0.14)', border: '1px solid rgba(99,102,241,0.45)',
-              color: 'var(--accent-pale)', borderRadius: 8, cursor: confirmBusy ? 'default' : 'pointer', opacity: email ? 1 : 0.5 }}
+            className={quietButton} style={{ marginBottom: 16 }}
+            title={email ? undefined : 'Enter your email address first'}
           >
             {confirmBusy ? 'Sending…' : 'Send me a new confirmation email'}
           </button>
         )}
-        {confirmSent && <div style={{ ...f.errorBox, background: 'rgba(16,185,129,0.10)', borderColor: 'rgba(16,185,129,0.45)', color: 'var(--c-mint)' }}>{confirmSent}</div>}
+        {confirmSent && <Notice tone="ok" style={{ marginBottom: 16 }}>{confirmSent}</Notice>}
 
-        <div style={f.field}>
-          <label style={f.label}>Email</label>
-          <input
-            type="email"
-            required
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            style={f.input}
-            placeholder="you@practice.nhs.uk"
-          />
-        </div>
+        <TextField
+          id="login-email" label="Email" type="email" required autoComplete="username"
+          autoCapitalize="none" spellCheck={false}
+          value={email} onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@practice.nhs.uk" describedBy={error ? 'login-error' : undefined}
+        />
+        <TextField
+          id="login-password" label="Password" type="password" required autoComplete="current-password"
+          value={password} onChange={(e) => setPassword(e.target.value)}
+          describedBy={error ? 'login-error' : undefined}
+        />
 
-        <div style={f.field}>
-          <label style={f.label}>Password</label>
-          <input
-            type="password"
-            required
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={f.input}
-            placeholder="••••••••"
-          />
-        </div>
-
-        <button
-          type="submit"
-          disabled={loading}
-          style={{ ...f.button, ...(loading ? f.buttonDisabled : {}) }}
-        >
+        <button type="submit" disabled={loading} aria-busy={loading || undefined} className={primaryButton}>
           {loading ? 'Signing in…' : 'Sign in'}
         </button>
 
-        {/* Two real next steps share one row; the legal link is demoted
-            below so all three no longer compete at the same weight. */}
-        <div style={{ ...f.footerLink, display: 'flex', justifyContent: 'center', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
-          <Link href="/v4/reset-password" style={f.link}>Forgot password?</Link>
-          <span aria-hidden="true" style={{ color: 'rgba(255,255,255,0.18)' }}>·</span>
-          <span>No account? <Link href={signupHref} style={f.link}>Sign up</Link></span>
-        </div>
-        <div style={{ ...f.footerLink, fontSize: 12, marginTop: 18 }}>
-          <Link href="/privacy" style={f.linkMuted}>Privacy notice</Link>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0 16px', flexWrap: 'wrap', marginTop: 12, fontSize: 14 }}>
+          <Link href="/v4/reset-password" className="sl-link" style={linkRow}>Forgot password?</Link>
+          <span className="sl-d">No account? <Link href={signupHref} className="sl-link" style={linkRow}>Sign up</Link></span>
         </div>
       </form>
     </AuthCard>
   );
 }
+
+// Links in the row under the button get a 44px touch target.
+const linkRow = { display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 14 };

@@ -5,47 +5,48 @@
 // Filter chips + simple list. The legacy components/AuditLog.js reads from
 // the v3 in-memory blob and doesn't apply here.
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { createClient } from '@/utils/supabase/client';
+import { Note, fmtAgo, fmtDateTime } from './parts';
 
 const supabase = createClient();
 
-// Visual metadata per event type. Default colour for anything unmapped.
-const TYPE_META = {
+// What kind of thing each event is about; shown as a chip on its row.
+const TYPE_LABEL = {
   // Practice management
-  practice_created: { label: 'Practice', colour: 'var(--c-cyan-3)' },
-  practice_updated: { label: 'Practice', colour: 'var(--c-cyan-3)' },
-  user_invited: { label: 'Users', colour: 'var(--c-violet)' },
-  invite_accepted: { label: 'Users', colour: 'var(--c-violet)' },
-  invite_revoked: { label: 'Users', colour: 'var(--c-violet)' },
-  user_role_changed: { label: 'Users', colour: 'var(--c-violet)' },
-  user_removed: { label: 'Users', colour: 'var(--c-violet)' },
+  practice_created: 'Practice',
+  practice_updated: 'Practice',
+  user_invited: 'Users',
+  invite_accepted: 'Users',
+  invite_revoked: 'Users',
+  user_role_changed: 'Users',
+  user_removed: 'Users',
   // Clinicians
-  clinician_added: { label: 'Clinician', colour: 'var(--c-amber-2)' },
-  clinician_updated: { label: 'Clinician', colour: 'var(--c-amber-2)' },
-  clinician_status_changed: { label: 'Clinician', colour: 'var(--c-amber-2)' },
-  clinician_deleted: { label: 'Clinician', colour: 'var(--c-amber-2)' },
+  clinician_added: 'Clinician',
+  clinician_updated: 'Clinician',
+  clinician_status_changed: 'Clinician',
+  clinician_deleted: 'Clinician',
   // Patterns / absences
-  working_pattern_changed: { label: 'Pattern', colour: 'var(--c-blue-2)' },
-  absence_added: { label: 'Absence', colour: 'var(--c-blue-2)' },
-  absence_updated: { label: 'Absence', colour: 'var(--c-blue-2)' },
-  absence_deleted: { label: 'Absence', colour: 'var(--c-blue-2)' },
-  daily_override_set: { label: 'Override', colour: 'var(--c-blue-2)' },
+  working_pattern_changed: 'Pattern',
+  absence_added: 'Absence',
+  absence_updated: 'Absence',
+  absence_deleted: 'Absence',
+  daily_override_set: 'Override',
   // CSV
-  csv_uploaded: { label: 'CSV', colour: 'var(--c-green-2)' },
+  csv_uploaded: 'CSV',
   // Buddy / rota
-  buddy_allocations_generated: { label: 'Buddy', colour: 'var(--c-violet)' },
-  buddy_allocations_edited: { label: 'Buddy', colour: 'var(--c-violet)' },
-  rota_note_added: { label: 'Rota', colour: 'var(--c-violet)' },
-  rota_note_updated: { label: 'Rota', colour: 'var(--c-violet)' },
-  rota_note_deleted: { label: 'Rota', colour: 'var(--c-violet)' },
+  buddy_allocations_generated: 'Buddy',
+  buddy_allocations_edited: 'Buddy',
+  rota_note_added: 'Rota',
+  rota_note_updated: 'Rota',
+  rota_note_deleted: 'Rota',
   // Settings
-  settings_changed: { label: 'Settings', colour: 'var(--g-text-mid)' },
+  settings_changed: 'Settings',
   // Catch-all
-  other: { label: 'Other', colour: 'var(--g-text-mid)' },
+  other: 'Other',
 };
 
-// Event type categories for the filter chips
+// The filters above the list
 const FILTER_GROUPS = [
   { id: 'all', label: 'All', types: null },
   { id: 'users', label: 'Users', types: ['user_invited', 'invite_accepted', 'invite_revoked', 'user_role_changed', 'user_removed'] },
@@ -102,7 +103,7 @@ export default function AuditLogView({ practiceId }) {
           }
         }
       } catch (err) {
-        if (!cancelled) setError(err.message || 'Failed to load events');
+        if (!cancelled) setError(err.message || 'No reason was given.');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -112,57 +113,34 @@ export default function AuditLogView({ practiceId }) {
 
   return (
     <div>
-      {/* Filter chips */}
-      <div style={{
-        display: 'flex',
-        gap: 6,
-        flexWrap: 'wrap',
-        marginBottom: 16,
-      }}>
-        {FILTER_GROUPS.map(g => (
-          <button
-            key={g.id}
-            type="button"
-            onClick={() => setFilter(g.id)}
-            style={{
-              padding: '6px 12px',
-              fontSize: 13,
-              background: filter === g.id ? 'rgba(34,211,238,0.15)' : 'var(--g-tile)',
-              border: `1px solid ${filter === g.id ? 'rgba(34,211,238,0.4)' : 'var(--g-border-2)'}`,
-              color: filter === g.id ? 'var(--c-cyan-3)' : 'var(--g-text-mid)',
-              borderRadius: 'var(--r-pill)',
-              cursor: 'pointer',
-            }}>
-            {g.label}
-          </button>
+      <div role="group" aria-label="Show activity about" className="sl-seg" style={{ marginBottom: 12 }}>
+        {FILTER_GROUPS.map((g) => (
+          <button key={g.id} type="button" aria-pressed={filter === g.id} onClick={() => setFilter(g.id)}>{g.label}</button>
         ))}
       </div>
 
-      {error && (
-        <div style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--c-red)', padding: 12, borderRadius: 'var(--r-md)', fontSize: 14, marginBottom: 12 }}>
-          {error}
-        </div>
-      )}
+      {error && <Note tone="short">The activity could not be loaded. {error}</Note>}
 
-      {loading && <div className="text-body-sm text-mid p-4">Loading…</div>}
+      {loading && <p className="sl-d" role="status" style={{ margin: 0, minHeight: 60, display: 'flex', alignItems: 'center' }}>Loading…</p>}
 
       {!loading && events.length === 0 && !error && (
-        <div className="text-body text-mid p-6 text-center">
-          No events recorded yet for this filter.
-        </div>
+        <p className="sl-d" style={{ margin: 0, padding: '18px 0', lineHeight: 1.55 }}>
+          {filter === 'all'
+            ? 'Nothing has been recorded yet. Changes to the team, uploads and settings appear here as they are made.'
+            : 'Nothing of this kind has been recorded. Choose All to see everything.'}
+        </p>
       )}
 
       {!loading && events.length > 0 && (
-        <div className="flex flex-col gap-1">
-          {events.map(e => <EventRow key={e.id} event={e} userLabel={users[e.user_id] || (e.user_id ? 'unknown user' : 'system')} />)}
+        <div>
+          {events.map((e) => <EventRow key={e.id} event={e} userLabel={users[e.user_id] || (e.user_id ? 'someone no longer in the practice' : 'GPDash')} />)}
         </div>
       )}
 
-      {hasMore && (
-        <div className="mt-3 text-meta text-mid text-center">
-          Showing the most recent {PAGE_SIZE} events. Older events still exist
-          in the database — pagination UI coming if you need it.
-        </div>
+      {hasMore && !loading && (
+        <p className="sl-d" style={{ margin: '12px 0 0', fontSize: 13 }}>
+          Showing the latest {PAGE_SIZE}. Older activity is kept but not shown here; use a filter to reach further back.
+        </p>
       )}
     </div>
   );
@@ -170,81 +148,30 @@ export default function AuditLogView({ practiceId }) {
 
 function EventRow({ event, userLabel }) {
   const [open, setOpen] = useState(false);
-  const meta = TYPE_META[event.event_type] || TYPE_META.other;
+  const detailsId = useId();
+  const label = TYPE_LABEL[event.event_type] || TYPE_LABEL.other;
   const hasDetails = event.details && Object.keys(event.details).length > 0;
+  const when = event.occurred_at;
 
   return (
-    <div style={{
-      padding: '10px 12px',
-      background: 'var(--g-field)',
-      borderRadius: 'var(--r-sm)',
-      border: '1px solid var(--g-tile)',
-    }}>
-      <div className="flex items-center gap-2.5 flex-wrap">
-        <span style={{
-          padding: '2px 8px',
-          background: `${meta.colour}20`,
-          color: meta.colour,
-          borderRadius: 'var(--r-sm)',
-          fontSize: 11,
-          fontWeight: 600,
-          flexShrink: 0,
-        }}>{meta.label}</span>
-        <span className="text-body text-hi flex-1 min-w-0">
-          {event.description || event.event_type}
-        </span>
-        <span style={{ fontSize: 12, color: 'var(--g-text-mid)', flexShrink: 0 }}>
-          {formatRelativeTime(event.occurred_at)}
-        </span>
-      </div>
-      <div className="flex items-center gap-2.5 mt-1 text-meta text-mid">
-        <span>by {userLabel}</span>
-        {hasDetails && (
-          <button
-            type="button"
-            onClick={() => setOpen(!open)}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: 'var(--c-cyan-3)',
-              fontSize: 12,
-              cursor: 'pointer',
-              padding: 0,
-              textDecoration: 'underline',
-            }}>
-            {open ? 'hide details' : 'show details'}
-          </button>
+    <div className="sl-row" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: '4px 12px' }}>
+      <span className="sl-chip sl-chip-mute" style={{ flex: 'none', minWidth: 78, justifyContent: 'center' }}>{label}</span>
+      <div style={{ flex: '1 1 240px', minWidth: 0, lineHeight: 1.45 }}>
+        <div style={{ overflowWrap: 'anywhere' }}>{event.description || String(event.event_type || '').replace(/_/g, ' ')}</div>
+        <div className="sl-d sl-r" style={{ fontSize: 13, flexWrap: 'wrap', gap: '0 10px' }}>
+          <span>By {userLabel}{when ? <>, <span title={fmtDateTime(when)}>{fmtAgo(when)}</span></> : null}</span>
+          {hasDetails && (
+            <button type="button" className="sl-link" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(!open)} style={{ minHeight: 24 }}>
+              {open ? 'Hide details' : 'Show details'}
+            </button>
+          )}
+        </div>
+        {open && hasDetails && (
+          <pre id={detailsId} className="sl-in sl-m" style={{ margin: '8px 0 0', padding: 10, fontSize: 12, color: 'var(--g-text-soft)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            {JSON.stringify(event.details, null, 2)}
+          </pre>
         )}
       </div>
-      {open && hasDetails && (
-        <pre style={{
-          marginTop: 8,
-          padding: 10,
-          background: 'var(--g-field)',
-          borderRadius: 'var(--r-sm)',
-          fontSize: 12,
-          color: 'var(--g-text-mid)',
-          fontFamily: 'ui-monospace, Menlo, monospace',
-          overflowX: 'auto',
-          margin: '8px 0 0',
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-all',
-        }}>{JSON.stringify(event.details, null, 2)}</pre>
-      )}
     </div>
   );
-}
-
-function formatRelativeTime(isoString) {
-  const then = new Date(isoString);
-  const now = new Date();
-  const diffMs = now - then;
-  const diffMin = Math.floor(diffMs / 60000);
-  const diffHr = Math.floor(diffMin / 60);
-  const diffDay = Math.floor(diffHr / 24);
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-  if (diffHr < 24) return `${diffHr}h ago`;
-  if (diffDay < 7) return `${diffDay}d ago`;
-  return then.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }

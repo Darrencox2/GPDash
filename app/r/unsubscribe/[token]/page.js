@@ -11,11 +11,12 @@
 import { createAdminClient } from '@/utils/supabase/admin';
 import { resolveToken } from '@/lib/report-unsubscribe';
 import UnsubscribeForm from './UnsubscribeForm';
+import { CentredPage } from '@/app/_lib/public-ui';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const metadata = {
-  title: 'Unsubscribe · GPDash',
+  title: 'Unsubscribe',
   robots: { index: false, follow: false },
 };
 
@@ -53,44 +54,17 @@ export default async function UnsubscribePage({ params }) {
   );
 }
 
-const H1 = { margin: '0 0 12px', fontSize: 22, fontWeight: 600, color: '#0f172a', lineHeight: 1.3 };
-const P = { margin: '0 0 14px', fontSize: 14, lineHeight: 1.65, color: 'var(--g-text-faint)' };
+const H1 = { fontFamily: 'var(--font-heading)', margin: '0 0 12px', fontSize: 24, fontWeight: 500, color: 'var(--g-text-max)', lineHeight: 1.2 };
+const P = { margin: 0, fontSize: 15, lineHeight: 1.6, color: 'var(--g-text-soft)' };
 
-// Standalone light-mode shell. This page is opened from an inbox by people
-// who have never seen GPDash and have no session, so it does not use the
-// app's dark chrome or its theme tokens.
+// The same calm single-panel page as sign in. The people who land here
+// come from an inbox and may never have seen GPDash, so there is one
+// panel, plain words and nothing else to work out. The logo is not a link
+// to the app: there is nothing behind it for someone without an account.
 function Shell({ children }) {
   return (
-    <div style={{
-      minHeight: '100vh', background: '#f8fafc', display: 'flex',
-      alignItems: 'center', justifyContent: 'center', padding: '32px 16px',
-      fontFamily: "system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif",
-    }}>
-      <div style={{
-        width: '100%', maxWidth: 520, background: '#fff', border: '1px solid #e2e8f0',
-        borderRadius: 14, padding: '28px 28px 26px',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 22 }}>
-          <svg width="28" height="28" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <rect width="36" height="36" rx="7.6" fill="#1e293b" />
-            <rect x="4.5" y="4.5" width="8.27" height="8.27" rx="3" fill="#10b981" />
-            <rect x="13.87" y="4.5" width="8.27" height="8.27" rx="3" fill="#10b981" opacity="0.7" />
-            <rect x="23.23" y="4.5" width="8.27" height="8.27" rx="3" fill="var(--g-text-mute)" />
-            <rect x="4.5" y="13.87" width="8.27" height="8.27" rx="3" fill="#10b981" opacity="0.7" />
-            <rect x="13.87" y="13.87" width="8.27" height="8.27" rx="3" fill="#f59e0b" />
-            <rect x="23.23" y="13.87" width="8.27" height="8.27" rx="3" fill="var(--g-text-mute)" />
-            <rect x="4.5" y="23.23" width="8.27" height="8.27" rx="3" fill="#ef4444" />
-            <rect x="13.87" y="23.23" width="8.27" height="8.27" rx="3" fill="#f59e0b" opacity="0.5" />
-            <rect x="23.23" y="23.23" width="8.27" height="8.27" rx="3" fill="var(--g-text-mute)" />
-          </svg>
-          <span style={{ fontFamily: "ui-monospace,'SF Mono',Menlo,Consolas,monospace", fontSize: 15, fontWeight: 700, color: '#0f172a' }}>
-            <span style={{ color: 'var(--state-ok)', fontWeight: 400, opacity: 0.5 }}>[</span>GP
-            <span style={{ color: 'var(--state-ok)', fontWeight: 400, opacity: 0.5 }}>]</span>
-            <span style={{ fontFamily: 'inherit', fontWeight: 300, color: 'var(--state-ok)', letterSpacing: '0.18em', marginLeft: 2 }}>DASH</span>
-          </span>
-        </div>
-        {children}
-      </div>
-    </div>
+    <CentredPage width={520} brandHref="/privacy">
+      <section className="sl-panel" style={{ padding: '26px 24px 24px' }}>{children}</section>
+    </CentredPage>
   );
 }

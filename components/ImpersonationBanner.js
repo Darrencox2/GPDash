@@ -6,9 +6,9 @@
 //   - the session hasn't been ended
 //   - the session hasn't expired
 //
-// If the validation passes, render a sticky red banner at the top of
-// the page so the impersonator knows they are NOT acting as themselves.
-// Includes an "End impersonation" form that POSTs to the end route.
+// If the validation passes, render a sticky banner in the "short" state
+// colour at the top of the page so the impersonator knows they are NOT
+// acting as themselves, with a button that ends the session.
 //
 // If no cookie / invalid cookie / expired session: return null. The
 // banner is silent when there's nothing to surface.
@@ -38,30 +38,32 @@ export default async function ImpersonationBanner() {
   if (!session) return null;
 
   return (
-    <div style={{
+    <div role="alert" style={{
       position: 'sticky',
       top: 0,
       zIndex: 9999,
-      background: '#dc2626',
-      color: 'var(--g-text-max)',
-      padding: '10px 16px',
+      background: 'var(--sl-short)',
+      color: 'var(--sl-tile-ink)',
+      padding: '8px 16px',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 16,
+      gap: '8px 16px',
       flexWrap: 'wrap',
-      fontSize: 13,
-      lineHeight: 1.4,
-      borderBottom: '2px solid #991b1b',
-      boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
+      fontSize: 14,
+      lineHeight: 1.45,
+      boxShadow: '0 2px 10px rgba(0,0,0,0.3)',
     }}>
-      <div>
-        <strong>⚠ Impersonation</strong>
-        {' '}You're signed in as <strong>{session.target_email}</strong> on behalf of <strong>{session.admin_email}</strong>.
-        {' '}Anything you do here is logged.
-        {session.reason && (
-          <span style={{ opacity: 0.9 }}> · Reason: {session.reason}</span>
-        )}
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flex: '1 1 280px', minWidth: 0 }}>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none', marginTop: 2 }}>
+          <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4M12 17h.01" />
+        </svg>
+        <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          <strong>Impersonating.</strong>
+          {' '}You are signed in as <strong>{session.target_email}</strong> on behalf of <strong>{session.admin_email}</strong>.
+          {' '}Everything you do here is logged.
+          {session.reason && <> Reason: {session.reason}</>}
+        </span>
       </div>
       <EndImpersonationButton />
     </div>

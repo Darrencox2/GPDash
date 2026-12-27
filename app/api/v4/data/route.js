@@ -17,6 +17,9 @@ import { trimHuddleWindow } from '@/lib/huddle-trim';
 
 export const dynamic = 'force-dynamic';
 
+// Locum spend fields kept in practice_settings.extras (see lib/v4-data.js).
+const SPEND_KEYS = ['spendRates', 'spendDecisions'];
+
 // ─── GET: read everything in a single round-trip ──────────────────────
 //
 // ONE Promise.all containing every query plus auth check. No serial
@@ -144,6 +147,9 @@ export async function GET(request) {
     demandSettings: settings?.demand_settings || null,
     userId: user.id,
     userEmail: user.email,
+    // The linked clinician name when there is one. The page also knows the
+    // account profile name; the dashboard keeps that across a refresh.
+    ...(myClinician?.name ? { userName: myClinician.name } : {}),
     linkedClinicianId: myClinician?.id || null,
     linkedClinicianName: myClinician?.name || null,
     // Inline practices list — saves an extra round-trip from the client
@@ -507,6 +513,16 @@ export async function POST(request) {
     newExtras.expectedCapacity = newData.expectedCapacity;
     extrasChanged = true;
   }
+  // Locum spend: the rate card and the review-queue decisions. Stored like
+  // staffPlan. Missing or null means the caller has nothing to say about
+  // them (the page only ever writes an object), so a save from a page that
+  // never loaded them cannot wipe them.
+  for (const key of SPEND_KEYS) {
+    if (newData[key] != null && JSON.stringify(newData[key]) !== JSON.stringify(oldExtras[key] || null)) {
+      newExtras[key] = newData[key];
+      extrasChanged = true;
+    }
+  }
   if (newData.lastSyncTime && newData.lastSyncTime !== oldExtras.lastTeamnetSync) {
     newExtras.lastTeamnetSync = newData.lastSyncTime;
     extrasChanged = true;
@@ -855,7 +871,8 @@ async function handleFastPath(supabase, practiceId, user, newData) {
                           newData.staffPlan !== undefined ||
                           newData.lastSyncTime !== undefined ||
                           newData.savedSlotFilters !== undefined ||
-                          newData.expectedCapacity !== undefined;
+                          newData.expectedCapacity !== undefined ||
+                          SPEND_KEYS.some(k => newData[k] != null);
   if (needsExtrasRead) {
     const { data: settingsRow } = await supabase.from('practice_settings')
       .select('extras')
@@ -869,6 +886,9 @@ async function handleFastPath(supabase, practiceId, user, newData) {
     if (newData.lastSyncTime !== undefined) { newExtras.lastTeamnetSync = newData.lastSyncTime; changed = true; }
     if (newData.savedSlotFilters !== undefined) { newExtras.savedSlotFilters = newData.savedSlotFilters; changed = true; }
     if (newData.expectedCapacity !== undefined) { newExtras.expectedCapacity = newData.expectedCapacity; changed = true; }
+    for (const key of SPEND_KEYS) {
+      if (newData[key] != null) { newExtras[key] = newData[key]; changed = true; }
+    }
     if (changed) {
       ops.push(supabase.from('practice_settings').update({ extras: newExtras }).eq('practice_id', practiceId));
     }

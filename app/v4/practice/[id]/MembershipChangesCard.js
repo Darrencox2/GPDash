@@ -6,18 +6,19 @@
 //
 // Designed to answer questions like "did I change Sarah's role or did
 // someone else?", "when was Tom invited?", "who removed Jane?" — without
-// digging through the full audit log on the Details tab.
+// digging through the full log under Activity.
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/utils/supabase/client';
+import { Note, fmtAgo } from './parts';
 
-// Map enum → display info: icon glyph + colour + verb
+// What each kind of change is called, and the tone of its chip.
 const EVENT_DISPLAY = {
-  user_invited:      { glyph: '✉', colour: 'var(--accent-pale)', label: 'Invited' },
-  invite_accepted:   { glyph: '✓', colour: 'var(--c-green-2)', label: 'Accepted invite' },
-  invite_revoked:    { glyph: '⊘', colour: 'var(--g-text-mid)', label: 'Revoked invite' },
-  user_role_changed: { glyph: '↔', colour: 'var(--c-cyan)', label: 'Role changed' },
-  user_removed:      { glyph: '−', colour: 'var(--c-red)', label: 'Removed' },
+  user_invited:      { tone: 'over',  label: 'Invited' },
+  invite_accepted:   { tone: 'ok',    label: 'Joined' },
+  invite_revoked:    { tone: 'mute',  label: 'Invite revoked' },
+  user_role_changed: { tone: 'tight', label: 'Role changed' },
+  user_removed:      { tone: 'short', label: 'Removed' },
 };
 
 export default function MembershipChangesCard({ practiceId }) {
@@ -40,133 +41,45 @@ export default function MembershipChangesCard({ practiceId }) {
     return () => { cancelled = true; };
   }, [practiceId, supabase]);
 
-  // Card styling matches the rest of UsersTab
-  const cardStyle = {
-    background: 'var(--g-tile-2)',
-    border: '1px solid var(--g-border-2)',
-    borderRadius: 'var(--r-lg)',
-    padding: 20,
-  };
-
-  if (events === null) {
-    return (
-      <div style={cardStyle}>
-        <h3 style={titleStyle}>Recent membership changes</h3>
-        <div className="text-body-sm text-mid">Loading…</div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div style={cardStyle}>
-        <h3 style={titleStyle}>Recent membership changes</h3>
-        <div className="text-meta text-red-300">{error}</div>
-      </div>
-    );
-  }
-
-  if (events.length === 0) {
-    return (
-      <div style={cardStyle}>
-        <h3 style={titleStyle}>Recent membership changes</h3>
-        <p style={{ fontSize: 13, color: 'var(--g-text-mid)', lineHeight: 1.5, margin: 0 }}>
-          No membership changes recorded yet. Future role changes, invites, and member additions/removals will appear here.
-        </p>
-      </div>
-    );
-  }
-
-  // Show the first 8 by default; "Show all" expands.
-  const visible = expanded ? events : events.slice(0, 8);
-  const hasMore = events.length > visible.length;
+  // The first 8 to start with; "Show all" brings the rest.
+  const visible = events ? (expanded ? events : events.slice(0, 8)) : [];
+  const hasMore = events ? events.length > visible.length : false;
 
   return (
-    <div style={cardStyle}>
-      <h3 style={titleStyle}>Recent membership changes</h3>
-      <div>
-        {visible.map(ev => <EventRow key={ev.id} ev={ev} />)}
+    <section className="sl-panel">
+      <div className="sl-head"><h3 className="sl-title">Membership changes</h3></div>
+      <div style={{ padding: events && events.length > 0 && !error ? '2px 20px 6px' : '14px 20px 18px' }}>
+        {events === null && <p className="sl-d" role="status" style={{ margin: 0 }}>Loading…</p>}
+        {error && <Note tone="short">The membership changes could not be loaded. {error}</Note>}
+        {events && !error && events.length === 0 && (
+          <p className="sl-d" style={{ margin: 0, lineHeight: 1.55, maxWidth: '70ch' }}>
+            Nothing yet. Invites, people joining, role changes and removals are listed here as they happen.
+          </p>
+        )}
+        {!error && visible.map((ev) => <EventRow key={ev.id} ev={ev} />)}
+        {hasMore && (
+          <div style={{ padding: '10px 0 8px' }}>
+            <button type="button" className="sl-btn" onClick={() => setExpanded(true)}>Show all {events.length}</button>
+          </div>
+        )}
       </div>
-      {hasMore && (
-        <button
-          onClick={() => setExpanded(true)}
-          style={{
-            marginTop: 12,
-            padding: '6px 12px',
-            background: 'var(--g-tile)',
-            border: '1px solid var(--g-border-2)',
-            borderRadius: 'var(--r-sm)',
-            color: 'var(--g-text-hi)',
-            fontSize: 12,
-            cursor: 'pointer',
-          }}
-        >
-          Show all {events.length}
-        </button>
-      )}
-    </div>
+    </section>
   );
 }
 
 function EventRow({ ev }) {
-  const display = EVENT_DISPLAY[ev.event_type] || { glyph: '·', colour: 'var(--g-text-mid)', label: ev.event_type };
-  const when = formatRelativeTime(ev.occurred_at);
-  // Description is the human-readable version emitted by log_audit_event.
-  // Falls back to the actor name + label if description is missing.
-  const text = ev.description || `${ev.actor_name} · ${display.label}`;
+  const display = EVENT_DISPLAY[ev.event_type] || { tone: 'mute', label: String(ev.event_type || 'Change').replace(/_/g, ' ') };
+  // The description is the sentence written when the change was logged.
+  const text = ev.description || display.label;
   return (
-    <div style={{
-      display: 'flex',
-      gap: 10,
-      padding: '8px 0',
-      borderBottom: '1px solid var(--g-tile)',
-      fontSize: 13,
-      color: 'var(--g-text-hi)',
-      lineHeight: 1.5,
-    }}>
-      <span style={{
-        flex: '0 0 22px',
-        height: 22,
-        borderRadius: '50%',
-        background: 'var(--g-tile)',
-        color: display.colour,
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontSize: 12,
-        marginTop: 1,
-      }}>{display.glyph}</span>
-      <div className="flex-1 min-w-0">
-        <div>{text}</div>
-        <div className="text-caption text-mid mt-0.5">
-          {ev.actor_name} · {when}
+    <div className="sl-row" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: '4px 12px' }}>
+      <span className={`sl-chip sl-chip-${display.tone}`} style={{ flex: 'none' }}>{display.label}</span>
+      <div style={{ flex: '1 1 220px', minWidth: 0, lineHeight: 1.45 }}>
+        <div style={{ overflowWrap: 'anywhere' }}>{text}</div>
+        <div className="sl-d" style={{ fontSize: 13 }}>
+          {[ev.actor_name, fmtAgo(ev.occurred_at)].filter(Boolean).join(', ')}
         </div>
       </div>
     </div>
   );
 }
-
-// Lightweight relative-time formatter — avoids pulling in dayjs/date-fns
-// for one display string. "just now", "5m ago", "3h ago", "2d ago",
-// then falls back to the locale date string for >= 7 days.
-function formatRelativeTime(iso) {
-  const t = new Date(iso).getTime();
-  const now = Date.now();
-  const diffSec = Math.max(0, Math.round((now - t) / 1000));
-  if (diffSec < 60) return 'just now';
-  const diffMin = Math.round(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.round(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const diffDay = Math.round(diffHr / 24);
-  if (diffDay < 7) return `${diffDay}d ago`;
-  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-}
-
-const titleStyle = {
-  fontFamily: "var(--font-heading)",
-  fontSize: 14,
-  fontWeight: 600,
-  color: 'var(--g-text-hi)',
-  marginBottom: 14,
-};

@@ -10,10 +10,11 @@
 
 import { useEffect, useState } from 'react';
 import { loadHuddleSettings, saveHuddleSettings } from './settingsStore';
+import { FIELD_NUM, Note, PAD, PROSE, Row, SaveState } from './parts';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 
-export default function CapacityTargetsEditor({ practiceId, initialHuddleSettings }) {
+export default function CapacityTargetsEditor({ practiceId, initialHuddleSettings, canEdit = true }) {
   const [hs, setHs] = useState(initialHuddleSettings || {});
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -25,7 +26,7 @@ export default function CapacityTargetsEditor({ practiceId, initialHuddleSetting
     let live = true;
     loadHuddleSettings(practiceId).then(({ hs: fresh, error: err }) => {
       if (!live) return;
-      if (err) setError(`Could not load the current targets: ${err}`);
+      if (err) setError(`Could not load the current targets. ${err}`);
       else setHs(fresh);
     });
     return () => { live = false; };
@@ -35,13 +36,18 @@ export default function CapacityTargetsEditor({ practiceId, initialHuddleSetting
   // keys altered. It is applied to a fresh read, so nothing else stored in
   // huddle_settings is overwritten.
   async function persist(change) {
+    if (!canEdit) return;
+    const was = hs;
     setHs(change);
     setSaving(true);
     setError('');
     const { error: err } = await saveHuddleSettings(practiceId, change);
     setSaving(false);
     if (err) {
-      setError(`Couldn't save: ${err}`);
+      // Show what is stored again, not the value that was refused.
+      setError(`That change was not saved. ${err}`);
+      const fresh = await loadHuddleSettings(practiceId);
+      setHs(fresh.error ? was : fresh.hs);
       return;
     }
     setSaved(true);
@@ -65,157 +71,124 @@ export default function CapacityTargetsEditor({ practiceId, initialHuddleSetting
   }
 
   const convRate = hs?.demandCapacity?.conversionRate ?? 0.25;
-  // Compute a sample target so users can see what the slider produces
+  // A worked example so the slider's effect can be seen
   const sampleDemand = 130;
   const sampleTarget = Math.round(sampleDemand * convRate);
+  const state = saving ? 'saving' : saved ? 'saved' : null;
 
   return (
-    <div className="flex flex-col gap-4">
-      {error && (
-        <div style={{ background: 'var(--sl-short-soft)', border: '1px solid var(--sl-short)', color: 'var(--sl-short-fg)', padding: '10px 14px', borderRadius: 12, fontSize: 14 }}>
-          {error}
-        </div>
+    <>
+      {error && <Note tone="short">{error}</Note>}
+      {!canEdit && (
+        <Note tone="tight">
+          You can see these targets but not change them: only an owner, partner, practice manager or admin who is a member of this practice can.
+        </Note>
       )}
 
-      <Card title="Today gauge target (demand-driven)" status={saving ? 'saving' : saved ? 'saved' : null}>
-        <p className="text-body text-mid leading-body mb-3.5">
-          The Today page urgent gauge target is calculated dynamically from
-          today's predicted demand. This slider sets what proportion of
-          requests typically need an urgent slot. The static table below is
-          used as a fallback when there's no prediction available, and for
-          Capacity Planning's weekly view.
-        </p>
-        <div className="flex items-center gap-3 flex-wrap mb-2">
-          <label style={{ fontSize: 14, color: 'var(--g-text-hi)', minWidth: 130 }}>
-            Demand → urgent ratio
-          </label>
-          <input
-            type="range"
-            min={0.05}
-            max={0.60}
-            step={0.01}
-            value={convRate}
-            onChange={(e) => updateConvRate(e.target.value)}
-            style={{ flex: 1, minWidth: 200 }}
-          />
-          <span style={{
-            fontSize: 14,
-            fontWeight: 700,
-            color: 'var(--g-text-hi)',
-            background: 'var(--g-field)',
-            padding: '6px 14px',
-            borderRadius: 'var(--r-sm)',
-            minWidth: 64,
-            textAlign: 'center',
-            fontFamily: "var(--font-mono)",
-          }}>
-            {convRate.toFixed(2)}
-          </span>
+      <section className="sl-panel">
+        <div className="sl-head">
+          <h3 className="sl-title">Urgent target on Today</h3>
+          <SaveState state={state} />
         </div>
-        <p className="text-meta text-mid mt-2">
-          Example: if today's predicted demand is {sampleDemand} requests
-          and the ratio is {convRate.toFixed(2)}, the gauge target will be {sampleTarget} urgent
-          slots ({sampleDemand} × {convRate.toFixed(2)}).
-        </p>
-      </Card>
+        <div style={PAD}>
+          <p className="sl-d" style={PROSE}>
+            The urgent gauge on Today is held against a target worked out from that day&apos;s predicted demand.
+            This sets what share of requests usually need an urgent slot.
+          </p>
+          <Row label="Share of demand that is urgent" htmlFor="ct-ratio"
+            help={`For example: ${sampleDemand} predicted requests at ${convRate.toFixed(2)} gives a target of ${sampleTarget} urgent slots.`}>
+            <div className="sl-r" style={{ gap: 12 }}>
+              <input
+                id="ct-ratio"
+                type="range"
+                min={0.05}
+                max={0.60}
+                step={0.01}
+                value={convRate}
+                disabled={!canEdit}
+                onChange={(e) => updateConvRate(e.target.value)}
+                style={{ flex: 1, minWidth: 0, minHeight: 44, accentColor: 'var(--accent-2)' }}
+              />
+              <output htmlFor="ct-ratio" className="sl-in sl-m" style={{ flex: 'none', minWidth: 64, padding: '9px 12px', textAlign: 'center', fontWeight: 700, color: 'var(--g-text-hi)' }}>
+                {convRate.toFixed(2)}
+              </output>
+            </div>
+          </Row>
+        </div>
+      </section>
 
-      <Card title="Static capacity targets (capacity planning)" status={saving ? 'saving' : saved ? 'saved' : null}>
-        <p className="text-body text-mid leading-body mb-3.5">
-          Fixed expected slots per session per weekday. Used by Capacity Planning's
-          weekly view, and as a fallback for Today's gauge when no prediction is
-          available. Colour bands: <span className="text-emerald-400">green</span> at ≥90%,
-          {' '}<span className="text-amber-400">amber</span> at 80–89%,
-          {' '}<span className="text-red-400">red</span> below 80%.
-        </p>
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-body">
-            <thead>
-              <tr>
-                <th style={{ textAlign: 'left', padding: '8px 4px', color: 'var(--g-text-mid)', fontSize: 12, fontWeight: 600, width: 100 }}></th>
-                {DAYS.map(d => (
-                  <th key={d} className="text-center px-1 py-2 text-mid text-meta font-semibold">
-                    {d.slice(0, 3)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {['am', 'pm'].map(session => (
-                <tr key={session} style={{ borderTop: '1px solid var(--g-tile)' }}>
-                  <td style={{ padding: '10px 4px', fontSize: 13, fontWeight: 500, color: session === 'am' ? 'var(--c-amber-2)' : 'var(--c-blue-2)' }}>
-                    {session === 'am' ? 'Morning' : 'Afternoon'}
-                  </td>
-                  {DAYS.map(d => (
-                    <td key={d} className="text-center px-1 py-1.5">
-                      <input
-                        type="number"
-                        min={0}
-                        max={999}
-                        value={hs.expectedCapacity?.[d]?.[session] ?? ''}
-                        onChange={(e) => updateExpected(d, session, e.target.value)}
-                        placeholder="–"
-                        style={{
-                          width: 64,
-                          padding: '6px 4px',
-                          background: 'var(--g-field)',
-                          border: '1px solid var(--g-line)',
-                          borderRadius: 'var(--r-sm)',
-                          color: 'var(--g-text-hi)',
-                          fontSize: 14,
-                          textAlign: 'center',
-                          fontFamily: "var(--font-mono)",
-                        }}
-                      />
-                    </td>
-                  ))}
+      <section className="sl-panel">
+        <div className="sl-head">
+          <h3 className="sl-title">Urgent slots expected each session</h3>
+          <SaveState state={state} />
+        </div>
+        <div style={PAD}>
+          <p className="sl-d" style={PROSE}>
+            A fixed number for each weekday session. Capacity planning holds each session against it, and Today falls back to it
+            when there is no prediction. A session at 90% or more of its number is on target, 80 to 89% is tight, and below 80% is short.
+          </p>
+          <div style={{ overflowX: 'auto', marginTop: 10 }}>
+            <table className="sl-table" style={{ minWidth: 460 }}>
+              <thead>
+                <tr>
+                  <th scope="col"><span className="sr-only">Session</span></th>
+                  {DAYS.map((d) => <th key={d} scope="col" style={{ textAlign: 'center' }}><abbr title={d} style={{ textDecoration: 'none' }}>{d.slice(0, 3)}</abbr></th>)}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {['am', 'pm'].map((session) => {
+                  const name = session === 'am' ? 'Morning' : 'Afternoon';
+                  return (
+                    <tr key={session}>
+                      <th scope="row" style={{ whiteSpace: 'nowrap', fontWeight: 500 }}>{name}</th>
+                      {DAYS.map((d) => (
+                        <td key={d} style={{ textAlign: 'center', padding: '8px 4px' }}>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            max={999}
+                            value={hs.expectedCapacity?.[d]?.[session] ?? ''}
+                            disabled={!canEdit}
+                            onChange={(e) => updateExpected(d, session, e.target.value)}
+                            placeholder="0"
+                            aria-label={`${d} ${name.toLowerCase()}, urgent slots expected`}
+                            style={{ ...FIELD_NUM, width: 68, padding: '0 4px' }}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </Card>
+      </section>
 
-      <Card title="Routine weekly target" status={saving ? 'saving' : saved ? 'saved' : null}>
-        <p className="text-body text-mid leading-body mb-3.5">
-          Total routine appointment slots you aim to offer per week. Used in
-          Capacity Planning to colour-code the weekly routine totals.
-        </p>
-        <div className="flex items-center gap-3 flex-wrap">
-          <label className="text-body text-hi">Target slots per week</label>
-          <input
-            type="number"
-            min={0}
-            max={9999}
-            value={hs.routineWeeklyTarget || ''}
-            onChange={(e) => updateRoutine(e.target.value)}
-            placeholder="e.g. 200"
-            style={{
-              width: 100,
-              padding: '8px 12px',
-              background: 'var(--g-field)',
-              border: '1px solid var(--g-line)',
-              borderRadius: 'var(--r-sm)',
-              color: 'var(--g-text-hi)',
-              fontSize: 15,
-              textAlign: 'center',
-              fontFamily: "var(--font-mono)",
-            }}
-          />
+      <section className="sl-panel">
+        <div className="sl-head">
+          <h3 className="sl-title">Routine target</h3>
+          <SaveState state={state} />
         </div>
-      </Card>
-    </div>
-  );
-}
-
-function Card({ title, status, children }) {
-  return (
-    <section className="sl-panel">
-      <div className="sl-head">
-        <h3 className="sl-title">{title}</h3>
-        {status === 'saving' && <span className="sl-d" role="status" style={{ fontSize: 13 }}>Saving…</span>}
-        {status === 'saved' && <span role="status" style={{ fontSize: 13, color: 'var(--sl-ok-fg)' }}>Saved</span>}
-      </div>
-      <div style={{ padding: '14px 20px 18px' }}>{children}</div>
-    </section>
+        <div style={{ ...PAD, paddingTop: 4, paddingBottom: 6 }}>
+          <Row label="Routine slots each week" htmlFor="ct-routine"
+            help="The routine appointment slots you aim to offer in a week. Capacity planning judges each week's routine total against it; a week with a bank holiday is judged against a pro-rated figure.">
+            <input
+              id="ct-routine"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={9999}
+              value={hs.routineWeeklyTarget || ''}
+              disabled={!canEdit}
+              onChange={(e) => updateRoutine(e.target.value)}
+              placeholder="e.g. 200"
+              style={{ ...FIELD_NUM, width: 120 }}
+            />
+          </Row>
+        </div>
+      </section>
+    </>
   );
 }

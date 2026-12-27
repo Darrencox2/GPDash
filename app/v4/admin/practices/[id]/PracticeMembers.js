@@ -12,7 +12,16 @@
 import { useEffect, useState } from 'react';
 import { confirmDialog } from '@/components/ui';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
+import { dangerQuiet, selectStyle } from '../../_ui';
+import { Card, Notice, TextField, fmtDate, labelStyle, roleName } from '@/app/_lib/public-ui';
+import { useErrorFocus } from '@/app/_lib/useErrorFocus';
+
+// The roles this page can give. A member who holds another role (set
+// from the practice's own Users page) is shown with that role, so the
+// list never claims they are something they are not.
+const ROLES = ['owner', 'admin', 'user'];
 
 export default function PracticeMembers({ practice }) {
   const router = useRouter();
@@ -23,6 +32,7 @@ export default function PracticeMembers({ practice }) {
 
   const showOk = (msg) => { setSuccess(msg); setError(''); setTimeout(() => setSuccess(''), 4000); };
   const showErr = (msg) => { setError(msg); setSuccess(''); };
+  const errorRef = useErrorFocus(error);
   const refreshPage = () => router.refresh();
 
   // ─── Per-member: change role + remove ──────────────────────────────
@@ -34,21 +44,21 @@ export default function PracticeMembers({ practice }) {
       new_role: newRole,
     });
     setBusy(null);
-    if (err) { showErr(err.message); return; }
-    showOk('Role updated');
+    if (err) { showErr(`The role could not be changed: ${err.message}`); return; }
+    showOk('Role changed.');
     refreshPage();
   };
 
   const removeMember = async (userId, email) => {
-    if (!(await confirmDialog({ message: `Remove ${email} from ${practice.name}? They'll lose access immediately. Their account is unaffected.`, danger: true }))) return;
+    if (!(await confirmDialog({ title: `Remove from ${practice.name}?`, message: `${email} will lose access to ${practice.name} straight away. Their account is not affected, and they can be added back later.`, confirmLabel: 'Remove', danger: true }))) return;
     setBusy(`remove-${userId}`);
     const { error: err } = await supabase.rpc('admin_remove_user_membership', {
       target_user_id: userId,
       target_practice_id: practice.id,
     });
     setBusy(null);
-    if (err) { showErr(err.message); return; }
-    showOk('Member removed');
+    if (err) { showErr(`They could not be removed: ${err.message}`); return; }
+    showOk('Member removed.');
     refreshPage();
   };
 
@@ -59,6 +69,7 @@ export default function PracticeMembers({ practice }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const [pickedUser, setPickedUser] = useState(null); // { id, email, name } | null
   const [pickRole, setPickRole] = useState('user');
 
@@ -71,7 +82,9 @@ export default function PracticeMembers({ practice }) {
       setSearching(true);
       const { data, error: err } = await supabase.rpc('admin_list_users', { search_query: searchQuery.trim() });
       setSearching(false);
-      if (err) { setSearchResults([]); return; }
+      // A failed search used to look the same as "no one matches".
+      if (err) { setSearchResults([]); setSearchError(err.message); return; }
+      setSearchError('');
       // Hide users who are already in this practice — adding them via this
       // form would just be a role change, which is better done inline above.
       const existingIds = new Set((practice.members || []).map(m => m.user_id));
@@ -81,7 +94,7 @@ export default function PracticeMembers({ practice }) {
   }, [searchQuery]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const addMember = async () => {
-    if (!pickedUser) { showErr('Pick a user first'); return; }
+    if (!pickedUser) { showErr('Choose a user first.'); return; }
     setBusy('add');
     const { error: err } = await supabase.rpc('admin_set_user_membership', {
       target_user_id: pickedUser.id,
@@ -89,8 +102,8 @@ export default function PracticeMembers({ practice }) {
       new_role: pickRole,
     });
     setBusy(null);
-    if (err) { showErr(err.message); return; }
-    showOk(`Added ${pickedUser.email}`);
+    if (err) { showErr(`They could not be added: ${err.message}`); return; }
+    showOk(`Added ${pickedUser.email}.`);
     setPickedUser(null);
     setSearchQuery('');
     setSearchResults([]);
@@ -99,181 +112,112 @@ export default function PracticeMembers({ practice }) {
 
   return (
     <>
-      {error && <Banner kind="error">{error}</Banner>}
-      {success && <Banner kind="success">{success}</Banner>}
+      {error && <Notice tone="short" ref={errorRef}>{error}</Notice>}
+      {success && <Notice tone="ok">{success}</Notice>}
 
-      <div style={card}>
-        <h3 style={cardHeader}>Members ({practice.members.length})</h3>
-
+      <Card title="Members" sub={practice.members.length === 0 ? 'None' : String(practice.members.length)} pad="4px 20px 16px">
         {practice.members.length === 0 ? (
-          <p className="text-slate-400 text-body-sm mb-4">
-            This practice has no members yet. Add one below.
-          </p>
+          <p className="sl-d" style={{ fontSize: 14, margin: '12px 0' }}>This practice has no members. Add one below.</p>
         ) : (
-          <div className="flex flex-col gap-2 mb-4">
-            {practice.members.map(m => (
-              <div key={m.user_id} style={memberRow}>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-slate-200 text-body-sm font-medium">{m.email}</span>
-                    {m.is_platform_admin && (
-                      <span style={{
-                        fontSize:11,
-                        padding: '2px 6px',
-                        background: 'rgba(34,211,238,0.15)',
-                        color: 'var(--c-cyan)',
-                        border: '1px solid rgba(34,211,238,0.3)',
-                        borderRadius: 'var(--r-pill)',
-                      }}>Platform admin</span>
-                    )}
-                  </div>
-                  <div className="text-slate-400 text-caption mt-0.5">
-                    {m.name && <span>{m.name} · </span>}
-                    joined {new Date(m.joined_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                    {m.last_sign_in_at && (
-                      <> · last seen {new Date(m.last_sign_in_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</>
-                    )}
-                  </div>
+          practice.members.map(m => (
+            <div key={m.user_id} className="sl-row" style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+              <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+                <div className="sl-r" style={{ flexWrap: 'wrap', gap: '4px 8px' }}>
+                  <span style={{ color: 'var(--g-text-max)', fontWeight: 500, overflowWrap: 'anywhere' }}>{m.email}</span>
+                  {m.is_platform_admin && <span className="sl-chip sl-chip-over">Platform admin</span>}
                 </div>
-                <div className="flex gap-2 items-center flex-wrap">
-                  <select
-                    value={m.role}
-                    onChange={(e) => changeRole(m.user_id, e.target.value)}
-                    disabled={busy === `role-${m.user_id}`}
-                    style={selectStyle}
-                  >
-                    <option value="owner">owner</option>
-                    <option value="admin">admin</option>
-                    <option value="user">user</option>
-                  </select>
-                  <a
-                    href={`/v4/admin/users/${m.user_id}`}
-                    style={btnSubtle}
-                    title="Open this user in the admin"
-                  >
-                    Open
-                  </a>
-                  <button
-                    onClick={() => removeMember(m.user_id, m.email)}
-                    disabled={busy === `remove-${m.user_id}`}
-                    style={btnDangerSubtle}
-                  >
-                    {busy === `remove-${m.user_id}` ? '…' : 'Remove'}
-                  </button>
+                <div className="sl-d" style={{ fontSize: 13, marginTop: 2, lineHeight: 1.45 }}>
+                  {[m.name, `Joined ${fmtDate(m.joined_at)}`, m.last_sign_in_at ? `last signed in ${fmtDate(m.last_sign_in_at)}` : 'never signed in'].filter(Boolean).join(', ')}
                 </div>
               </div>
-            ))}
-          </div>
+              <div className="sl-r" style={{ flexWrap: 'wrap' }}>
+                <select
+                  aria-label={`Role of ${m.email}`}
+                  value={m.role}
+                  onChange={(e) => changeRole(m.user_id, e.target.value)}
+                  disabled={busy === `role-${m.user_id}`}
+                  style={selectStyle}
+                >
+                  {!ROLES.includes(m.role) && <option value={m.role}>{roleName(m.role)}</option>}
+                  {ROLES.map(r => <option key={r} value={r}>{roleName(r)}</option>)}
+                </select>
+                <Link href={`/v4/admin/users/${m.user_id}`} className="sl-btn" aria-label={`Open ${m.email}`}>Open</Link>
+                <button
+                  type="button"
+                  onClick={() => removeMember(m.user_id, m.email)}
+                  disabled={busy === `remove-${m.user_id}`}
+                  className="sl-btn" style={dangerQuiet}
+                  aria-label={`Remove ${m.email}`}
+                >
+                  {busy === `remove-${m.user_id}` ? 'Removing…' : 'Remove'}
+                </button>
+              </div>
+            </div>
+          ))
         )}
 
         {/* Add an existing user */}
-        <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 14 }}>
-          <div className="text-meta text-slate-400 mb-2">Add an existing user</div>
-
+        <div style={{ borderTop: '1px solid var(--sl-line)', paddingTop: 14 }}>
           {pickedUser ? (
-            // User has been picked — show a confirm row with role + add button
-            <div className="flex gap-2 flex-wrap items-center">
-              <div style={{ flex: '1 1 240px', padding: '8px 10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-sm)' }}>
-                <div className="text-body-sm text-slate-200">{pickedUser.email}</div>
-                {pickedUser.name && <div className="text-caption text-slate-400">{pickedUser.name}</div>}
+            // User has been picked: show a confirm row with role + add button
+            <form onSubmit={(e) => { e.preventDefault(); addMember(); }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+                <div style={labelStyle}>Add to this practice</div>
+                <div className="sl-in" style={{ padding: '8px 12px', minHeight: 44, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                  <div style={{ color: 'var(--g-text-max)', overflowWrap: 'anywhere' }}>{pickedUser.email}</div>
+                  {pickedUser.name && <div className="sl-d" style={{ fontSize: 13 }}>{pickedUser.name}</div>}
+                </div>
               </div>
-              <select value={pickRole} onChange={(e) => setPickRole(e.target.value)} style={selectStyle}>
-                <option value="user">user</option>
-                <option value="admin">admin</option>
-                <option value="owner">owner</option>
-              </select>
-              <button onClick={addMember} disabled={busy === 'add'} style={btnPrimary}>
+              <div>
+                <label htmlFor="member-add-role" style={labelStyle}>Role</label>
+                <select id="member-add-role" value={pickRole} onChange={(e) => setPickRole(e.target.value)} style={selectStyle}>
+                  <option value="user">User</option>
+                  <option value="admin">Admin</option>
+                  <option value="owner">Owner</option>
+                </select>
+              </div>
+              <button type="submit" disabled={busy === 'add'} className="sl-btn sl-btn-primary">
                 {busy === 'add' ? 'Adding…' : 'Add to practice'}
               </button>
-              <button
-                onClick={() => { setPickedUser(null); setSearchQuery(''); setSearchResults([]); }}
-                style={btnSubtle}
-              >
+              <button type="button" className="sl-btn" onClick={() => { setPickedUser(null); setSearchQuery(''); setSearchResults([]); }}>
                 Cancel
               </button>
-            </div>
+            </form>
           ) : (
             // Search-as-you-type
-            <div className="relative">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search by email or name…"
-                style={input}
+            <div>
+              <TextField
+                id="member-search" label="Add someone who already has an account" type="search" autoComplete="off"
+                value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Email or name" style={{ marginBottom: 0 }} describedBy="member-search-status"
+                hint="To invite someone who has not signed up yet, send an invite from the practice's own Users page."
               />
-              {searching && <div className="text-caption text-slate-400 mt-1">Searching…</div>}
-              {searchResults.length > 0 && (
-                <div style={{
-                  marginTop: 8,
-                  background: 'rgba(0,0,0,0.4)',
-                  border: '1px solid rgba(255,255,255,0.08)',
-                  borderRadius: 'var(--r-sm)',
-                  overflow: 'hidden',
-                }}>
-                  {searchResults.map(u => (
-                    <button
-                      key={u.id}
-                      onClick={() => { setPickedUser(u); setSearchResults([]); }}
-                      style={{
-                        display: 'block', width: '100%', textAlign: 'left',
-                        padding: '8px 10px', background: 'transparent', border: 'none',
-                        borderBottom: '1px solid rgba(255,255,255,0.04)',
-                        color: 'var(--g-text-hi)', fontSize: 13, cursor: 'pointer',
-                      }}
-                      onMouseOver={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.04)'}
-                      onMouseOut={(e) => e.currentTarget.style.background = 'transparent'}
-                    >
-                      <div>{u.email}</div>
-                      {u.name && <div className="text-caption text-slate-400">{u.name}</div>}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {!searching && searchQuery.length >= 2 && searchResults.length === 0 && (
-                <div className="text-caption text-slate-400 mt-1.5">
-                  No users match. They need to sign up first — then come back here.
-                </div>
-              )}
-              <div className="text-caption text-slate-400 mt-2">
-                To invite someone who hasn't signed up yet, use the practice's own Users tab and send an email invite.
+              <div id="member-search-status" role="status" className="sl-d" style={{ fontSize: 13, marginTop: 6, minHeight: 20 }}>
+                {searching && 'Searching…'}
+                {!searching && searchError && <span style={{ color: 'var(--sl-short-fg)' }}>The search failed: {searchError}</span>}
+                {!searching && !searchError && searchQuery.trim().length >= 2 && searchResults.length === 0 && 'No one else matches. They may already be a member, or have not signed up yet.'}
               </div>
+              {searchResults.length > 0 && (
+                <ul style={{ listStyle: 'none', margin: '4px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {searchResults.map(u => (
+                    <li key={u.id}>
+                      <button
+                        type="button"
+                        onClick={() => { setPickedUser(u); setSearchResults([]); }}
+                        className="sl-in hover:brightness-110"
+                        style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', minHeight: 44, color: 'var(--g-text-hi)', fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}
+                      >
+                        <span style={{ display: 'block', color: 'var(--g-text-max)', overflowWrap: 'anywhere' }}>{u.email}</span>
+                        {u.name && <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>{u.name}</span>}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
         </div>
-      </div>
+      </Card>
     </>
-  );
-}
-
-// ─── Styles ──────────────────────────────────────────────────────────
-const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-lg)', padding: 20, marginBottom: 16 };
-const cardHeader = { fontSize: 13, fontWeight: 600, color: 'var(--g-text-soft)', marginBottom: 12 };
-const memberRow = {
-  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-  padding: '10px 12px', background: 'rgba(255,255,255,0.03)',
-  border: '1px solid rgba(255,255,255,0.06)', borderRadius: 'var(--r-md)',
-  flexWrap: 'wrap', gap: 12,
-};
-const input = { width: '100%', padding: '8px 10px', fontSize: 13, color: 'var(--g-text-hi)', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-sm)', outline: 'none', fontFamily: 'inherit' };
-const selectStyle = { padding: '6px 10px', fontSize: 13, color: 'var(--g-text-hi)', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-sm)', outline: 'none', cursor: 'pointer' };
-const btnPrimary = { padding: '8px 14px', fontSize: 13, fontWeight: 500, color: 'white', background: '#0891b2', border: 'none', borderRadius: 'var(--r-sm)', cursor: 'pointer' };
-const btnSubtle = { padding: '6px 12px', fontSize: 12, color: 'var(--g-text-soft)', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-sm)', cursor: 'pointer', textDecoration: 'none', display: 'inline-block' };
-const btnDangerSubtle = { padding: '6px 10px', fontSize: 12, color: 'var(--c-red)', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 'var(--r-sm)', cursor: 'pointer' };
-
-function Banner({ kind, children }) {
-  const palette = kind === 'error'
-    ? { bg: 'rgba(239,68,68,0.12)', border: 'rgba(239,68,68,0.3)', fg: 'var(--c-red)' }
-    : { bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.3)', fg: 'var(--c-mint)' };
-  return (
-    <div style={{
-      padding: '10px 14px',
-      background: palette.bg,
-      border: `1px solid ${palette.border}`,
-      borderRadius: 'var(--r-md)',
-      color: palette.fg,
-      fontSize: 13,
-      marginBottom: 12,
-    }}>{children}</div>
   );
 }

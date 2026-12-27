@@ -1,29 +1,46 @@
 'use client';
+// The practice's own activity list: uploads, allocations, settings and
+// staff changes, newest first, with a filter by kind.
 import { useState, useMemo } from 'react';
 import { confirmDialog } from '@/components/ui';
+import { Panel } from '@/components/ui/slate';
 
 const TYPE_META = {
-  csv: { label: 'CSV', colour: 'var(--c-green-2)', bg: 'rgba(16,185,129,0.15)', icon: 'M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12' },
-  allocation: { label: 'Allocation', colour: 'var(--c-blue-2)', bg: 'rgba(59,130,246,0.15)', icon: 'M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75' },
-  settings: { label: 'Settings', colour: 'var(--c-violet)', bg: 'rgba(167,139,250,0.15)', icon: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z' },
-  staff: { label: 'Staff', colour: 'var(--c-amber-2)', bg: 'rgba(245,158,11,0.15)', icon: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 22a8 8 0 0116 0' },
-  rooms: { label: 'Rooms', colour: 'var(--c-red-2)', bg: 'rgba(239,68,68,0.15)', icon: 'M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z' },
-  auth: { label: 'Auth', colour: 'var(--g-text-mid)', bg: 'rgba(148,163,184,0.15)', icon: 'M12 15v2m0 0v3m0-3h3m-3 0H9m3-12a9 9 0 11-9 9 9 9 0 019-9z' },
-  system: { label: 'System', colour: 'var(--g-text-mid)', bg: 'rgba(148,163,184,0.15)', icon: 'M9 12l2 2 4-4M21 12c0 4.97-4.03 9-9 9s-9-4.03-9-9 4.03-9 9-9 9 4.03 9 9z' },
+  csv: { label: 'EMIS upload', tone: 'ok', icon: 'M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12' },
+  allocation: { label: 'Allocation', tone: 'over', icon: 'M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75' },
+  settings: { label: 'Settings', tone: 'mute', icon: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6' },
+  staff: { label: 'Staff', tone: 'tight', icon: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 22a8 8 0 0116 0' },
+  rooms: { label: 'Rooms', tone: 'mute', icon: 'M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z' },
+  auth: { label: 'Sign-in', tone: 'mute', icon: 'M7 11V7a5 5 0 0110 0v4M5 11h14v10H5z' },
+  system: { label: 'System', tone: 'mute', icon: 'M9 12l2 2 4-4M21 12c0 4.97-4.03 9-9 9s-9-4.03-9-9 4.03-9 9-9 9 4.03 9 9z' },
+};
+const TONE = {
+  ok: { bg: 'var(--sl-ok-soft)', fg: 'var(--sl-ok-fg)' },
+  over: { bg: 'var(--sl-over-soft)', fg: 'var(--sl-over-fg)' },
+  tight: { bg: 'var(--sl-tight-soft)', fg: 'var(--sl-tight-fg)' },
+  mute: { bg: 'var(--sl-mute-soft)', fg: 'var(--g-text-soft)' },
+};
+const SHOWN = 30;
+
+// "Wed 16 Dec, 09:12", with the year once it is not this one.
+const stamp = (iso) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
+  return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year }).replace(',', '')}, ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })}`;
 };
 
 function formatRelativeTime(isoString) {
   const then = new Date(isoString);
-  const now = new Date();
-  const diffMs = now - then;
-  const diffMin = Math.floor(diffMs / 60000);
+  if (Number.isNaN(then.getTime())) return 'Time not recorded';
+  const diffMin = Math.floor((new Date() - then) / 60000);
   const diffHr = Math.floor(diffMin / 60);
   const diffDay = Math.floor(diffHr / 24);
   if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-  if (diffHr < 24) return `${diffHr}h ago`;
-  if (diffDay < 7) return `${diffDay}d ago`;
-  return then.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  if (diffMin < 60) return `${diffMin} min ago`;
+  if (diffHr < 24) return `${diffHr} ${diffHr === 1 ? 'hour' : 'hours'} ago`;
+  if (diffDay < 7) return `${diffDay} ${diffDay === 1 ? 'day' : 'days'} ago`;
+  return ''; // older than a week: the date itself says it
 }
 
 export default function AuditLog({ data, saveData }) {
@@ -38,73 +55,61 @@ export default function AuditLog({ data, saveData }) {
   }, [log]);
 
   const filtered = log.filter(e => filterType === 'all' || e.type === filterType);
-  const visible = showAll ? filtered : filtered.slice(0, 30);
+  const visible = showAll ? filtered : filtered.slice(0, SHOWN);
 
   const handleClear = async () => {
-    if (!(await confirmDialog({ message: 'Clear audit log? This cannot be undone.', danger: true }))) return;
+    if (!(await confirmDialog({ title: 'Clear the audit log?', message: `All ${log.length} ${log.length === 1 ? 'event' : 'events'} will be removed for everyone at the practice. This cannot be undone.`, confirmLabel: 'Clear log', danger: true }))) return;
     saveData({ ...data, auditLog: [] });
   };
 
   if (log.length === 0) {
     return (
-      <div className="rounded-xl p-8 text-center" style={{background:'rgba(15,23,42,0.5)',border:'1px solid rgba(255,255,255,0.06)'}}>
-        <div className="text-2xl mb-2">📋</div>
-        <h3 className="text-sm font-semibold text-slate-300 mb-1">No audit events yet</h3>
-        <p className="text-xs text-slate-400">Events will appear here as you upload CSVs, generate allocations, and change settings.</p>
-      </div>
+      <Panel title="Audit log">
+        <div className="sl-d" style={{ padding: '18px 20px 20px', lineHeight: 1.5, maxWidth: '70ch' }}>Nothing recorded yet. Events appear here as EMIS reports are uploaded, buddy cover is allocated and settings are changed.</div>
+      </Panel>
     );
   }
 
+  const filterButton = (id, text, n) => (
+    <button key={id} type="button" aria-pressed={filterType === id} onClick={() => { setFilterType(id); setShowAll(false); }} className="sl-btn sl-btn-sm min-h-[44px] md:min-h-[34px]"
+      style={filterType === id ? { background: 'var(--sl-seg-on-bg)', color: 'var(--sl-seg-on-fg)', borderColor: 'var(--sl-seg-on-bg)', fontWeight: 600 } : undefined}>
+      {text} <span className="sl-m" style={{ fontSize: 12, opacity: 0.8 }}>{n}</span>
+    </button>
+  );
+
   return (
-    <div className="rounded-xl overflow-hidden" style={{background:'rgba(15,23,42,0.7)',border:'1px solid rgba(255,255,255,0.06)'}}>
-      <div className="px-4 py-3 flex items-center justify-between" style={{background:'rgba(15,23,42,0.85)',borderBottom:'1px solid rgba(255,255,255,0.04)'}}>
-        <div>
-          <div className="font-heading text-base font-medium text-slate-200">Audit log</div>
-          <div className="text-[11px] text-slate-400">{log.length} event{log.length !== 1 ? 's' : ''} · last {Math.min(log.length, 500)} kept</div>
-        </div>
-        <button onClick={handleClear} className="text-[11px] text-red-400 hover:text-red-300 transition-colors">Clear log</button>
+    <Panel
+      title="Audit log"
+      sub={`${log.length} ${log.length === 1 ? 'event' : 'events'}. The most recent 500 are kept.`}
+      right={saveData ? <button type="button" onClick={handleClear} className="sl-link" style={{ color: 'var(--sl-short-fg)', minHeight: 32 }}>Clear log</button> : null}
+    >
+      <div role="group" aria-label="Filter by kind" className="flex flex-wrap" style={{ gap: 6, padding: '12px 20px', borderBottom: '1px solid var(--sl-line)' }}>
+        {filterButton('all', 'All', log.length)}
+        {Object.entries(types).map(([type, count]) => filterButton(type, (TYPE_META[type] || TYPE_META.system).label, count))}
       </div>
 
-      {/* Type filters */}
-      <div className="px-4 py-2 flex gap-1.5 flex-wrap" style={{borderBottom:'1px solid rgba(255,255,255,0.04)'}}>
-        <button onClick={() => setFilterType('all')} className="text-[11px] px-2.5 py-1 rounded-full transition-colors" style={{
-          background: filterType === 'all' ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.04)',
-          color: filterType === 'all' ? 'var(--g-text-hi)' : 'var(--meta)',
-        }}>All ({log.length})</button>
-        {Object.entries(types).map(([type, count]) => {
-          const meta = TYPE_META[type] || TYPE_META.system;
-          const isActive = filterType === type;
-          return (
-            <button key={type} onClick={() => setFilterType(type)} className="text-[11px] px-2.5 py-1 rounded-full transition-colors" style={{
-              background: isActive ? meta.bg : 'rgba(255,255,255,0.04)',
-              color: isActive ? meta.colour : 'var(--meta)',
-            }}>{meta.label} ({count})</button>
-          );
-        })}
-      </div>
-
-      {/* Event list */}
-      <div className="divide-y" style={{'--tw-divide-opacity':1, borderColor:'rgba(255,255,255,0.04)'}}>
-        {visible.map(entry => {
+      <ul style={{ listStyle: 'none', margin: 0, padding: '2px 20px 6px' }}>
+        {visible.map((entry, i) => {
           const meta = TYPE_META[entry.type] || TYPE_META.system;
+          const tone = TONE[meta.tone];
           return (
-            <div key={entry.id} className="px-4 py-2.5 flex items-start gap-3" style={{borderBottom:'1px solid rgba(255,255,255,0.04)'}}>
-              <div className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5" style={{background:meta.bg}}>
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke={meta.colour} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={meta.icon}/></svg>
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-xs text-slate-300 leading-snug">{entry.description}</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">{formatRelativeTime(entry.timestamp)} · {new Date(entry.timestamp).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>
-              </div>
-            </div>
+            <li key={entry.id ?? i} className="sl-row" style={{ alignItems: 'flex-start', padding: '10px 0' }}>
+              <span aria-hidden="true" style={{ flex: 'none', width: 30, height: 30, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: tone.bg, color: tone.fg }}>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={meta.icon} /></svg>
+              </span>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ display: 'block', lineHeight: 1.45, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>{entry.description}</span>
+                <span className="sl-d" style={{ display: 'block', fontSize: 13, marginTop: 1 }}>{[meta.label, formatRelativeTime(entry.timestamp), stamp(entry.timestamp)].filter(Boolean).join(' · ')}</span>
+              </span>
+            </li>
           );
         })}
-        {filtered.length > 30 && !showAll && (
-          <div className="px-4 py-3 text-center">
-            <button onClick={() => setShowAll(true)} className="text-xs text-emerald-400 hover:text-emerald-300 transition-colors">Show all {filtered.length}</button>
-          </div>
-        )}
-      </div>
-    </div>
+      </ul>
+      {filtered.length > SHOWN && (
+        <div style={{ padding: '4px 20px 14px' }}>
+          <button type="button" onClick={() => setShowAll(!showAll)} aria-expanded={showAll} className="sl-btn sl-btn-sm min-h-[44px] md:min-h-[36px]">{showAll ? `Show the latest ${SHOWN} only` : `Show all ${filtered.length}`}</button>
+        </div>
+      )}
+    </Panel>
   );
 }

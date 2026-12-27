@@ -1,17 +1,22 @@
 'use client';
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { getHuddleCapacity, getDutyDoctor, getSiteColour } from '@/lib/huddle';
 import { matchesStaffMember, DAYS, getWeekStart, toLocalIso, toHuddleDateStr } from '@/lib/data';
 import { predictDemand } from '@/lib/demandPredictor';
 import { canEditRotaNote } from '@/lib/permissions';
 import { PageTop, Panel, Seg } from '@/components/ui/slate';
+import { confirmDialog } from '@/components/ui';
 import PersonPicker from './rota/PersonPicker';
 import DayDetail from './rota/DayDetail';
 import { rotaHeadline, whereLine, detailLine, cornerNote, monthSummary, personName, siteChipStyle } from './rota/helpers';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 const fromIso = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
-const dayLabel = (date) => date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+// House style: "Wed 16 Dec", never "Wed, 16 Dec".
+const dayLabel = (date) => date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+const Chevron = ({ d }) => <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
+// How many covering cards show before the rest fold away.
+const COVER_SHOWN = 3;
 
 // "am Winscombe" / "pm off", tinted in the colour of the site worked.
 // `tight` is for the month grid, where a phone has room for an initial only.
@@ -41,7 +46,11 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
   const [editingNote, setEditingNote] = useState(null); // isoKey being edited
   const [noteDraft, setNoteDraft] = useState('');
   const [feedOpen, setFeedOpen] = useState(false);
+  const [allCovers, setAllCovers] = useState(false);
+  const [rowH, setRowH] = useState(null); // month row height, measured to fit the screen
   const scrollToDay = useRef(false);
+  const gridRef = useRef(null);
+  const feedRef = useRef(null);
 
   useEffect(() => {
     const check = () => setIsMobile(window.innerWidth < 768);
@@ -95,7 +104,7 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
   const [calFeed, setCalFeed] = useState(null); // { url, webcal } | 'loading' | 'denied' | 'error:..'
   const [calCopied, setCalCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
-  useEffect(() => { setCalFeed(null); setCalCopied(false); setCopyError(false); setFeedOpen(false); }, [selectedId]);
+  useEffect(() => { setCalFeed(null); setCalCopied(false); setCopyError(false); setFeedOpen(false); setAllCovers(false); }, [selectedId]);
   const fetchCalFeed = async () => {
     const practiceId = data?._v4?.practiceId;
     if (!practiceId || !selected) { setCalFeed('error:no practice'); return; }
@@ -112,6 +121,11 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
     setFeedOpen(next);
     if (next && (!calFeed || (typeof calFeed === 'string' && calFeed.startsWith('error:')))) fetchCalFeed();
   };
+  // The panel opens in the side column, which sits below the rota on a
+  // narrow screen: bring it into view so the button visibly did something.
+  useEffect(() => {
+    if (feedOpen) feedRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [feedOpen]);
   const copyCalFeed = async () => {
     if (!calFeed?.url) return;
     try { await navigator.clipboard.writeText(calFeed.url); setCopyError(false); setCalCopied(true); setTimeout(() => setCalCopied(false), 2500); }
@@ -255,6 +269,25 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
   }, [calMonth, mkDay]);
   const monthDays = useMemo(() => monthWeeks.flat().filter(d => d.inMonth), [monthWeeks]);
 
+  // Size the month so the whole of it fits the screen: the rows share the
+  // height left under the grid's top edge, within sensible limits. Measured
+  // after every render (the headline can wrap) and on resize.
+  const weekCount = monthWeeks.length;
+  const fitMonth = useCallback(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    let top = el.getBoundingClientRect().top;
+    for (let p = el.parentElement; p; p = p.parentElement) top += p.scrollTop;
+    const zoom = el.currentCSSZoom || 1;
+    const room = (window.innerHeight - top) / zoom - 26;
+    setRowH(Math.max(84, Math.min(148, Math.floor(room / weekCount))));
+  }, [weekCount]);
+  useLayoutEffect(() => { if (view === 'month') fitMonth(); });
+  useEffect(() => {
+    window.addEventListener('resize', fitMonth);
+    return () => window.removeEventListener('resize', fitMonth);
+  }, [fitMonth]);
+
   const calLabel = calMonth.toLocaleString('en-GB', { month: 'long', year: 'numeric' });
   const navMonth = (dir) => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + dir, 1));
   const goThisMonth = () => { const d = new Date(); setCalMonth(new Date(d.getFullYear(), d.getMonth(), 1)); };
@@ -286,9 +319,10 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
   // ═══ Note helpers ═══
   const myNotes = useMemo(() => (selected ? data?.rotaNotes?.[selected.id] || {} : {}), [selected, data?.rotaNotes]);
   const getNote = (isoKey) => myNotes[isoKey] || '';
-  const saveNote = (isoKey, text) => {
+  const saveNote = async (isoKey, text) => {
     if (!selected || !saveData) return;
     if (!canEditNotes) return;  // user can only edit notes for their own clinician
+    if (!text.trim() && getNote(isoKey) && !(await confirmDialog({ title: 'Delete this note?', message: `The note for ${dayLabel(fromIso(isoKey))} will be removed: "${getNote(isoKey)}"`, confirmLabel: 'Delete note', danger: true }))) return;
     const allNotes = data?.rotaNotes || {};
     const mine = { ...(allNotes[selected.id] || {}) };
     if (text.trim()) mine[isoKey] = text.trim();
@@ -344,13 +378,13 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
 
   // ═══ Page top ═══
   const sub = selected
-    ? [`${personName(selected)}, ${view === 'month' ? calLabel : 'next four weeks'}`, selected.role, selected.sessions ? `${selected.sessions} sessions/week` : null].filter(Boolean).join(' · ')
+    ? [`${personName(selected)}, ${view === 'month' ? calLabel : 'next four weeks'}`, selected.role, selected.sessions ? `${selected.sessions} ${Number(selected.sessions) === 1 ? 'session' : 'sessions'} a week` : null].filter(Boolean).join(' · ')
     : 'No clinicians to show';
   const actions = (
     <>
       <PersonPicker clinicians={clinicians} selected={selected} onSelect={select} />
       <Seg label="Rota view" options={[{ id: 'month', label: 'Month' }, { id: 'week', label: 'Week' }]} value={view} onChange={setViewPref} />
-      <button type="button" className="sl-btn" aria-expanded={feedOpen} onClick={toggleFeed} disabled={!selected} title="Subscribe to this rota in a calendar app">Calendar feed</button>
+      <button type="button" className="sl-btn" aria-expanded={feedOpen} aria-controls="rota-calendar-feed" onClick={toggleFeed} disabled={!selected} title="Subscribe to this rota in a calendar app">Calendar feed</button>
     </>
   );
 
@@ -358,20 +392,20 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
   const monthNav = (
     <>
       <span>{monthSummary(monthDays.map(d => d.dd))}</span>
-      {!isThisMonth && <button type="button" className="sl-link" onClick={goThisMonth}>This month</button>}
+      {!isThisMonth && <button type="button" className="sl-link inline-flex items-center min-h-[44px] md:min-h-[32px]" onClick={goThisMonth}>This month</button>}
       <span className="sl-r" style={{ gap: 4 }}>
-        <button type="button" className="sl-btn sl-btn-sm" aria-label="Previous month" onClick={() => navMonth(-1)}>‹</button>
-        <button type="button" className="sl-btn sl-btn-sm" aria-label="Next month" onClick={() => navMonth(1)}>›</button>
+        <button type="button" className="sl-btn sl-btn-sm min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px]" style={{ padding: 0 }} aria-label="Previous month" title="Previous month" onClick={() => navMonth(-1)}><Chevron d="M15 18l-6-6 6-6" /></button>
+        <button type="button" className="sl-btn sl-btn-sm min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px]" style={{ padding: 0 }} aria-label="Next month" title="Next month" onClick={() => navMonth(1)}><Chevron d="M9 18l6-6-6-6" /></button>
       </span>
     </>
   );
   const monthPanel = (
-    <Panel title={calLabel} right={monthNav} style={{ display: 'flex', flexDirection: 'column' }}>
-      <div style={{ flex: 1, padding: '10px 12px', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+    <Panel title={calLabel} right={monthNav}>
+      <div style={{ padding: '10px 12px' }}>
         <div className="grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
           {WEEKDAYS.map(d => <span key={d} className="sl-k px-1.5 sm:px-2" style={{ paddingBottom: 6 }}>{d}</span>)}
         </div>
-        <div className="grid" style={{ flex: 1, gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gridAutoRows: 'minmax(96px, 1fr)' }}>
+        <div ref={gridRef} data-rota-grid className="grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gridAutoRows: `minmax(${rowH ? `${rowH}px` : `clamp(84px, calc((100dvh - 250px) / ${weekCount}), 148px)`}, auto)` }}>
           {monthWeeks.flat().map((day) => {
             if (!day.inMonth) return <div key={day.isoKey} className="p-0.5 sm:p-1"><div className="px-1.5 sm:px-2" style={{ height: '100%', paddingTop: 7, color: 'var(--g-text-faint)', fontWeight: 600 }}>{day.dayNum}</div></div>;
             const dd = day.dd;
@@ -389,24 +423,26 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
                   aria-pressed={isOpen}
                   aria-label={`${dayLabel(day.date)}: ${whereLine(dd)}`}
                   title={dd?.covers?.length ? dd.covers.map(c => `${c.name}: ${c.coverType === 'fileAction' ? 'File and action' : 'View only'}`).join('\n') : undefined}
-                  style={{ width: '100%', height: '100%', paddingTop: 7, paddingBottom: 7, display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start', cursor: 'pointer', color: 'var(--g-text-hi)', opacity: isPastDay(day.date) ? 0.6 : 1,
+                  style={{ width: '100%', height: '100%', paddingTop: 7, paddingBottom: 7, display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start', cursor: 'pointer', color: 'var(--g-text-hi)',
+                    ...(isPastDay(day.date) ? { background: 'transparent', opacity: 0.82 } : {}),
+                    ...(isOpen ? { background: 'color-mix(in srgb, var(--accent-2) 12%, var(--g-tile))' } : {}),
                     ...(isToday ? { borderColor: 'var(--accent-2)', boxShadow: '0 0 0 1px var(--accent-2)' } : isOpen ? { borderColor: 'var(--g-text-mid)' } : {}) }}
                 >
                   <span className="sl-sb" style={{ width: '100%', gap: '0 6px', flexWrap: 'wrap' }}>
-                    <b style={{ color: 'var(--g-text-max)' }}>{day.dayNum}</b>
+                    <b style={{ color: 'var(--g-text-max)' }}>{day.dayNum}{isToday && <span className="sr-only"> (today)</span>}</b>
                     {corner && <span className="truncate" style={{ fontSize: 11, color: 'var(--sl-tight-fg)', maxWidth: '100%' }}>{corner}</span>}
                   </span>
                   {dd?.isBH ? (
                     <span style={{ fontSize: 12, color: 'var(--sl-tight-fg)' }}>Bank holiday</span>
                   ) : !dd ? null : off ? (
-                    <span className="sl-d" style={{ fontSize: 12, textTransform: dd.absence ? 'capitalize' : undefined }}>{dd.absence || 'Off'}</span>
+                    <span className="sl-d" style={{ fontSize: 12, lineHeight: 1.3 }}>{whereLine(dd)}</span>
                   ) : (
                     <>
                       <SessionChip s="am" isIn={dd.amIn} loc={dd.amLoc} colour={dd.amLoc ? siteCol(dd.amLoc) : null} tight />
                       <SessionChip s="pm" isIn={dd.pmIn} loc={dd.pmLoc} colour={dd.pmLoc ? siteCol(dd.pmLoc) : null} tight />
                     </>
                   )}
-                  {note && <span className="sl-d truncate" style={{ fontSize: 11, fontStyle: 'italic', maxWidth: '100%', marginTop: 'auto' }}>{note}</span>}
+                  {note && <span className="sl-d truncate" style={{ fontSize: 12, fontStyle: 'italic', maxWidth: '100%', marginTop: 'auto' }}>{note}</span>}
                 </button>
               </div>
             );
@@ -422,14 +458,16 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
     <Panel title="Next four weeks" right={<span>{monthSummary(fourWeeks.flat().map(d => d.dd))}</span>}>
       {fourWeeks.map((week, wi) => {
         const allOff = week.every(d => !d.dd || (!d.dd.amIn && !d.dd.pmIn));
+        // Say "Off all week" only for the days that will not get a row of their own.
+        const plainOff = allOff && week.some(d => !d.dd?.isBH && !d.dd?.absence);
         const wc = week[0].date;
         return (
           <div key={wi} style={{ borderTop: wi > 0 ? '1px solid var(--sl-line)' : undefined }}>
             <div className="sl-sb" style={{ padding: '12px 16px 4px' }}>
               <span className="sl-k">{wi === 0 ? 'This week' : wi === 1 ? 'Next week' : `In ${wi} weeks`}</span>
-              <span className="sl-d" style={{ fontSize: 12 }}>wc {wc.getDate()} {wc.toLocaleString('en-GB', { month: 'short' })}</span>
+              <span className="sl-d" style={{ fontSize: 12 }}>Week of {wc.getDate()} {wc.toLocaleString('en-GB', { month: 'short' })}</span>
             </div>
-            {allOff && <div className="sl-d" style={{ padding: '0 16px 6px', fontSize: 13 }}>Off all week</div>}
+            {plainOff && <div className="sl-d" style={{ padding: '0 16px 6px', fontSize: 13 }}>{week.some(d => d.dd?.isBH || d.dd?.absence) ? 'Off the rest of the week' : 'Off all week'}</div>}
             {week.map((day, di) => {
               const dd = day.dd;
               const isToday = day.isoKey === todayIso;
@@ -439,7 +477,7 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
               const note = getNote(day.isoKey);
               if (allOff && !isOpen && !note && !dd?.isBH && !dd?.absence) return null;
               return (
-                <div key={day.isoKey} style={{ borderTop: di > 0 && !allOff ? '1px solid var(--sl-line)' : undefined, opacity: isPastDay(day.date) && !isOpen ? 0.6 : 1 }}>
+                <div key={day.isoKey} style={{ borderTop: di > 0 && !allOff ? '1px solid var(--sl-line)' : undefined, opacity: isPastDay(day.date) && !isOpen ? 0.8 : 1 }}>
                   <button type="button" onClick={() => toggleDay(day.isoKey)} aria-expanded={isOpen} className="w-full text-left sl-r" style={{ minHeight: 48, padding: '6px 16px', gap: 10, flexWrap: 'wrap', background: isOpen ? 'var(--sl-mute-soft)' : 'transparent', border: 0, cursor: 'pointer', color: 'var(--g-text-hi)' }}>
                     <span style={{ flex: '0 0 68px', fontWeight: 600, color: isToday ? 'var(--accent-2)' : working ? 'var(--g-text-max)' : 'var(--g-text-mid)' }}>
                       {WEEKDAYS[di]} {day.dayNum}
@@ -469,28 +507,36 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
   );
 
   // ═══ Side panels ═══
+  const feedError = typeof calFeed === 'string' && calFeed.startsWith('error:') ? calFeed.slice(6) : null;
   const feedPanel = feedOpen && (
-    <Panel title="Calendar feed" right={<button type="button" className="sl-link" onClick={() => setFeedOpen(false)}>Close</button>}>
-      <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, lineHeight: 1.5 }}>
-        {!calFeed && <span><button type="button" className="sl-btn sl-btn-sm" onClick={fetchCalFeed}>Subscribe to this calendar</button></span>}
-        {calFeed === 'loading' && <span className="sl-d">Fetching link...</span>}
-        {calFeed === 'denied' && <span className="sl-d">Only the linked user or an admin can fetch this link.</span>}
-        {typeof calFeed === 'string' && calFeed.startsWith('error:') && (
+    <Panel ref={feedRef} id="rota-calendar-feed" aria-label="Calendar feed" title="Calendar feed" right={<button type="button" className="sl-link inline-flex items-center min-h-[44px] md:min-h-[32px]" onClick={() => setFeedOpen(false)}>Close</button>}>
+      <div aria-live="polite" style={{ padding: '14px 20px 16px', display: 'flex', flexDirection: 'column', gap: 10, fontSize: 14, lineHeight: 1.5 }}>
+        {!calFeed && <span><button type="button" className="sl-btn" onClick={fetchCalFeed}>Get the calendar link</button></span>}
+        {calFeed === 'loading' && <span className="sl-d" role="status" style={{ minHeight: 44, display: 'flex', alignItems: 'center' }}>Fetching the link.</span>}
+        {calFeed === 'denied' && <span style={{ color: 'var(--g-text-soft)' }}>You cannot fetch the calendar link for {selected ? personName(selected) : 'this person'}. Only the person themselves (once their account is linked to this record) or a practice admin can.</span>}
+        {feedError && (
           <>
-            <span style={{ color: 'var(--sl-short-fg)' }}>Could not fetch the link ({calFeed.slice(6)}). Try again, and tell Darren the number if it persists.</span>
-            <span><button type="button" className="sl-btn sl-btn-sm" onClick={fetchCalFeed}>Try again</button></span>
+            <span role="alert" style={{ color: 'var(--sl-short-fg)' }}>
+              {feedError === 'network' ? 'Could not reach GPDash to fetch the link. Check the connection and try again.'
+                : feedError === 'no practice' ? 'Could not fetch the link: this page has no practice loaded. Reload the page and try again.'
+                : feedError === '409' ? `There is no calendar link for ${selected ? personName(selected) : 'this person'} yet. Open their record in Team, People and save it to create one, then try again.`
+                : feedError === '401' ? 'Could not fetch the link: you are signed out. Sign in again, then try again.'
+                : feedError === '404' ? `Could not fetch the link: ${selected ? personName(selected) : 'this person'} was not found at this practice. Reload the page and try again.`
+                : `Could not fetch the link (error ${feedError}). Try again; if it keeps failing, report that number.`}
+            </span>
+            <span><button type="button" className="sl-btn" onClick={fetchCalFeed}>Try again</button></span>
           </>
         )}
         {calFeed && typeof calFeed === 'object' && (
           <>
-            <span style={{ color: 'var(--g-text-soft)' }}>Personal calendar feed for {selected ? personName(selected) : 'this clinician'}: every session with site and times, updates as EMIS data is uploaded.</span>
-            <code className="sl-in sl-m" style={{ display: 'block', padding: '6px 8px', fontSize: 11, overflowWrap: 'anywhere', color: 'var(--g-text-soft)' }}>{calFeed.url}</code>
+            <span style={{ color: 'var(--g-text-soft)' }}>A private calendar feed for {selected ? personName(selected) : 'this clinician'}: every session with its site and times. It updates as EMIS data is uploaded.</span>
+            <code className="sl-in sl-m" style={{ display: 'block', padding: '8px 10px', fontSize: 12, overflowWrap: 'anywhere', color: 'var(--g-text-soft)', userSelect: 'all' }}>{calFeed.url}</code>
             <span className="sl-r" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <button type="button" className="sl-btn sl-btn-sm" onClick={copyCalFeed}>{calCopied ? 'Copied' : 'Copy link'}</button>
-              <a href={calFeed.webcal} className="sl-btn sl-btn-sm sl-btn-primary">Open in calendar app</a>
+              <a href={calFeed.webcal} className="sl-btn sl-btn-primary">Open in calendar app</a>
+              <button type="button" className="sl-btn" onClick={copyCalFeed}>{calCopied ? 'Copied' : 'Copy link'}</button>
             </span>
-            {copyError && <span style={{ color: 'var(--sl-short-fg)' }}>Could not copy. Select the link above and copy it by hand.</span>}
-            <span className="sl-d">In Google Calendar: Other calendars, plus, From URL, paste the link. Apple and Outlook: the button above works directly.</span>
+            {copyError && <span role="alert" style={{ color: 'var(--sl-short-fg)' }}>Could not copy. Select the link above and copy it by hand.</span>}
+            <span className="sl-d" style={{ fontSize: 13 }}>Apple Calendar and Outlook open from the button. In Google Calendar, choose Other calendars, then From URL, and paste the link. Anyone with the link can see this rota, so keep it to yourself.</span>
           </>
         )}
       </div>
@@ -504,7 +550,7 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
           const line = detailLine(day.dd, day.detail);
           const isToday = day.isoKey === todayIso;
           return (
-            <button key={day.isoKey} type="button" onClick={() => revealDay(day.isoKey, false)} className="w-full text-left sl-sb" style={{ minHeight: 44, padding: '8px 0', alignItems: 'flex-start', background: 'none', border: 0, borderTop: i > 0 ? '1px solid var(--sl-line)' : 0, cursor: 'pointer', color: 'var(--g-text-hi)', opacity: isPastDay(day.date) ? 0.6 : 1 }}>
+            <button key={day.isoKey} type="button" onClick={() => revealDay(day.isoKey, false)} className="w-full text-left sl-sb" style={{ minHeight: 44, padding: '8px 0', alignItems: 'flex-start', background: 'none', border: 0, borderTop: i > 0 ? '1px solid var(--sl-line)' : 0, cursor: 'pointer', color: 'var(--g-text-hi)', opacity: isPastDay(day.date) ? 0.8 : 1 }}>
               <span style={{ flex: '0 0 64px', fontWeight: 600, color: isToday ? 'var(--accent-2)' : 'var(--g-text-max)' }}>{WEEKDAYS[i]} {day.dayNum}</span>
               <span style={{ flex: 1, lineHeight: 1.3, minWidth: 0 }}>
                 {whereLine(day.dd)}
@@ -521,19 +567,24 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
     <Panel title="Covering">
       <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
         {coverList.length === 0 && <span className="sl-d" style={{ lineHeight: 1.5 }}>No buddy cover held in the days shown.</span>}
-        {coverList.map(({ day, c }, i) => (
+        {(allCovers ? coverList : coverList.slice(0, COVER_SHOWN)).map(({ day, c }, i) => (
           <button key={`${day.isoKey}-${i}`} type="button" onClick={() => revealDay(day.isoKey, false)} className="sl-in text-left" style={{ padding: '10px 12px', lineHeight: 1.4, cursor: 'pointer', color: 'var(--g-text-hi)' }}>
-            <b style={{ color: 'var(--g-text-max)' }}>{personName(c)}, {day.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: day.isoKey.startsWith(monthKey) ? undefined : 'short' })}</b>
+            <b style={{ color: 'var(--g-text-max)' }}>{personName(c)}, {day.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: day.isoKey.startsWith(monthKey) ? undefined : 'short' }).replace(',', '')}</b>
             <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>{c.coverType === 'fileAction' ? 'File and action their results.' : 'View only: their results are visible, nothing to action.'}</span>
           </button>
         ))}
-        {setActiveSection && <span><button type="button" className="sl-link" onClick={() => setActiveSection('buddy-cover')} style={{ minHeight: 32 }}>Open Buddy cover</button></span>}
+        {(coverList.length > COVER_SHOWN || setActiveSection) && (
+          <span className="sl-sb" style={{ flexWrap: 'wrap' }}>
+            {setActiveSection && <button type="button" className="sl-link inline-flex items-center min-h-[44px] md:min-h-[32px]" onClick={() => setActiveSection('buddy-cover')}>Open Buddy cover</button>}
+            {coverList.length > COVER_SHOWN && <button type="button" className="sl-link inline-flex items-center min-h-[44px] md:min-h-[32px]" aria-expanded={allCovers} onClick={() => setAllCovers(!allCovers)}>{allCovers ? 'Show fewer' : `Show all ${coverList.length}`}</button>}
+          </span>
+        )}
       </div>
     </Panel>
   );
 
   const notesPanel = (
-    <Panel title="My notes" style={{ flex: 1 }}>
+    <Panel title={selected && selected.id === linkedId ? 'My notes' : 'Notes'}>
       <div style={{ padding: '8px 16px 12px', display: 'flex', flexDirection: 'column' }}>
         {noteList.length === 0 && <span className="sl-d" style={{ lineHeight: 1.5, padding: '4px 0' }}>{canEditNotes ? 'No notes yet. Pick a day to add one.' : 'No notes.'}</span>}
         {noteList.map(([iso, text], i) => (
@@ -545,7 +596,7 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
         {olderNotes > 0 && <span className="sl-d" style={{ fontSize: 12, paddingTop: 6 }}>{olderNotes} earlier {olderNotes === 1 ? 'note' : 'notes'}: step back a month to see them.</span>}
         {canEditNotes && selected && (
           <span style={{ paddingTop: 8 }}>
-            <button type="button" className="sl-btn sl-btn-sm" onClick={() => revealDay(expandedDay || todayIso, true)}>
+            <button type="button" className="sl-btn sl-btn-sm min-h-[44px] md:min-h-[36px]" onClick={() => revealDay(expandedDay || todayIso, true)}>
               {expandedDay ? `Note for ${dayLabel(fromIso(expandedDay))}` : 'Note for today'}
             </button>
           </span>
@@ -565,7 +616,7 @@ export default function MyRota({ data, saveData, huddleData, setActiveSection, r
           <Panel pad><span className="sl-d">No EMIS appointment data has been uploaded, so there are no sessions to show for {personName(selected)}. Upload a report on the Today page.</span></Panel>
         </div>
       ) : (
-        <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(320px, 1fr)', alignItems: 'stretch' }}>
+        <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(320px, 1fr)', alignItems: 'start' }}>
           {view === 'month' ? monthPanel : weekPanel}
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
             {feedPanel}

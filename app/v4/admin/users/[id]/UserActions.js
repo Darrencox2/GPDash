@@ -15,6 +15,14 @@ import { useState } from 'react';
 import { confirmDialog } from '@/components/ui';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
+import { dangerButton, dangerQuiet, selectStyle } from '../../_ui';
+import { Card, Notice, NotSet, Row, TextField, labelStyle, roleName } from '@/app/_lib/public-ui';
+import { useErrorFocus } from '@/app/_lib/useErrorFocus';
+
+// The roles this page can give. A member who holds another role (set
+// from the practice's own Users page) is shown with that role, so the
+// list never claims they are something they are not.
+const ROLES = ['owner', 'admin', 'user'];
 
 export default function UserActions({ user, allPractices }) {
   const router = useRouter();
@@ -25,6 +33,7 @@ export default function UserActions({ user, allPractices }) {
 
   const showOk = (msg) => { setSuccess(msg); setError(''); setTimeout(() => setSuccess(''), 4000); };
   const showErr = (msg) => { setError(msg); setSuccess(''); };
+  const errorRef = useErrorFocus(error);
 
   // Refresh server data after a mutation by re-running the page's server
   // component. Keeps the UI honest without forcing a full reload.
@@ -50,8 +59,8 @@ export default function UserActions({ user, allPractices }) {
       new_admin_notes: draftAdminNotes,
     });
     setBusy(null);
-    if (err) { showErr(err.message); return; }
-    showOk('Profile updated');
+    if (err) { showErr(`The profile could not be saved: ${err.message}`); return; }
+    showOk('Profile saved.');
     setEditingProfile(false);
     refreshPage();
   };
@@ -66,7 +75,7 @@ export default function UserActions({ user, allPractices }) {
   const addablePractices = allPractices.filter(p => !currentPracticeIds.has(p.id));
 
   const addMembership = async () => {
-    if (!pickPracticeId) { showErr('Pick a practice first'); return; }
+    if (!pickPracticeId) { showErr('Choose a practice first.'); return; }
     setBusy('add-membership');
     const { error: err } = await supabase.rpc('admin_set_user_membership', {
       target_user_id: user.id,
@@ -74,8 +83,8 @@ export default function UserActions({ user, allPractices }) {
       new_role: pickRole,
     });
     setBusy(null);
-    if (err) { showErr(err.message); return; }
-    showOk('Added to practice');
+    if (err) { showErr(`They could not be added to the practice: ${err.message}`); return; }
+    showOk('Added to the practice.');
     setPickPracticeId('');
     refreshPage();
   };
@@ -89,107 +98,71 @@ export default function UserActions({ user, allPractices }) {
       new_role: newRole,
     });
     setBusy(null);
-    if (err) { showErr(err.message); return; }
-    showOk('Role updated');
+    if (err) { showErr(`The role could not be changed: ${err.message}`); return; }
+    showOk('Role changed.');
     refreshPage();
   };
 
   const removeMembership = async (practiceId, practiceName) => {
-    if (!(await confirmDialog({ message: `Remove ${user.email} from ${practiceName}? They'll lose access immediately. The practice's data is unaffected.`, danger: true }))) return;
+    if (!(await confirmDialog({ title: `Remove from ${practiceName}?`, message: `${user.email} will lose access to ${practiceName} straight away. The practice's data is not affected, and they can be added back later.`, confirmLabel: 'Remove', danger: true }))) return;
     setBusy(`remove-${practiceId}`);
     const { error: err } = await supabase.rpc('admin_remove_user_membership', {
       target_user_id: user.id,
       target_practice_id: practiceId,
     });
     setBusy(null);
-    if (err) { showErr(err.message); return; }
-    showOk('Membership removed');
+    if (err) { showErr(`They could not be removed: ${err.message}`); return; }
+    showOk('Removed from the practice.');
     refreshPage();
-  };
-
-  // ─── Delete user ───────────────────────────────────────────────────
-  const [deleteConfirm, setDeleteConfirm] = useState('');
-  const deleteWord = (user.email || '').split('@')[0]; // local-part — easy to type but not "yes"
-
-  const deleteUser = async () => {
-    if (deleteConfirm !== deleteWord) {
-      showErr(`Type "${deleteWord}" to confirm`);
-      return;
-    }
-    setBusy('delete');
-    const { error: err } = await supabase.rpc('admin_delete_user', {
-      target_user_id: user.id,
-    });
-    setBusy(null);
-    if (err) { showErr(err.message); return; }
-    // Send the admin back to the user list
-    router.push('/v4/admin/users');
   };
 
   return (
     <>
-      {/* Banner messages */}
-      {error && <Banner kind="error">{error}</Banner>}
-      {success && <Banner kind="success">{success}</Banner>}
+      {error && <Notice tone="short" ref={errorRef}>{error}</Notice>}
+      {success && <Notice tone="ok">{success}</Notice>}
 
       {/* Profile editing */}
-      <div style={card}>
-        <div style={cardTitleRow}>
-          <h3 style={cardHeader}>Profile</h3>
-          {!editingProfile && (
-            <button onClick={() => setEditingProfile(true)} style={btnSubtle}>Edit</button>
-          )}
-        </div>
+      <Card
+        title="Profile"
+        right={!editingProfile ? <button type="button" onClick={() => setEditingProfile(true)} className="sl-btn sl-btn-sm">Edit</button> : null}
+        pad={editingProfile ? '16px 20px 20px' : '4px 20px'}
+      >
         {editingProfile ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex gap-3">
-              <Field label="Forename">
-                <input
-                  type="text"
-                  value={draftFirstName}
-                  onChange={(e) => setDraftFirstName(e.target.value)}
-                  style={input}
-                />
-              </Field>
-              <Field label="Surname">
-                <input
-                  type="text"
-                  value={draftLastName}
-                  onChange={(e) => setDraftLastName(e.target.value)}
-                  style={input}
-                />
-              </Field>
+          <form onSubmit={(e) => { e.preventDefault(); saveProfile(); }}>
+            <div style={{ display: 'flex', gap: '0 12px', flexWrap: 'wrap' }}>
+              <TextField id="profile-first" label="First name" type="text" value={draftFirstName} onChange={(e) => setDraftFirstName(e.target.value)} style={{ flex: '1 1 200px' }} />
+              <TextField id="profile-last" label="Surname" type="text" value={draftLastName} onChange={(e) => setDraftLastName(e.target.value)} style={{ flex: '1 1 200px' }} />
             </div>
-            <Field label="Platform admin">
-              <label className="flex items-center gap-2 cursor-pointer text-body-sm text-slate-300">
+            <div style={{ marginBottom: 16 }}>
+              <label className="sl-r" style={{ minHeight: 44, cursor: 'pointer', fontSize: 14, color: 'var(--g-text-hi)' }}>
                 <input
                   type="checkbox"
                   checked={draftPlatformAdmin}
                   onChange={(e) => setDraftPlatformAdmin(e.target.checked)}
-                  style={{ accentColor: '#22d3ee' }}
+                  aria-describedby={draftPlatformAdmin && !user.is_platform_admin ? 'profile-admin-warning' : undefined}
+                  style={{ width: 18, height: 18, accentColor: '#6366f1' }}
                 />
-                Grant full platform-admin access
+                Platform admin
               </label>
               {draftPlatformAdmin && !user.is_platform_admin && (
-                <div className="mt-2 text-caption text-amber-400">
-                  ⚠ Platform admins can manage every practice and every user. Make sure you trust this person.
-                </div>
+                <Notice tone="tight" id="profile-admin-warning" title="This gives full access">
+                  A platform admin can open every practice and manage every user. Only save this if you trust this person with all of it.
+                </Notice>
               )}
-            </Field>
-            <Field label="Admin notes (internal — only visible to platform admins)">
-              <textarea
-                value={draftAdminNotes}
-                onChange={(e) => setDraftAdminNotes(e.target.value)}
-                placeholder="e.g. Called about ODS code &mdash; helped them find it. Wants trial extension; circle back end of month."
-                rows={3}
-                style={{ ...input, resize: 'vertical', minHeight: 60, fontFamily: 'inherit' }}
-              />
-            </Field>
-            <div className="flex gap-2">
-              <button onClick={saveProfile} disabled={busy === 'profile'} style={btnPrimary}>
-                {busy === 'profile' ? 'Saving…' : 'Save'}
+            </div>
+            <TextField
+              id="profile-notes" label="Admin notes" textarea rows={3}
+              value={draftAdminNotes} onChange={(e) => setDraftAdminNotes(e.target.value)}
+              hint="Only platform admins can see these."
+              placeholder="For example: called about their ODS code and helped them find it."
+            />
+            <div className="sl-r" style={{ flexWrap: 'wrap' }}>
+              <button type="submit" disabled={busy === 'profile'} aria-busy={busy === 'profile' || undefined} className="sl-btn sl-btn-primary">
+                {busy === 'profile' ? 'Saving…' : 'Save profile'}
               </button>
               <button
+                type="button"
+                className="sl-btn"
                 onClick={() => {
                   setEditingProfile(false);
                   setDraftFirstName(user.first_name || '');
@@ -197,201 +170,144 @@ export default function UserActions({ user, allPractices }) {
                   setDraftPlatformAdmin(!!user.is_platform_admin);
                   setDraftAdminNotes(user.admin_notes || '');
                 }}
-                style={btnSubtle}
               >
                 Cancel
               </button>
             </div>
-          </div>
+          </form>
         ) : (
           <>
-            <Row label="Forename">{user.first_name || <em className="text-slate-400">not set</em>}</Row>
-            <Row label="Surname">{user.last_name || <em className="text-slate-400">not set</em>}</Row>
-            <Row label="Display name">{user.name || <em className="text-slate-400">not set</em>}</Row>
+            <Row label="First name">{user.first_name || <NotSet />}</Row>
+            <Row label="Surname">{user.last_name || <NotSet />}</Row>
+            <Row label="Display name">{user.name || <NotSet />}</Row>
             <Row label="Platform admin">{user.is_platform_admin ? 'Yes' : 'No'}</Row>
-            {/* Admin notes shown read-only here too — quick to scan without
-                clicking Edit. Empty notes hidden so the row isn't noise. */}
+            {/* Admin notes shown read-only here too: quick to scan without
+                pressing Edit. Empty notes hidden so the row isn't noise. */}
             {user.admin_notes && (
-              <div style={{ marginTop: 12, padding: '10px 12px', background: 'rgba(251,191,36,0.06)', border: '1px solid rgba(251,191,36,0.15)', borderRadius: 'var(--r-md)' }}>
-                <div style={{ fontSize:11, color: 'var(--c-amber-2)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 }}>Admin notes</div>
-                <div style={{ fontSize: 13, color: 'var(--c-sand)', whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
-                  {user.admin_notes}
-                </div>
-              </div>
+              <Row label="Admin notes"><span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{user.admin_notes}</span></Row>
             )}
           </>
         )}
-      </div>
+      </Card>
 
       {/* Memberships management */}
-      <div style={card}>
-        <h3 style={cardHeader}>Practice memberships ({user.memberships.length})</h3>
-
+      <Card title="Practice memberships" sub={user.memberships.length === 0 ? 'None' : String(user.memberships.length)} pad="4px 20px 16px">
         {user.memberships.length === 0 ? (
-          <p className="text-slate-400 text-body-sm mb-4">
-            Not a member of any practice yet.
-          </p>
+          <p className="sl-d" style={{ fontSize: 14, margin: '12px 0' }}>Not a member of any practice.</p>
         ) : (
-          <div className="flex flex-col gap-2 mb-4">
-            {user.memberships.map(m => (
-              <div
-                key={m.practice_id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '10px 12px',
-                  background: 'rgba(255,255,255,0.03)',
-                  border: '1px solid rgba(255,255,255,0.06)',
-                  borderRadius: 'var(--r-md)',
-                  flexWrap: 'wrap',
-                  gap: 12,
-                }}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="text-slate-200 text-body-sm font-medium">{m.practice_name}</div>
-                  <div className="text-slate-400 text-caption mt-0.5">
-                    <span style={{ fontFamily: 'ui-monospace, Menlo, monospace' }}>{m.practice_slug}</span>
-                  </div>
-                </div>
-                <div className="flex gap-2 items-center">
-                  <select
-                    value={m.role}
-                    onChange={(e) => changeRole(m.practice_id, e.target.value)}
-                    disabled={busy === `role-${m.practice_id}`}
-                    style={selectStyle}
-                  >
-                    <option value="owner">owner</option>
-                    <option value="admin">admin</option>
-                    <option value="user">user</option>
-                  </select>
-                  <button
-                    onClick={() => removeMembership(m.practice_id, m.practice_name)}
-                    disabled={busy === `remove-${m.practice_id}`}
-                    style={btnDangerSubtle}
-                  >
-                    {busy === `remove-${m.practice_id}` ? '…' : 'Remove'}
-                  </button>
-                </div>
+          user.memberships.map(m => (
+            <div key={m.practice_id} className="sl-row" style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+              <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                <div style={{ color: 'var(--g-text-max)', fontWeight: 500, overflowWrap: 'anywhere' }}>{m.practice_name}</div>
+                <div className="sl-d sl-m" style={{ fontSize: 12, marginTop: 2 }}>{m.practice_slug}</div>
               </div>
-            ))}
-          </div>
+              <div className="sl-r" style={{ flexWrap: 'wrap' }}>
+                <select
+                  aria-label={`Role at ${m.practice_name}`}
+                  value={m.role}
+                  onChange={(e) => changeRole(m.practice_id, e.target.value)}
+                  disabled={busy === `role-${m.practice_id}`}
+                  style={selectStyle}
+                >
+                  {!ROLES.includes(m.role) && <option value={m.role}>{roleName(m.role)}</option>}
+                  {ROLES.map(r => <option key={r} value={r}>{roleName(r)}</option>)}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => removeMembership(m.practice_id, m.practice_name)}
+                  disabled={busy === `remove-${m.practice_id}`}
+                  className="sl-btn" style={dangerQuiet}
+                  aria-label={`Remove from ${m.practice_name}`}
+                >
+                  {busy === `remove-${m.practice_id}` ? 'Removing…' : 'Remove'}
+                </button>
+              </div>
+            </div>
+          ))
         )}
 
         {/* Add to a new practice */}
-        {addablePractices.length > 0 ? (
-          <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 12 }}>
-            <div className="text-meta text-slate-400 mb-2">Add to another practice</div>
-            <div className="flex gap-2 flex-wrap">
-              <select
-                value={pickPracticeId}
-                onChange={(e) => setPickPracticeId(e.target.value)}
-                style={{ ...selectStyle, flex: '1 1 240px' }}
-              >
-                <option value="">Choose a practice…</option>
-                {addablePractices.map(p => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
-              <select
-                value={pickRole}
-                onChange={(e) => setPickRole(e.target.value)}
-                style={selectStyle}
-              >
-                <option value="user">user</option>
-                <option value="admin">admin</option>
-                <option value="owner">owner</option>
-              </select>
-              <button
-                onClick={addMembership}
-                disabled={!pickPracticeId || busy === 'add-membership'}
-                style={btnPrimary}
-              >
+        <div style={{ borderTop: '1px solid var(--sl-line)', paddingTop: 14 }}>
+          {addablePractices.length > 0 ? (
+            <form onSubmit={(e) => { e.preventDefault(); addMembership(); }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+                <label htmlFor="add-practice" style={labelStyle}>Add to a practice</label>
+                <select id="add-practice" value={pickPracticeId} onChange={(e) => setPickPracticeId(e.target.value)} style={{ ...selectStyle, width: '100%' }}>
+                  <option value="">Choose a practice</option>
+                  {addablePractices.map(p => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="add-role" style={labelStyle}>Role</label>
+                <select id="add-role" value={pickRole} onChange={(e) => setPickRole(e.target.value)} style={selectStyle}>
+                  <option value="user">User</option>
+                  <option value="admin">Admin</option>
+                  <option value="owner">Owner</option>
+                </select>
+              </div>
+              <button type="submit" disabled={!pickPracticeId || busy === 'add-membership'} className="sl-btn">
                 {busy === 'add-membership' ? 'Adding…' : 'Add'}
               </button>
-            </div>
-          </div>
-        ) : (
-          <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 12, fontSize: 12, color: 'var(--meta)' }}>
-            User is already a member of every practice on the platform.
-          </div>
-        )}
-      </div>
-
-      {/* Danger zone */}
-      <div style={{ ...card, borderColor: 'rgba(239,68,68,0.2)' }}>
-        <h3 style={{ ...cardHeader, color: 'var(--c-red)' }}>Danger zone</h3>
-        <p className="text-body-sm text-slate-400 mb-3 leading-normal">
-          Deleting this user signs them out, removes them from every practice, and unlinks them
-          from any clinician records. The practice data itself is unaffected. This cannot be undone.
-        </p>
-        <div className="flex gap-2 flex-wrap">
-          <input
-            type="text"
-            value={deleteConfirm}
-            onChange={(e) => setDeleteConfirm(e.target.value)}
-            placeholder={`Type "${deleteWord}" to enable delete`}
-            style={{ ...input, flex: '1 1 200px' }}
-          />
-          <button
-            onClick={deleteUser}
-            disabled={deleteConfirm !== deleteWord || busy === 'delete'}
-            style={{
-              ...btnDanger,
-              opacity: deleteConfirm === deleteWord ? 1 : 0.4,
-              cursor: deleteConfirm === deleteWord ? 'pointer' : 'not-allowed',
-            }}
-          >
-            {busy === 'delete' ? 'Deleting…' : 'Delete user'}
-          </button>
+            </form>
+          ) : (
+            <p className="sl-d" style={{ fontSize: 13, margin: 0 }}>Already a member of every practice on GPDash.</p>
+          )}
         </div>
-      </div>
+      </Card>
     </>
   );
 }
 
-// ─── Inline styles ───────────────────────────────────────────────────
-const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-lg)', padding: 20, marginBottom: 16 };
-const cardHeader = { fontSize: 13, fontWeight: 600, color: 'var(--g-text-soft)', marginBottom: 12 };
-const cardTitleRow = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 };
-const input = { width: '100%', padding: '8px 10px', fontSize: 13, color: 'var(--g-text-hi)', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-sm)', outline: 'none', fontFamily: 'inherit' };
-const selectStyle = { ...input, padding: '6px 10px', cursor: 'pointer', width: 'auto' };
-const btnPrimary = { padding: '8px 14px', fontSize: 13, fontWeight: 500, color: 'white', background: '#0891b2', border: 'none', borderRadius: 'var(--r-sm)', cursor: 'pointer' };
-const btnSubtle = { padding: '6px 12px', fontSize: 12, color: 'var(--g-text-soft)', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-sm)', cursor: 'pointer' };
-const btnDanger = { padding: '8px 14px', fontSize: 13, fontWeight: 500, color: 'white', background: '#dc2626', border: 'none', borderRadius: 'var(--r-sm)' };
-const btnDangerSubtle = { padding: '6px 10px', fontSize: 12, color: 'var(--c-red)', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 'var(--r-sm)', cursor: 'pointer' };
+// ─── Delete user ─────────────────────────────────────────────────────
+// Its own card so the page can put it last, after everything reversible.
+export function DeleteUserCard({ user }) {
+  const router = useRouter();
+  const supabase = createClient();
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState('');
+  const showErr = (msg) => setError(msg);
+  const errorRef = useErrorFocus(error);
 
-function Banner({ kind, children }) {
-  const palette = kind === 'error'
-    ? { bg: 'rgba(239,68,68,0.12)', border: 'rgba(239,68,68,0.3)', fg: 'var(--c-red)' }
-    : { bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.3)', fg: 'var(--c-mint)' };
-  return (
-    <div style={{
-      padding: '10px 14px',
-      background: palette.bg,
-      border: `1px solid ${palette.border}`,
-      borderRadius: 'var(--r-md)',
-      color: palette.fg,
-      fontSize: 13,
-      marginBottom: 12,
-    }}>{children}</div>
-  );
-}
+  // ─── Delete user ───────────────────────────────────────────────────
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const deleteWord = (user.email || '').split('@')[0]; // local-part — easy to type but not "yes"
 
-function Row({ label, children }) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '4px 0', gap: 12 }}>
-      <span style={{ color: 'var(--meta)', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>{label}</span>
-      <span className="text-slate-300 text-body-sm">{children}</span>
-    </div>
-  );
-}
+  const deleteUser = async () => {
+    if (deleteConfirm !== deleteWord) {
+      showErr(`Type ${deleteWord} in the box to confirm.`);
+      return;
+    }
+    setBusy('delete');
+    const { error: err } = await supabase.rpc('admin_delete_user', {
+      target_user_id: user.id,
+    });
+    setBusy(null);
+    if (err) { showErr(`The user could not be deleted: ${err.message}`); return; }
+    // Send the admin back to the user list
+    router.push('/v4/admin/users');
+  };
 
-function Field({ label, children }) {
   return (
-    <div>
-      <div style={{ fontSize: 11, color: 'var(--g-text-mid)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>{label}</div>
-      {children}
-    </div>
+    <Card title="Delete this user" tone="short">
+      <p style={{ fontSize: 14, color: 'var(--g-text-soft)', lineHeight: 1.55, margin: '0 0 14px', maxWidth: '70ch' }}>
+        Deleting signs them out, removes them from every practice and unlinks them from any
+        clinician record. Practice data is not affected. This cannot be undone. To block sign-in
+        without deleting anything, suspend them instead.
+      </p>
+      {error && <Notice tone="short" ref={errorRef} style={{ marginBottom: 14 }}>{error}</Notice>}
+      <form onSubmit={(e) => { e.preventDefault(); deleteUser(); }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <TextField
+          id="delete-user-confirm" type="text" autoComplete="off" spellCheck={false} autoCapitalize="none"
+          label={<>Type <strong className="sl-m" style={{ color: 'var(--g-text-max)' }}>{deleteWord}</strong> to confirm</>}
+          value={deleteConfirm} onChange={(e) => setDeleteConfirm(e.target.value)}
+          style={{ flex: '1 1 220px', marginBottom: 0 }}
+        />
+        <button type="submit" disabled={deleteConfirm !== deleteWord || busy === 'delete'} className="sl-btn" style={dangerButton}>
+          {busy === 'delete' ? 'Deleting…' : 'Delete user'}
+        </button>
+      </form>
+    </Card>
   );
 }

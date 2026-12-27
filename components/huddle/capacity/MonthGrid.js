@@ -7,7 +7,6 @@
 // routine figures sit on their own lines above and below the five cells,
 // so the page never scrolls sideways.
 import { matchesStaffMember } from '@/lib/data';
-import { STATE_COLOURS } from '@/lib/site-staffing';
 import { sessionState, demandChipStyle, STATE_FG, STATE_FILL } from './bands';
 
 const ROW = 'grid grid-cols-5 lg:grid-cols-[96px_repeat(5,minmax(0,1fr))_170px] gap-x-1.5 lg:gap-x-2 gap-y-1.5';
@@ -36,7 +35,7 @@ function demandTip(d) {
 function SessionTile({ label, slots, target, duty }) {
   const state = sessionState(slots, target);
   const ghost = slots === 0 && state === 'short';
-  const tip = ghost ? `${label} \u2014 no urgent sessions on EMIS yet` : `${label} urgent \u00b7 ${slots}${target > 0 ? ' / ' + target : ''}${duty ? '\nDuty: ' + duty : ''}`;
+  const tip = ghost ? `${label}: no urgent sessions on EMIS yet` : `${label} urgent \u00b7 ${slots}${target > 0 ? ' / ' + target : ''}${duty ? '\nDuty: ' + duty : ''}`;
   if (ghost) {
     return (
       <span title={tip} className="sl-tile" style={{ flex: 1, minWidth: 0, height: 40, background: 'transparent', border: '1.5px dashed var(--sl-btn-bd)', color: 'var(--g-text-mid)' }}>
@@ -55,46 +54,38 @@ function SessionTile({ label, slots, target, duty }) {
 }
 
 // Per-site clinician counts inside a day cell, when the staffing layer is on.
+// Each site is one small chip: its letter, then how many clinicians have
+// routine slots there in the day's thinnest session, against the minimum.
+// Only a site below its minimum is filled, so a month with many short days
+// still reads as a list of exceptions rather than a wall of colour.
+const STAFF_INK = { short: 'var(--sl-short-fg)', tight: 'var(--sl-tight-fg)', ok: 'var(--g-text-soft)', none: 'var(--g-text-mid)' };
+const STAFF_WORD = { short: 'below the minimum', tight: 'exactly on the minimum', ok: 'above the minimum', none: 'no minimum set' };
+function StaffChip({ entry, label, n, setStaffTip, wide = false }) {
+  const short = entry.state === 'short';
+  const tipOn = (ev) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    setStaffTip({ x: r.left + r.width / 2, y: r.top, entry });
+  };
+  return (
+    <span onMouseEnter={tipOn} onMouseLeave={() => setStaffTip(null)} className="sl-r"
+      aria-label={`${entry.site.name}: ${n}${entry.threshold != null ? ` of ${entry.threshold}` : ''}, ${STAFF_WORD[entry.state] || STAFF_WORD.none}`}
+      style={{ flex: wide ? 'none' : '1 1 0', minWidth: 0, gap: 4, justifyContent: wide ? 'space-between' : 'center', padding: '1px 5px', borderRadius: 5, fontSize: 12, lineHeight: '18px', whiteSpace: 'nowrap',
+        background: short ? 'var(--sl-short-soft)' : 'transparent', border: `1px solid ${short ? 'transparent' : 'var(--sl-line)'}`,
+        borderLeft: `3px solid ${entry.isTotal ? 'var(--g-text-mid)' : entry.site.colour || 'var(--g-text-mid)'}`, color: STAFF_INK[entry.state] || STAFF_INK.none }}>
+      <span style={{ fontWeight: 600 }}>{label}</span>
+      <span style={{ fontWeight: short ? 700 : 500 }}>{n}{entry.threshold != null && <span style={{ fontWeight: 400 }}>/{entry.threshold}</span>}</span>
+    </span>
+  );
+}
 function StaffingRows({ entries, setStaffTip }) {
   if (!entries.length) return null;
   const tot = entries.find((e) => e.isTotal);
   const rest = entries.filter((e) => !e.isTotal);
-  const tipOn = (ev, e) => {
-    const r = ev.currentTarget.getBoundingClientRect();
-    setStaffTip({ x: r.left + r.width / 2, y: r.top, entry: e });
-  };
-  const splitStr = (e) => (e.sessions && Object.keys(e.sessions).length > 1
-    ? ['am', 'pm', 'eve'].filter((k) => k in e.sessions).map((k) => e.sessions[k]).join('\u00b7') : null);
   return (
-    <span className="flex flex-col" style={{ gap: 4 }}>
-      {tot && (() => {
-        const C = STATE_COLOURS[tot.state] || STATE_COLOURS.none;
-        const short = tot.state === 'short' ? tot.threshold - tot.counted.length : 0;
-        return (
-          <span onMouseEnter={(ev) => tipOn(ev, tot)} onMouseLeave={() => setStaffTip(null)} className="flex items-center"
-            style={{ padding: '2px 6px', borderRadius: 6, background: C.bg, border: `1px solid ${C.bd}`, borderLeft: '3px solid var(--accent-2)' }}>
-            <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: C.fg }}>All</span>
-            <span className="sl-m" style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: C.fg }}>
-              {tot.counted.length}{short > 0 && <span style={{ fontSize: 11 }}> ({'\u2212'}{short})</span>}
-            </span>
-          </span>
-        );
-      })()}
-      <span className="flex flex-wrap" style={{ gap: 4 }}>
-        {rest.map((e) => {
-          const C = STATE_COLOURS[e.state] || STATE_COLOURS.none;
-          const short = e.state === 'short' && e.threshold != null ? e.threshold - e.worstCount : 0;
-          return (
-            <span key={e.site.name} onMouseEnter={(ev) => tipOn(ev, e)} onMouseLeave={() => setStaffTip(null)}
-              className="flex flex-col items-center"
-              style={{ flex: '1 1 0', minWidth: 0, padding: '3px 0', borderRadius: 6, background: C.bg, border: `1px solid ${C.bd}`, borderLeft: `3px solid ${e.site.colour || 'var(--g-text-mid)'}` }}>
-              <span className="sl-m" style={{ fontSize: 12, fontWeight: 700, lineHeight: 1, color: C.fg }}>
-                {e.counted.length}{short > 0 && <span style={{ fontSize: 11 }}> {'\u2212'}{short}</span>}
-              </span>
-              <span className="sl-m hidden lg:block" style={{ fontSize: 11, marginTop: 2, color: C.fg, opacity: 0.8 }}>{splitStr(e) || '\u00a0'}</span>
-            </span>
-          );
-        })}
+    <span className="flex flex-col" style={{ gap: 3 }}>
+      {tot && <StaffChip entry={tot} label="All" n={tot.counted.length} setStaffTip={setStaffTip} wide />}
+      <span className="flex flex-col lg:flex-row" style={{ gap: 3 }}>
+        {rest.map((e) => <StaffChip key={e.site.name} entry={e} label={e.letter} n={e.worstCount ?? e.counted.length} setStaffTip={setStaffTip} />)}
       </span>
     </span>
   );
@@ -116,8 +107,8 @@ function RoutineCell({ wk, rTarget }) {
   const state = target > 0 ? sessionState(offered, target) : 'none';
   const delta = offered - target;
   const tip = target > 0
-    ? `Routine \u2014 ${offered} offered vs ${target} target, ${delta >= 0 ? '+' : '\u2212'}${Math.abs(delta)} (comfort \u00b110%: ${Math.round(target * 0.9)}\u2013${Math.round(target * 1.1)}) \u00b7 ${booked} booked (${fillPct}% fill)${shortWeek ? ' \u00b7 short week, target pro-rated' : ''}`
-    : `Routine \u2014 ${offered} slots offered, ${booked} booked (${fillPct}% fill)`;
+    ? `Routine: ${offered} offered against a target of ${target}, ${delta >= 0 ? '+' : '\u2212'}${Math.abs(delta)} (comfort \u00b110%: ${Math.round(target * 0.9)}\u2013${Math.round(target * 1.1)}) \u00b7 ${booked} booked (${fillPct}% fill)${shortWeek ? ' \u00b7 short week, target pro-rated' : ''}`
+    : `Routine: ${offered} slots offered, ${booked} booked (${fillPct}% fill)`;
   return (
     <div className={box} style={{ borderColor: 'var(--sl-line)' }} title={tip}>
       <span style={{ whiteSpace: 'nowrap' }}>
@@ -136,7 +127,7 @@ function RoutineCell({ wk, rTarget }) {
 
 export default function MonthGrid({
   weeks, blankFrom, lastExported, selectedDay, onToggleDay, onOpenWeek, onUpload,
-  annotations, showStaffing, staffingFor, setStaffTip, teamClin, rTarget, reviews, onOpenReview,
+  annotations, showStaffing, staffingFor, setStaffTip, sites = [], teamClin, rTarget, reviews, onOpenReview,
 }) {
   const dutyLabel = (duty) => {
     if (!duty) return null;
@@ -181,13 +172,13 @@ export default function MonthGrid({
           <div key={wi} className={ROW} style={{ padding: '5px 0', alignItems: 'stretch' }}>
             {/* The week label opens that week day by day; its review status
                 opens the review of the same week. */}
-            <div className="col-span-5 lg:col-span-1 flex lg:flex-col items-baseline lg:items-start lg:justify-center gap-x-2" style={{ lineHeight: 1.3, minWidth: 0 }}>
+            <div className="col-span-5 lg:col-span-1 flex lg:flex-col items-center lg:items-start lg:justify-center gap-x-3" style={{ lineHeight: 1.3, minWidth: 0 }}>
               <button type="button" onClick={() => onOpenWeek(wi)} title={`Open week ${wi + 1} (${wk.label}) in day-by-day detail`}
-                className="text-left hover:underline" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'var(--g-text-hi)', font: 'inherit', whiteSpace: 'nowrap' }}>
+                className="text-left hover:underline min-h-[44px] lg:min-h-0" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'var(--g-text-hi)', font: 'inherit', whiteSpace: 'nowrap' }}>
                 <span style={{ fontWeight: 600 }}>Wk {wi + 1}</span> <span className="sl-d">{wk.label}</span>
               </button>
               {reviews && hasExport && (
-                <button type="button" onClick={() => onOpenReview?.()} title="Open the week review"
+                <button type="button" onClick={() => onOpenReview?.()} title="Open Week review" className="hover:underline min-h-[44px] lg:min-h-0"
                   style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', fontSize: 12, textAlign: 'left', color: review?.reviewed_at ? 'var(--sl-ok-fg)' : 'var(--g-text-mid)' }}>
                   {review?.reviewed_at ? 'Reviewed' : 'Not yet reviewed'}
                 </button>
@@ -214,10 +205,10 @@ export default function MonthGrid({
               const sel = selectedDay === d.isoKey;
               const ring = sel ? '0 0 0 2px var(--accent-2)' : d.isToday ? '0 0 0 2px var(--accent-text)' : undefined;
               return (
-                <button key={d.isoKey} type="button" onClick={() => onToggleDay(d.isoKey)} aria-pressed={sel}
+                <button key={d.isoKey} type="button" data-day={d.isoKey} onClick={() => onToggleDay(d.isoKey)} aria-pressed={sel}
                   aria-label={`${d.dayName} ${d.dayNum} ${d.monthStr}: ${d.amS} urgent slots in the morning, ${d.pmS} in the afternoon. Open the day.`}
                   className="sl-in text-left flex flex-col p-[5px] lg:px-2 lg:py-[7px]"
-                  style={{ gap: 6, cursor: 'pointer', boxShadow: ring, background: sel ? 'var(--accent-soft)' : undefined, opacity: d.isPast ? 0.5 : 1, color: 'var(--g-text-hi)', font: 'inherit' }}>
+                  style={{ gap: 6, cursor: 'pointer', boxShadow: ring, background: sel ? 'var(--accent-soft)' : undefined, opacity: d.isPast ? 0.55 : 1, color: 'var(--g-text-hi)', font: 'inherit' }}>
                   <span className="flex items-center justify-between flex-wrap" style={{ gap: '2px 4px' }}>
                     <span style={{ fontWeight: 600, color: d.isToday ? 'var(--accent-text)' : undefined, whiteSpace: 'nowrap' }}>
                       {d.dayNum}{d.isToday && <span style={{ fontSize: 11, fontWeight: 500 }}> today</span>}
@@ -254,8 +245,22 @@ export default function MonthGrid({
         ))}
         <span className="sl-r" style={{ gap: 6 }}><span style={{ width: 12, height: 12, borderRadius: 3, border: '1.5px dashed var(--sl-btn-bd)', boxSizing: 'border-box' }} />No sessions on EMIS yet</span>
         <span className="sl-r" style={{ gap: 6 }}><span className="sl-tile sl-none" style={{ width: 12, height: 12, borderRadius: 3 }} />No target set</span>
-        <span className="sl-d">Chip top right is predicted demand; {'\u2191'} means above a typical day, {'\u2191\u2191'} well above, {'\u2193'} quieter. A short tile also shows how many slots it is under.</span>
+        <span className="sl-d">The chip top right is predicted demand: {'\u2191'} above a typical day, {'\u2191\u2191'} well above, {'\u2193'} quieter. A short tile also shows how many slots it is under.</span>
       </div>
+      {showStaffing && sites.length > 0 && (
+        <div className="sl-r" style={{ flexWrap: 'wrap', gap: '6px 14px', fontSize: 12, paddingTop: 6 }}>
+          <span className="sl-d">Site staffing, clinicians with routine slots in the thinnest session against the minimum:</span>
+          {sites.map((st) => (
+            <span key={st.name} className="sl-r" style={{ gap: 6 }}>
+              <span aria-hidden="true" style={{ width: 3, height: 12, borderRadius: 2, background: st.colour || 'var(--g-text-mid)' }} />
+              <b style={{ fontWeight: 600 }}>{(st.name || '?').trim().charAt(0).toUpperCase()}</b> {st.name}
+            </span>
+          ))}
+          <span className="sl-r" style={{ gap: 6 }}><span style={{ padding: '0 5px', borderRadius: 4, background: 'var(--sl-short-soft)', color: 'var(--sl-short-fg)', fontWeight: 700 }}>1/2</span>Below the minimum</span>
+          <span className="sl-r" style={{ gap: 6 }}><span style={{ color: 'var(--sl-tight-fg)', fontWeight: 500 }}>1/1</span>Exactly on it</span>
+          <span className="sl-d">Open a day for the names.</span>
+        </div>
+      )}
     </div>
   );
 }

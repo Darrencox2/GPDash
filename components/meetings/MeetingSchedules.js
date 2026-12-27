@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import { createClient } from '@/utils/supabase/client';
-import { useToast, Skeleton } from '@/components/ui';
+import { useToast, Skeleton, confirmDialog } from '@/components/ui';
 import { Panel } from '@/components/ui/slate';
 import { MEETING_TYPES, typeLabel, field, Label, ErrorNote, Empty } from './kit';
 import { fmtShort } from './overview';
@@ -18,6 +18,7 @@ export default function MeetingSchedules({ data, onChanged }) {
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [note, setNote] = useState(''); // something worth saying that is not an error
 
   const load = useCallback(async () => {
     if (!practiceId) return;
@@ -29,8 +30,9 @@ export default function MeetingSchedules({ data, onChanged }) {
         .order('created_at', { ascending: true });
       if (err) throw err;
       setSchedules(rows || []);
+      setError('');
     } catch (e) {
-      setError(e?.message || 'Could not load schedules');
+      setError(`Schedules could not be loaded: ${e?.message || 'the request failed'}`);
       setSchedules([]);
     }
   }, [practiceId, supabase]);
@@ -40,7 +42,7 @@ export default function MeetingSchedules({ data, onChanged }) {
   // Generate the next N occurrences for a schedule, skipping dates that already
   // exist (idempotent). Inserts empty scheduled meetings ready for agendas.
   const generate = async (schedule, count = 12) => {
-    setBusyId(schedule.id); setError('');
+    setBusyId(schedule.id); setError(''); setNote('');
     try {
       const { data: existing, error: exErr } = await supabase
         .from('meetings')
@@ -51,7 +53,7 @@ export default function MeetingSchedules({ data, onChanged }) {
       const have = (existing || []).map((r) => r.meeting_date);
       const toCreate = missingOccurrences(schedule, have, count);
       if (toCreate.length === 0) {
-        setError('All upcoming dates for this schedule already exist.');
+        setNote(`Every date for "${schedule.title}" in the next ${count} occurrences is already in the list of meetings. Nothing was added.`);
         setBusyId(null);
         return;
       }
@@ -71,20 +73,29 @@ export default function MeetingSchedules({ data, onChanged }) {
       toast(`${rows.length} meeting${rows.length === 1 ? '' : 's'} added to the calendar`, 'success');
       if (onChanged) onChanged();
     } catch (e) {
-      setError(e?.message || 'Could not generate meetings');
+      setError(`The meetings could not be created: ${e?.message || 'the request failed'}`);
       setBusyId(null);
     }
   };
 
   const removeSchedule = async (id) => {
-    setBusyId(id);
+    const s = (schedules || []).find((x) => x.id === id);
+    const ok = await confirmDialog({
+      title: 'Delete this schedule?',
+      message: `"${s?.title || 'This schedule'}" will stop generating dates. Meetings already created from it are kept, with their agendas and minutes. This cannot be undone.`,
+      confirmLabel: 'Delete schedule',
+      danger: true,
+    });
+    if (!ok) return;
+    setBusyId(id); setNote('');
     try {
       // Deleting a schedule keeps its past meetings (schedule_id -> null).
       const { error } = await supabase.from('meeting_schedules').delete().eq('id', id);
       if (error) throw error;
+      toast('Schedule deleted', 'success');
       load();
       setBusyId(null);
-    } catch (e) { setError(e?.message || 'Could not delete schedule'); setBusyId(null); }
+    } catch (e) { setError(`The schedule could not be deleted: ${e?.message || 'the request failed'}`); setBusyId(null); }
   };
 
   return (
@@ -100,14 +111,15 @@ export default function MeetingSchedules({ data, onChanged }) {
 
       <Panel
         title="Schedules"
-        sub="Define a recurring meeting once and generate its dates ahead of time."
+        sub="Set up a recurring meeting once, then generate its next 12 dates"
         right={!creating && <button type="button" className="sl-btn sl-btn-sm" onClick={() => setCreating(true)}>New schedule</button>}
       >
         <div style={{ padding: '6px 20px 10px' }}>
           <ErrorNote style={{ margin: '8px 0' }}>{error}</ErrorNote>
+          {note && <p role="status" className="sl-in sl-d" style={{ margin: '8px 0', padding: '10px 14px', fontSize: 13, color: 'var(--g-text-soft)' }}>{note}</p>}
           {schedules === null && <div className="flex flex-col gap-2.5" style={{ padding: '8px 0' }} aria-label="Loading">{[0, 1].map((i) => <Skeleton key={i} variant="card" style={{ height: 52 }} />)}</div>}
           {schedules && schedules.length === 0 && !creating && (
-            <Empty title="No recurring schedules yet">Create one to auto-generate meeting dates.</Empty>
+            <Empty title={error ? 'Nothing to show' : 'No schedules yet'}>{error ? 'The reason is shown above.' : 'Choose New schedule to set up a weekly, fortnightly or monthly meeting and generate its dates.'}</Empty>
           )}
           {schedules && schedules.map((s, i) => {
             const next = generateOccurrences(s, 1)[0];
@@ -120,10 +132,10 @@ export default function MeetingSchedules({ data, onChanged }) {
                   </span>
                 </div>
                 <div className="flex gap-2 flex-wrap">
-                  <button type="button" className="sl-btn sl-btn-primary" onClick={() => generate(s, 12)} disabled={busyId === s.id}>
+                  <button type="button" className="sl-btn sl-btn-sm" onClick={() => generate(s, 12)} disabled={busyId === s.id} aria-label={`Generate dates for ${s.title}`} title="Adds the next 12 dates as meetings, skipping any that already exist">
                     {busyId === s.id ? 'Working…' : 'Generate dates'}
                   </button>
-                  <button type="button" className="sl-btn" onClick={() => removeSchedule(s.id)} disabled={busyId === s.id} style={{ color: 'var(--sl-short-fg)' }}>Delete</button>
+                  <button type="button" className="sl-btn sl-btn-sm" onClick={() => removeSchedule(s.id)} disabled={busyId === s.id} aria-label={`Delete the schedule ${s.title}`} style={{ color: 'var(--sl-short-fg)' }}>Delete</button>
                 </div>
               </div>
             );
@@ -145,9 +157,12 @@ function ScheduleForm({ practiceId, userId, onCancel, onCreated }) {
   const [time, setTime] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const id = useId();
 
-  const submit = async () => {
-    if (!title.trim()) { setErr('Give the schedule a title'); return; }
+  const submit = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    if (!title.trim()) { setErr('Give the schedule a title.'); return; }
     setBusy(true); setErr('');
     try {
       const row = {
@@ -165,78 +180,78 @@ function ScheduleForm({ practiceId, userId, onCancel, onCreated }) {
       const { error } = await supabase.from('meeting_schedules').insert(row);
       if (error) throw error;
       onCreated();
-    } catch (e) { setErr(e?.message || 'Could not create schedule'); setBusy(false); }
+    } catch (e2) { setErr(`The schedule could not be created: ${e2?.message || 'the request failed'}`); setBusy(false); }
   };
 
   const half = { flex: '1 1 160px' };
   return (
-    <Panel title="New recurring schedule">
-      <div style={{ padding: '14px 20px 18px' }}>
+    <Panel title="New schedule">
+      <form onSubmit={submit} noValidate style={{ padding: '14px 20px 18px' }}>
         <ErrorNote style={{ marginBottom: 12 }}>{err}</ErrorNote>
         <div className="flex flex-col gap-3">
           <div>
-            <Label>Title</Label>
-            <input style={field} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Weekly partners meeting" autoFocus />
+            <Label htmlFor={`${id}-title`}>Title</Label>
+            <input id={`${id}-title`} style={field} value={title} onChange={(e) => { setTitle(e.target.value); setErr(''); }} aria-invalid={!!err && !title.trim()} placeholder="For example: Weekly partners meeting" autoFocus />
           </div>
           <div className="flex gap-3 flex-wrap">
             <div style={half}>
-              <Label>Type</Label>
-              <select style={{ ...field, cursor: 'pointer' }} value={type} onChange={(e) => setType(e.target.value)}>
+              <Label htmlFor={`${id}-type`}>Type</Label>
+              <select id={`${id}-type`} style={{ ...field, cursor: 'pointer' }} value={type} onChange={(e) => setType(e.target.value)}>
                 {MEETING_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
               </select>
             </div>
             <div style={half}>
-              <Label>Cadence</Label>
-              <select style={{ ...field, cursor: 'pointer' }} value={cadence} onChange={(e) => setCadence(e.target.value)}>
-                <option value="weekly">Weekly</option>
-                <option value="fortnightly">Fortnightly</option>
-                <option value="monthly">Monthly (date)</option>
-                <option value="monthly_nth">Monthly (e.g. 2nd Wednesday)</option>
+              <Label htmlFor={`${id}-cadence`}>How often</Label>
+              <select id={`${id}-cadence`} style={{ ...field, cursor: 'pointer' }} value={cadence} onChange={(e) => setCadence(e.target.value)}>
+                <option value="weekly">Every week</option>
+                <option value="fortnightly">Every two weeks</option>
+                <option value="monthly">Every month, on a date</option>
+                <option value="monthly_nth">Every month, on a weekday (such as the 2nd Wednesday)</option>
               </select>
             </div>
           </div>
           <div className="flex gap-3 flex-wrap">
             {cadence === 'monthly' ? (
               <div style={half}>
-                <Label>Day of month</Label>
-                <select style={{ ...field, cursor: 'pointer' }} value={dom} onChange={(e) => setDom(Number(e.target.value))}>
+                <Label htmlFor={`${id}-dom`}>Day of the month</Label>
+                <select id={`${id}-dom`} style={{ ...field, cursor: 'pointer' }} value={dom} onChange={(e) => setDom(Number(e.target.value))}>
                   {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}</option>)}
                 </select>
               </div>
             ) : cadence === 'monthly_nth' ? (
               <>
                 <div style={{ flex: '1 1 130px' }}>
-                  <Label>Which week</Label>
-                  <select style={{ ...field, cursor: 'pointer' }} value={week} onChange={(e) => setWeek(Number(e.target.value))}>
+                  <Label htmlFor={`${id}-week`}>Which week</Label>
+                  <select id={`${id}-week`} style={{ ...field, cursor: 'pointer' }} value={week} onChange={(e) => setWeek(Number(e.target.value))}>
                     {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{NTH_LABELS[n].charAt(0).toUpperCase() + NTH_LABELS[n].slice(1)}</option>)}
                   </select>
                 </div>
                 <div style={{ flex: '1 1 130px' }}>
-                  <Label>Day of week</Label>
-                  <select style={{ ...field, cursor: 'pointer' }} value={dow} onChange={(e) => setDow(Number(e.target.value))}>
+                  <Label htmlFor={`${id}-dow`}>Day of the week</Label>
+                  <select id={`${id}-dow`} style={{ ...field, cursor: 'pointer' }} value={dow} onChange={(e) => setDow(Number(e.target.value))}>
                     {DOW_LABELS.map((d, i) => <option key={i} value={i}>{d}</option>)}
                   </select>
                 </div>
               </>
             ) : (
               <div style={half}>
-                <Label>Day of week</Label>
-                <select style={{ ...field, cursor: 'pointer' }} value={dow} onChange={(e) => setDow(Number(e.target.value))}>
+                <Label htmlFor={`${id}-dow`}>Day of the week</Label>
+                <select id={`${id}-dow`} style={{ ...field, cursor: 'pointer' }} value={dow} onChange={(e) => setDow(Number(e.target.value))}>
                   {DOW_LABELS.map((d, i) => <option key={i} value={i}>{d}</option>)}
                 </select>
               </div>
             )}
             <div style={half}>
-              <Label>Start time (optional)</Label>
-              <input style={field} type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+              <Label htmlFor={`${id}-time`}>Start time (optional)</Label>
+              <input id={`${id}-time`} style={field} type="time" value={time} onChange={(e) => setTime(e.target.value)} />
             </div>
           </div>
         </div>
         <div className="flex gap-2.5 mt-4 justify-end flex-wrap">
           <button type="button" className="sl-btn" onClick={onCancel} disabled={busy}>Cancel</button>
-          <button type="button" className="sl-btn sl-btn-primary" onClick={submit} disabled={busy}>{busy ? 'Creating…' : 'Create schedule'}</button>
+          <button type="submit" className="sl-btn sl-btn-primary" disabled={busy}>{busy ? 'Creating…' : 'Create schedule'}</button>
         </div>
-      </div>
+      </form>
     </Panel>
   );
 }

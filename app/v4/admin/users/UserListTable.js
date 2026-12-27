@@ -16,6 +16,8 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { StatTile, Stats, TableScroll } from '../_ui';
+import { Card, NotSet, fmtDate, plural } from '@/app/_lib/public-ui';
 
 const DAY_MS = 86400000;
 
@@ -31,13 +33,13 @@ function isActive30d(u) {
 
 const FILTERS = [
   { id: 'all',     label: 'All',                test: () => true },
-  { id: 'active',  label: 'Active (30d)',       test: isActive30d },
+  { id: 'active',  label: 'Active in 30 days',  test: isActive30d },
   { id: 'dormant', label: 'Dormant',            test: u => u.last_sign_in_at && !isActive30d(u) },
   { id: 'never',   label: 'Never signed in',    test: u => !u.last_sign_in_at },
   { id: 'unconfirmed', label: 'Email unconfirmed', test: u => !u.email_confirmed_at },
   { id: 'admins',  label: 'Platform admins',    test: u => u.is_platform_admin },
   { id: 'suspended', label: 'Suspended',        test: u => u.is_suspended },
-  { id: 'orphans', label: 'Orphans',            test: isOrphan },
+  { id: 'orphans', label: 'No practice',        test: isOrphan },
 ];
 
 // Sortable columns. Each maps a row → comparable key. Nulls sort last
@@ -52,7 +54,7 @@ const COLS = {
   last:       { label: 'Last sign-in',  get: u => u.last_sign_in_at ? new Date(u.last_sign_in_at).getTime() : null, align: 'left' },
 };
 
-export default function UserListTable({ users }) {
+export default function UserListTable({ users, search = '' }) {
   const [filter, setFilter] = useState('all');
   const [sortKey, setSortKey] = useState('created');
   const [sortDir, setSortDir] = useState('desc');
@@ -97,72 +99,70 @@ export default function UserListTable({ users }) {
     else { setSortKey(key); setSortDir('desc'); }
   };
 
+  const filterLabel = FILTERS.find(f => f.id === filter)?.label || 'All';
+
   return (
-    <div>
-      {/* Stats row */}
-      <div className="flex gap-3.5 flex-wrap mt-[18px] mb-[18px]">
-        <Stat label="Total"           value={stats.total} />
-        <Stat label="Active (30d)"    value={stats.active} colour="var(--c-green-2)" />
-        <Stat label="Never signed in" value={stats.never} colour="var(--g-text-mid)" />
-        <Stat label="Email unconfirmed" value={stats.unconfirmed} colour="var(--c-amber-2)" />
-        <Stat label="Platform admins" value={stats.admins} colour="var(--c-cyan)" />
-        <Stat label="Suspended"       value={stats.suspended} colour="var(--c-amber-2)" />
-        <Stat label="Orphans"         value={stats.orphans} colour="var(--c-amber-2)" tooltip="Users with no practice memberships who aren't platform admins — they signed up but never finished onboarding (or were removed from every practice)." />
-      </div>
+    <>
+      <Stats min={140}>
+        <StatTile label="Users" value={stats.total} sub={search ? 'Matching the search' : null} />
+        <StatTile label="Active in 30 days" value={stats.active} tone="ok" />
+        <StatTile label="Never signed in" value={stats.never} />
+        <StatTile label="Email unconfirmed" value={stats.unconfirmed} tone={stats.unconfirmed ? 'tight' : null} />
+        <StatTile label="Platform admins" value={stats.admins} tone="over" />
+        <StatTile label="Suspended" value={stats.suspended} tone={stats.suspended ? 'tight' : null} />
+        <StatTile label="No practice" value={stats.orphans} tone={stats.orphans ? 'tight' : null} />
+      </Stats>
 
-      {/* Filter chips */}
-      <div className="flex gap-1.5 flex-wrap mb-3.5">
-        {FILTERS.map(f => (
-          <button
-            key={f.id}
-            onClick={() => setFilter(f.id)}
-            style={{
-              padding: '6px 14px',
-              fontSize: 13,
-              fontWeight: 500,
-              color: filter === f.id ? 'var(--g-text-max)' : 'var(--g-text-soft)',
-              background: filter === f.id ? 'rgba(34,211,238,0.18)' : 'rgba(255,255,255,0.04)',
-              border: filter === f.id ? '1px solid rgba(34,211,238,0.4)' : '1px solid rgba(255,255,255,0.08)',
-              borderRadius: 'var(--r-pill)',
-              cursor: 'pointer',
-            }}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Table */}
-      <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-lg)', overflow: 'hidden' }}>
-        <table className="w-full border-collapse text-body">
-          <thead>
-            <tr style={{ background: 'rgba(255,255,255,0.04)', textAlign: 'left' }}>
-              <SortableTh col="email"     label="Email"        sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} />
-              <SortableTh col="name"      label="Name"         sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} />
-              <SortableTh col="role"      label="Role"         sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} />
-              <SortableTh col="practices" label="Practices"    sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} align="right" />
-              <SortableTh col="created"   label="Created"      sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} />
-              <SortableTh col="last"      label="Last sign-in" sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} />
-              <th style={th}></th>
-            </tr>
-          </thead>
-          <tbody>
-            {visible.length === 0 && (
-              <tr><td colSpan={7} style={{ ...td, textAlign: 'center', padding: 36, color: 'var(--g-text-mid)' }}>
-                No users match this filter.
-              </td></tr>
-            )}
-            {visible.map(u => (
-              <UserRow key={u.id} user={u} />
+      <Card
+        title={search ? `Users matching “${search}”` : 'All users'}
+        sub={visible.length === users.length ? plural(users.length, 'user') : `${visible.length} of ${plural(users.length, 'user')}`}
+        pad={false}
+      >
+        <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--sl-line)' }}>
+          <div role="group" aria-label="Show" className="sl-seg">
+            {FILTERS.map(f => (
+              <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)} style={{ padding: '0 12px', fontSize: 13 }}>
+                {f.label}
+              </button>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </div>
+          {filter === 'orphans' && (
+            <p className="sl-d" style={{ fontSize: 13, margin: '8px 0 0', lineHeight: 1.45 }}>
+              People who belong to no practice and are not platform admins: they signed up but never joined or set up a practice, or were removed from every one.
+            </p>
+          )}
+        </div>
 
-      <div className="mt-3 text-meta text-slate-400 text-right">
-        Showing {visible.length} of {users.length} users
-      </div>
-    </div>
+        {visible.length === 0 ? (
+          <p className="sl-d" role="status" style={{ padding: '28px 20px', margin: 0, textAlign: 'center' }}>
+            {users.length === 0
+              ? (search ? `No user matches “${search}”. Check the spelling, or clear the search.` : 'There are no users yet.')
+              : `No users under “${filterLabel}”.`}
+          </p>
+        ) : (
+          <TableScroll label="Users">
+            <table className="sl-table" style={{ minWidth: 820 }}>
+              <thead>
+                <tr>
+                  <SortableTh col="email"     label="Email"        sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} />
+                  <SortableTh col="name"      label="Name"         sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} />
+                  <SortableTh col="role"      label="Status"       sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} />
+                  <SortableTh col="practices" label="Practices"    sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} align="right" />
+                  <SortableTh col="created"   label="Created"      sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} />
+                  <SortableTh col="last"      label="Last sign-in" sortKey={sortKey} sortDir={sortDir} onClick={toggleSort} />
+                  <th scope="col"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map(u => (
+                  <UserRow key={u.id} user={u} />
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
+        )}
+      </Card>
+    </>
   );
 }
 
@@ -170,101 +170,55 @@ function UserRow({ user: u }) {
   const orphan = isOrphan(u);
   const suspended = !!u.is_suspended;
   return (
-    <tr style={{
-      borderTop: '1px solid rgba(255,255,255,0.04)',
-      // Subtle tint on rows that need attention. Suspended takes
-      // precedence over orphan because it's a stronger signal.
-      background: suspended ? 'rgba(245,158,11,0.06)'
-        : orphan ? 'rgba(251,191,36,0.04)'
-        : undefined,
-      opacity: suspended ? 0.85 : 1,
-    }}>
-      <td style={{ ...td, color: 'var(--g-text-hi)' }}>
-        {u.email}
-        {!u.email_confirmed_at && (
-          <span style={{ marginLeft: 8, fontSize: 11, padding: '2px 8px', background: 'rgba(245,158,11,0.15)', color: 'var(--c-amber)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: 'var(--r-pill)' }}>
-            unconfirmed
-          </span>
-        )}
-      </td>
-      <td style={{ ...td, color: 'var(--g-text-soft)' }}>{u.name || '—'}</td>
-      <td style={td}>
+    <tr>
+      <th scope="row" style={{ color: 'var(--g-text-max)', fontWeight: 500 }}>
+        <span style={{ overflowWrap: 'anywhere' }}>{u.email}</span>
+        {!u.email_confirmed_at && <span className="sl-chip sl-chip-tight" style={{ marginLeft: 8 }}>Unconfirmed</span>}
+      </th>
+      <td className="sl-d">{u.name || <NotSet>None</NotSet>}</td>
+      <td>
+        {/* Suspended takes precedence: it is the stronger signal. */}
         {suspended ? (
-          <span style={{ fontSize: 12, padding: '3px 10px', background: 'rgba(245,158,11,0.18)', color: 'var(--c-amber-2)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: 'var(--r-pill)', fontWeight: 600 }}>Suspended</span>
+          <span className="sl-chip sl-chip-short">Suspended</span>
         ) : u.is_platform_admin ? (
-          <span style={{ fontSize: 12, padding: '3px 10px', background: 'rgba(34,211,238,0.15)', color: 'var(--c-cyan)', border: '1px solid rgba(34,211,238,0.3)', borderRadius: 'var(--r-pill)', fontWeight: 600 }}>Platform admin</span>
+          <span className="sl-chip sl-chip-over">Platform admin</span>
         ) : orphan ? (
-          <span style={{ fontSize: 12, padding: '3px 10px', background: 'rgba(251,191,36,0.12)', color: 'var(--c-amber)', border: '1px solid rgba(251,191,36,0.25)', borderRadius: 'var(--r-pill)' }} title="No practice memberships — never finished onboarding">Orphan</span>
+          <span className="sl-chip sl-chip-tight" title="Belongs to no practice">No practice</span>
         ) : (
-          <span className="text-slate-400 text-body-sm">—</span>
+          <span className="sl-d">Member</span>
         )}
       </td>
-      <td style={{ ...td, textAlign: 'right', color: 'var(--g-text-hi)' }}>{u.membership_count}</td>
-      <td style={{ ...td, color: 'var(--g-text-mid)', fontSize: 13 }}>
-        {new Date(u.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-      </td>
-      <td style={{ ...td, color: 'var(--g-text-mid)', fontSize: 13 }}>
-        {u.last_sign_in_at ? new Date(u.last_sign_in_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'never'}
-      </td>
-      <td style={{ ...td, textAlign: 'right' }}>
-        <Link href={`/v4/admin/users/${u.id}`} style={{
-          padding: '6px 12px',
-          fontSize: 13,
-          fontWeight: 600,
-          color: 'var(--g-text-max)',
-          background: '#0891b2',
-          border: '1px solid #0891b2',
-          borderRadius: 'var(--r-sm)',
-          textDecoration: 'none',
-          whiteSpace: 'nowrap',
-          display: 'inline-block',
-        }}>Open →</Link>
+      <td style={{ textAlign: 'right' }}>{u.membership_count}</td>
+      <td className="sl-d" style={{ whiteSpace: 'nowrap' }}>{fmtDate(u.created_at)}</td>
+      <td className="sl-d" style={{ whiteSpace: 'nowrap' }}>{u.last_sign_in_at ? fmtDate(u.last_sign_in_at) : 'Never'}</td>
+      <td style={{ textAlign: 'right', paddingRight: 0 }}>
+        <Link href={`/v4/admin/users/${u.id}`} className="sl-btn sl-btn-sm" aria-label={`Open ${u.email}`}>Open</Link>
       </td>
     </tr>
   );
 }
 
-function Stat({ label, value, colour, tooltip }) {
-  return (
-    <div
-      title={tooltip}
-      style={{
-        flex: '0 1 auto',
-        minWidth: 130,
-        background: 'rgba(255,255,255,0.03)',
-        border: '1px solid rgba(255,255,255,0.08)',
-        borderRadius: 'var(--r-md)',
-        padding: '12px 16px',
-        cursor: tooltip ? 'help' : 'default',
-      }}
-    >
-      <div style={{ fontSize: 11, color: 'var(--g-text-mid)', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4, fontWeight: 600 }}>{label}</div>
-      <div style={{ fontSize: 24, fontWeight: 600, color: colour || 'var(--g-text-hi)', fontFamily: "var(--font-heading)", lineHeight: 1 }}>{value}</div>
-    </div>
-  );
-}
-
+// A column heading that sorts. The control is a real button, so it works
+// from the keyboard, and the heading says which way it is sorted.
 function SortableTh({ col, label, sortKey, sortDir, onClick, align }) {
   const active = sortKey === col;
   return (
-    <th
-      onClick={() => onClick(col)}
-      style={{
-        ...th,
-        textAlign: align || 'left',
-        cursor: 'pointer',
-        userSelect: 'none',
-        color: active ? 'var(--g-text-hi)' : 'var(--g-text-mid)',
-      }}
-    >
-      {label}
-      <span style={{ marginLeft: 6, fontSize:11, color: active ? 'var(--c-cyan-3)' : 'var(--meta)' }}>
-        {active ? (sortDir === 'asc' ? '▲' : '▼') : '◇'}
-      </span>
+    <th scope="col" aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined} style={{ textAlign: align || 'left' }}>
+      <button
+        type="button"
+        onClick={() => onClick(col)}
+        title={active ? `Sorted ${sortDir === 'asc' ? 'ascending' : 'descending'}. Press to reverse.` : `Sort by ${label.toLowerCase()}`}
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 44, padding: 0, whiteSpace: 'nowrap', background: 'none', border: 0, cursor: 'pointer',
+          font: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit',
+          color: active ? 'var(--g-text-max)' : 'var(--g-text-mid)', fontWeight: active ? 700 : 500,
+        }}
+      >
+        {label}
+        <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" style={{ opacity: active ? 1 : 0.35, transform: active && sortDir === 'asc' ? 'rotate(180deg)' : undefined }}>
+          <path d="M1 3l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
     </th>
   );
 }
-
-const th = { padding: '12px 16px', fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.6, color: 'var(--g-text-mid)' };
-const td = { padding: '12px 16px', fontSize: 14 };
-

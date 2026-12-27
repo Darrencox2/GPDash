@@ -8,6 +8,8 @@ import { useState } from 'react';
 import { confirmDialog } from '@/components/ui';
 import { createClient } from '@/utils/supabase/client';
 import { getSiteUrl } from '@/lib/site-url';
+import { Notice } from '@/app/_lib/public-ui';
+import { LinkToCopy } from './GenerateLinkButton';
 
 export default function PasswordResetButton({ email }) {
   const supabase = createClient();
@@ -29,13 +31,13 @@ export default function PasswordResetButton({ email }) {
       });
       const json = await res.json();
       if (!res.ok || !json.link) {
-        setStatus({ kind: 'error', message: json.error || 'Could not generate link' });
+        setStatus({ kind: 'error', message: json.error ? `The link could not be generated: ${json.error}` : `The link could not be generated (the server answered ${res.status}).` });
       } else {
         setLink(json.link);
-        setStatus({ kind: 'success', message: 'Recovery link generated — copy it and send it to the user however you like. It works once and expires after an hour.' });
+        setStatus({ kind: 'success', message: 'Reset link generated. It works once and expires after an hour.' });
       }
     } catch (e) {
-      setStatus({ kind: 'error', message: e?.message || 'Could not generate link' });
+      setStatus({ kind: 'error', message: `The link could not be generated: ${e?.message || 'the server could not be reached'}.` });
     } finally {
       setBusy(false);
     }
@@ -47,7 +49,7 @@ export default function PasswordResetButton({ email }) {
   };
 
   const send = async () => {
-    if (!(await confirmDialog({ message: `Send a password reset email to ${email}?\n\nThey'll receive a link to set a new password.`, danger: false }))) return;
+    if (!(await confirmDialog({ title: 'Send a password reset email?', message: `${email} will be emailed a code and a link for setting a new password.`, confirmLabel: 'Send email', danger: false }))) return;
     setBusy(true);
     setStatus({ kind: 'idle', message: '' });
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
@@ -55,7 +57,7 @@ export default function PasswordResetButton({ email }) {
     });
     setBusy(false);
     if (error) {
-      setStatus({ kind: 'error', message: error.message });
+      setStatus({ kind: 'error', message: `The reset email could not be sent: ${error.message}` });
     } else {
       setStatus({ kind: 'success', message: `Reset email sent to ${email}.` });
     }
@@ -63,67 +65,28 @@ export default function PasswordResetButton({ email }) {
 
   return (
     <div>
-      <button
-        onClick={send}
-        disabled={busy}
-        style={{
-          padding: '8px 14px',
-          background: '#0891b2',
-          color: 'var(--g-text-max)',
-          border: 'none',
-          borderRadius: 'var(--r-md)',
-          fontSize: 13,
-          fontWeight: 500,
-          cursor: busy ? 'wait' : 'pointer',
-          opacity: busy ? 0.6 : 1,
-        }}>
-        {busy ? 'Sending…' : 'Send password reset email'}
-      </button>
-      <button
-        onClick={generateLink}
-        disabled={busy}
-        style={{
-          marginLeft: 8,
-          padding: '8px 14px',
-          background: 'var(--g-tile)',
-          color: 'var(--g-text-hi)',
-          border: '1px solid var(--g-border-2)',
-          borderRadius: 'var(--r-md)',
-          fontSize: 13,
-          fontWeight: 500,
-          cursor: busy ? 'wait' : 'pointer',
-          opacity: busy ? 0.6 : 1,
-        }}>
-        Generate link instead
-      </button>
+      <p className="sl-d" style={{ fontSize: 14, lineHeight: 1.55, margin: '0 0 14px', maxWidth: '70ch' }}>
+        Emails a reset code and link to <strong style={{ color: 'var(--g-text-hi)' }}>{email}</strong>, exactly as if they had asked for
+        one on the sign-in page. Email to NHS mailboxes can be held or delayed; if it does not
+        arrive, generate a link instead and pass it on yourself.
+      </p>
+      <div className="sl-r" style={{ flexWrap: 'wrap' }}>
+        <button type="button" onClick={send} disabled={busy} aria-busy={busy || undefined} className="sl-btn">
+          {busy ? 'Working…' : 'Send password reset email'}
+        </button>
+        <button type="button" onClick={generateLink} disabled={busy} className="sl-btn">
+          Generate a reset link instead
+        </button>
+      </div>
       {status.message && (
-        <div style={{
-          marginTop: 10,
-          padding: 10,
-          fontSize: 12,
-          borderRadius: 'var(--r-sm)',
-          background: status.kind === 'error' ? 'rgba(239,68,68,0.12)' : 'rgba(16,185,129,0.12)',
-          color: status.kind === 'error' ? 'var(--c-red)' : 'var(--c-mint)',
-          border: `1px solid ${status.kind === 'error' ? 'rgba(239,68,68,0.3)' : 'rgba(16,185,129,0.3)'}`,
-        }}>{status.message}</div>
+        <Notice tone={status.kind === 'error' ? 'short' : 'ok'} style={{ marginTop: 12 }}>{status.message}</Notice>
       )}
       {link && (
-        <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'stretch' }}>
-          <input
-            readOnly
-            value={link}
-            onFocus={(e) => e.target.select()}
-            style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '8px 10px', background: 'var(--g-field)', color: 'var(--g-text-hi)', border: '1px solid var(--g-line)', borderRadius: 'var(--r-sm)', fontFamily: "var(--font-mono)" }}
-          />
-          <button onClick={copyLink} style={{ padding: '8px 14px', background: '#059669', color: '#fff', border: 'none', borderRadius: 'var(--r-sm)', fontSize: 13, fontWeight: 500, cursor: 'pointer', flexShrink: 0 }}>
-            {copied ? '✓ Copied' : 'Copy'}
-          </button>
-        </div>
+        <LinkToCopy
+          id="recovery-link" link={link} copied={copied} onCopy={copyLink}
+          label={<>Send this link to <strong style={{ color: 'var(--g-text-max)' }}>{email}</strong>. It opens the page where they set a new password.</>}
+        />
       )}
-      <p className="text-slate-400 text-caption mt-2 leading-normal">
-        Sends a Supabase recovery email to <strong className="text-slate-400">{email}</strong>.
-        The link redirects them to {getSiteUrl()}/v4/reset-password/update where they can set a new password.
-      </p>
     </div>
   );
 }

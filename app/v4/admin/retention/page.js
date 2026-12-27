@@ -19,23 +19,25 @@
 import { cookies } from 'next/headers';
 import { createClient } from '@/utils/supabase/server';
 import { requireAdmin } from '@/lib/admin-guard';
-import AdminNav from '../AdminNav';
+import { AdminShell, TableScroll, mono } from '../_ui';
+import { Card, ConfigError, Notice, NotSet, Row } from '@/app/_lib/public-ui';
 import RetentionControls from './RetentionControls';
 import { retentionSummary } from '@/lib/retention-policy';
 
 export const dynamic = 'force-dynamic';
+export const metadata = { title: 'Retention, platform admin' };
 
 export default async function RetentionAdminPage() {
   const cookieStore = await cookies();
   const supabase = createClient(cookieStore);
-  if (!supabase) return <div className="p-8 text-ink-max">Configuration error.</div>;
+  if (!supabase) return <ConfigError />;
   await requireAdmin(supabase, { returnTo: '/v4/admin/retention' });
 
   const summary = retentionSummary();
 
   // Fetch the most recent retention_cleanup_run audit entry so the
   // page can show "Last run: …" with the headline result.
-  const { data: lastRun } = await supabase
+  const { data: lastRun, error: lastRunError } = await supabase
     .from('platform_audit_events')
     .select('created_at, description, details')
     .eq('action', 'other')
@@ -45,101 +47,63 @@ export default async function RetentionAdminPage() {
     .maybeSingle();
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      background: 'linear-gradient(135deg, #0f172a, #1e293b, #0f172a)',
-      color: 'var(--g-text-hi)',
-      padding: '32px 32px 64px',
-    }}>
-      <div style={{ maxWidth: 1180, margin: '0 auto' }}>
-        <AdminNav active="retention" />
+    <AdminShell
+      active="retention"
+      title="Data retention"
+      sub={(
+        <>
+          How long GPDash keeps each kind of personal data. These periods are the policy: the
+          privacy notice quotes them and the nightly clean-up enforces them. They are set in{' '}
+          <code className="sl-m" style={{ fontSize: 13 }}>lib/retention-policy.js</code>.
+        </>
+      )}
+    >
+      {lastRunError && <Notice tone="short" title="The last run could not be loaded">{lastRunError.message}</Notice>}
 
-        <div className="mb-6">
-          <h1 style={{ fontSize: 28, fontWeight: 600, marginBottom: 6, color: 'var(--g-text-pale)' }}>
-            Data retention
-          </h1>
-          <p style={{ fontSize: 14, color: 'var(--g-text-mid)', maxWidth: 720, lineHeight: 1.6 }}>
-            How long GPDash keeps each category of personal data. Retention
-            windows here are the binding policy — what the privacy notice
-            says and what the scheduled cleanup job enforces. Update by
-            editing <code style={{ background: 'rgba(255,255,255,0.06)', padding: '1px 5px', borderRadius: 'var(--r-sm)', fontSize: 12 }}>lib/retention-policy.js</code>.
-          </p>
-        </div>
+      <Card title="Clean-up schedule" pad="4px 20px">
+        <Row label="Runs">Every night at 03:00 UTC</Row>
+        <Row label="Last run">
+          {lastRun ? (
+            <>
+              {new Date(lastRun.created_at).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} UTC
+              <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>{lastRun.description}</span>
+            </>
+          ) : (
+            <NotSet>{lastRunError ? 'Not known' : 'No runs recorded yet'}</NotSet>
+          )}
+        </Row>
+      </Card>
 
-        {/* Schedule + last run card */}
-        <div style={{
-          background: 'rgba(255,255,255,0.03)',
-          border: '1px solid rgba(255,255,255,0.08)',
-          borderRadius: 'var(--r-lg)',
-          padding: 18,
-          marginBottom: 18,
-        }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
-            <div style={{ fontSize: 12, color: 'var(--g-text-mid)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.6 }}>
-              Schedule
-            </div>
-            <div className="text-body text-slate-300">
-              Daily at <code className="text-cyan-300">03:00 UTC</code> via Vercel Cron — <code className="text-cyan-300">0 3 * * *</code>
-            </div>
-          </div>
-          <div style={{ marginTop: 12, display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
-            <div style={{ fontSize: 12, color: 'var(--g-text-mid)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.6 }}>
-              Last run
-            </div>
-            <div className="text-body text-slate-300">
-              {lastRun ? (
-                <>
-                  <span>{new Date(lastRun.created_at).toLocaleString('en-GB', { timeZone: 'UTC', timeZoneName: 'short' })}</span>
-                  {' · '}
-                  <span className="text-slate-400">{lastRun.description}</span>
-                </>
-              ) : (
-                <span className="text-slate-400">No runs recorded yet</span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Policy table */}
-        <div style={{
-          background: 'rgba(255,255,255,0.03)',
-          border: '1px solid rgba(255,255,255,0.08)',
-          borderRadius: 'var(--r-lg)',
-          padding: 18,
-          marginBottom: 18,
-        }}>
-          <h2 style={{ fontSize: 14, fontWeight: 600, color: 'var(--g-text-pale)', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 12 }}>
-            Retention windows
-          </h2>
-          <table className="w-full border-collapse text-body">
+      <Card title="How long each kind of data is kept" pad={false}>
+        <TableScroll label="Retention periods">
+          <table className="sl-table" style={{ minWidth: 620 }}>
             <thead>
-              <tr style={{ textAlign: 'left', color: 'var(--g-text-mid)', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.6 }}>
-                <th style={{ padding: '6px 10px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>Table</th>
-                <th style={{ padding: '6px 10px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>Description</th>
-                <th style={{ padding: '6px 10px', borderBottom: '1px solid rgba(255,255,255,0.08)', textAlign: 'right' }}>Keep for</th>
+              <tr>
+                <th scope="col">Table</th>
+                <th scope="col">What it holds</th>
+                <th scope="col" style={{ textAlign: 'right', paddingRight: 0 }}>Kept for</th>
               </tr>
             </thead>
             <tbody>
               {summary.map(row => (
                 <tr key={row.name}>
-                  <td style={{ padding: '8px 10px', fontFamily: 'monospace', color: 'var(--c-cyan)' }}>{row.name}</td>
-                  <td className="px-2.5 py-2 text-slate-300">{row.description}</td>
-                  <td style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--g-text-pale)', fontWeight: 500 }}>{row.retentionLabel}</td>
+                  <th scope="row" className="sl-d" style={mono}>{row.name}</th>
+                  <td style={{ lineHeight: 1.45 }}>{row.description}</td>
+                  <td style={{ textAlign: 'right', paddingRight: 0, color: 'var(--g-text-max)', fontWeight: 500, whiteSpace: 'nowrap' }}>{row.retentionLabel}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <div className="text-meta text-slate-400 mt-3.5 leading-body">
-            CSV operational data (huddle_csv_data) is pruned in-band by mergeHuddleData on every
-            upload — 4 months rolling window — and isn&apos;t covered by this cron.
-            Rate-limit counters are TTL&apos;d by Upstash directly (minutes).
-            CSP violation reports live in Vercel logs (30 days, automatic eviction).
-          </div>
-        </div>
+        </TableScroll>
+        <p className="sl-d" style={{ fontSize: 13, lineHeight: 1.55, margin: 0, padding: '12px 20px 16px', borderTop: '1px solid var(--sl-line)', maxWidth: '80ch' }}>
+          Not covered by this clean-up: uploaded appointment reports (<span className="sl-m">huddle_csv_data</span>) are trimmed
+          to a rolling 4 months on every upload; rate-limit counters expire by themselves within minutes;
+          and blocked-request reports sit in the hosting logs, which are cleared after 30 days.
+        </p>
+      </Card>
 
-        {/* Manual run controls — interactive */}
-        <RetentionControls lastRunResults={lastRun?.details?.results || null} />
-      </div>
-    </div>
+      {/* Manual run controls: interactive */}
+      <RetentionControls lastRunResults={lastRun?.details?.results || null} />
+    </AdminShell>
   );
 }

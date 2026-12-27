@@ -28,7 +28,7 @@ export default function FiltersTargets({
   const line = { padding: '6px 0', minHeight: 44, gap: 10 };
   return (
     <div id="capacity-filters" hidden={!open} style={{ padding: '14px 18px', borderBottom: '1px solid var(--sl-line)' }}>
-      <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: 12, alignItems: 'start' }}>
+      <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: 12, alignItems: 'stretch' }}>
         <section className="sl-in" style={block}>
           <h3 className="sl-k" style={{ marginBottom: 4 }}>Slot types counted</h3>
           <div className="sl-row" style={line}>
@@ -45,7 +45,7 @@ export default function FiltersTargets({
         <section className="sl-in" style={block}>
           <h3 className="sl-k" style={{ marginBottom: 4 }}>Targets</h3>
           <div className="sl-row" style={line}>
-            <span style={{ flex: 1 }}>Urgent, per session <span className="sl-d" style={{ fontSize: 13 }}>{hasUrgentTargets ? 'set for each weekday' : 'not set'}</span></span>
+            <span style={{ flex: 1 }}>Urgent <span className="sl-d" style={{ fontSize: 13 }}>{hasUrgentTargets ? 'set per session' : 'not set'}</span></span>
             {canEdit && practiceSlug && <a className="sl-btn sl-btn-sm" href={`/v4/practice/${practiceSlug}?tab=demand`}>{hasUrgentTargets ? 'Change' : 'Set targets'}</a>}
           </div>
           <div className="sl-row" style={line}>
@@ -57,14 +57,14 @@ export default function FiltersTargets({
 
         {sites.length > 0 && (
           <section className="sl-in" style={block}>
-            <h3 className="sl-k" style={{ marginBottom: 4 }}>Site minimums <span style={{ textTransform: 'none', letterSpacing: 0 }}>(clinicians per day)</span></h3>
+            <h3 className="sl-k" style={{ marginBottom: 4 }}>Site minimums <span style={{ textTransform: 'none', letterSpacing: 0 }}>(clinicians)</span></h3>
             {[{ key: '__total', label: 'Whole practice (all sites)' }, ...sites.map((st) => ({ key: st.name, label: st.name, colour: st.colour }))].map((row) => {
               const cur = row.key === '__total' ? (capacityStaffing.totalThreshold ?? '') : (capacityStaffing.thresholds?.[row.key] ?? '');
               return (
                 <label key={row.key} className="sl-row" style={{ padding: '4px 0', gap: 8 }}>
                   {row.key !== '__total' && <span aria-hidden="true" style={{ width: 3, height: 14, borderRadius: 2, flex: 'none', background: row.colour || 'var(--g-text-mid)' }} />}
                   <span className="truncate" style={{ flex: 1, minWidth: 0, fontWeight: row.key === '__total' ? 600 : 400 }}>{row.label}</span>
-                  <select value={String(cur)} disabled={!canEdit}
+                  <select value={String(cur)} disabled={!canEdit} className="min-h-[44px] sm:min-h-[36px]"
                     onChange={(e) => {
                       const v = e.target.value === '' ? undefined : parseInt(e.target.value, 10);
                       if (row.key === '__total') { saveStaffing({ ...capacityStaffing, totalThreshold: v }); return; }
@@ -72,7 +72,7 @@ export default function FiltersTargets({
                       if (v == null) delete thresholds[row.key]; else thresholds[row.key] = v;
                       saveStaffing({ ...capacityStaffing, thresholds });
                     }}
-                    style={{ minHeight: 36, borderRadius: 8, padding: '0 8px', fontSize: 14, background: 'var(--g-field)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-hi)' }}>
+                    style={{ borderRadius: 8, padding: '0 8px', fontSize: 14, background: 'var(--g-field)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-hi)' }}>
                     <option value="">No minimum</option>
                     {Array.from({ length: 15 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
                   </select>
@@ -84,7 +84,7 @@ export default function FiltersTargets({
               {Object.entries(STAFF_GROUP_LABELS).map(([g, label]) => {
                 const on = groups.includes(g);
                 return (
-                  <label key={g} className="sl-r" style={{ gap: 6, minHeight: 32, cursor: canEdit ? 'pointer' : 'default' }}>
+                  <label key={g} className="sl-r min-h-[44px] sm:min-h-[32px]" style={{ gap: 6, cursor: canEdit ? 'pointer' : 'default' }}>
                     <input type="checkbox" checked={on} disabled={!canEdit}
                       onChange={() => {
                         const next = on ? groups.filter((x) => x !== g) : [...groups, g];
@@ -95,7 +95,7 @@ export default function FiltersTargets({
                 );
               })}
             </div>
-            <p className="sl-d" style={{ fontSize: 12, margin: '6px 0 0', lineHeight: 1.45 }}>Judged from roles on the staff register. Counting requires routine slots at the site that day.</p>
+            <p className="sl-d" style={{ fontSize: 12, margin: '6px 0 0', lineHeight: 1.45 }}>Roles come from the staff register. A clinician counts for a site only with routine slots there, and each site is judged on its thinnest session; the whole practice is counted across the day.{!canEdit && ' Only editors can change these.'}</p>
           </section>
         )}
       </div>

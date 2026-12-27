@@ -31,10 +31,13 @@ import { confirmDialog } from '@/components/ui';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
+import { mapAuthError } from '@/lib/friendly-errors';
+import { Card, CodeField, ColumnPage, Notice, PageTitle, Spinner, fmtDate } from '@/app/_lib/public-ui';
+import { useErrorFocus } from '@/app/_lib/useErrorFocus';
 
 export default function SecurityPage() {
   return (
-    <Suspense fallback={<PageShell><div className="text-slate-400">Loading…</div></PageShell>}>
+    <Suspense fallback={<PageShell><LoadingLine /></PageShell>}>
       <SecurityPageInner />
     </Suspense>
   );
@@ -52,6 +55,7 @@ function SecurityPageInner() {
   const [factors, setFactors] = useState([]);
   const [user, setUser] = useState(null);
   const [error, setError] = useState('');
+  const errorRef = useErrorFocus(error);
 
   // Enrollment-in-progress state
   const [enrolling, setEnrolling] = useState(null); // { factorId, qrSvg, secret }
@@ -61,14 +65,14 @@ function SecurityPageInner() {
   const refresh = async () => {
     setError('');
     if (!supabase) {
-      setError('Supabase not configured');
+      setError('Security settings are not available: the site is missing its database settings. Tell the person who runs GPDash.');
       setLoading(false);
       return;
     }
     const { data: { user: u } } = await supabase.auth.getUser();
     setUser(u);
     const { data: list, error: lerr } = await supabase.auth.mfa.listFactors();
-    if (lerr) setError(lerr.message);
+    if (lerr) setError(`Your authenticators could not be loaded: ${lerr.message}`);
     // listFactors returns all factors; the .totp / .phone sub-arrays are
     // already filtered + sorted. Concatenate for unified display.
     const all = [...(list?.totp || []), ...(list?.phone || [])];
@@ -89,7 +93,7 @@ function SecurityPageInner() {
       friendlyName,
     });
     if (err) {
-      setError(err.message);
+      setError(`Set-up could not be started: ${mapAuthError(err.message)}`);
       return;
     }
     setEnrolling({
@@ -123,7 +127,7 @@ function SecurityPageInner() {
       factorId: enrolling.factorId,
     });
     if (cerr) {
-      setError(cerr.message);
+      setError(`The code could not be checked: ${mapAuthError(cerr.message)}`);
       setVerifying(false);
       return;
     }
@@ -134,7 +138,7 @@ function SecurityPageInner() {
     });
     setVerifying(false);
     if (verr) {
-      setError(verr.message || 'Verification failed. Check the code and try again.');
+      setError(verr.message ? mapAuthError(verr.message) : 'That code was not accepted. Check the code and try again.');
       // Log the failure for the audit timeline.
       supabase.rpc('log_auth_event', {
         event_type: 'mfa_failed',
@@ -157,150 +161,107 @@ function SecurityPageInner() {
   };
 
   const removeFactor = async (factorId) => {
-    if (!(await confirmDialog({ message: 'Remove this authenticator? You\'ll need to enrol another before signing into admin areas again.', danger: true }))) return;
+    if (!(await confirmDialog({ title: 'Remove this authenticator?', message: 'Codes from it will stop working for GPDash. If it is your only one, two-step sign-in is turned off, and platform admins must set up another before using the admin pages again.', confirmLabel: 'Remove', danger: true }))) return;
     setError('');
     const { error: uerr } = await supabase.auth.mfa.unenroll({ factorId });
     if (uerr) {
-      setError(uerr.message);
+      setError(`The authenticator could not be removed: ${mapAuthError(uerr.message)}`);
       return;
     }
     await refresh();
   };
 
   if (loading) {
-    return <PageShell><div className="text-slate-400">Loading…</div></PageShell>;
+    return <PageShell><LoadingLine /></PageShell>;
   }
 
   return (
     <PageShell>
-      <h1 style={h1}>Security</h1>
-      {user?.email && (
-        <p style={{ color: 'var(--g-text-mid)', marginTop: -8, marginBottom: 24, fontSize: 14 }}>
-          Signed in as <strong className="text-slate-300">{user.email}</strong>
-        </p>
-      )}
+      <PageTitle sub={user?.email ? <>Signed in as <strong style={{ color: 'var(--g-text-hi)', fontWeight: 500 }}>{user.email}</strong></> : null}>
+        Security
+      </PageTitle>
 
       {required && factors.length === 0 && (
-        <div style={requiredBanner}>
-          <strong className="text-amber-400">Two-factor authentication is required</strong>
-          <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--g-text-soft)' }}>
-            Platform admin accounts must have 2FA enrolled. Set up an authenticator
-            below to continue.
-          </p>
-        </div>
+        <Notice tone="tight" title="Two-step sign-in is required" style={{ marginBottom: 14 }}>
+          Platform admin accounts must have two-step sign-in. Set up an authenticator below to continue.
+        </Notice>
       )}
 
-      <section style={section}>
-        <h2 style={h2}>Two-factor authentication (TOTP)</h2>
-        <p style={{ color: 'var(--g-text-soft)', fontSize: 14, lineHeight: 1.55 }}>
-          Use an authenticator app such as <strong>Google Authenticator</strong>,
-          <strong> 1Password</strong>, <strong>Authy</strong>, or your password manager's
-          built-in TOTP support. After scanning the QR code, you'll need to enter a
-          fresh 6-digit code to confirm.
+      <Card title="Two-step sign-in" sub="Authenticator app">
+        <p style={{ color: 'var(--g-text-soft)', fontSize: 14, lineHeight: 1.6, margin: 0, maxWidth: '70ch' }}>
+          Use an authenticator app such as Google Authenticator, 1Password or Authy, or the
+          one built into your password manager. After scanning the QR code you enter a
+          6-digit code from the app to confirm it works.
         </p>
 
+        {error && <Notice tone="short" id="security-error" ref={errorRef} style={{ marginTop: 14 }}>{error}</Notice>}
+
         {factors.length === 0 && !enrolling && (
-          <button onClick={startEnroll} style={btnPrimary}>
+          <button type="button" onClick={startEnroll} className="sl-btn sl-btn-primary" style={{ marginTop: 16 }}>
             Set up authenticator
           </button>
         )}
 
         {factors.length > 0 && !enrolling && (
-          <div className="mt-4">
-            <div style={{ fontSize: 11, letterSpacing: 1, color: 'var(--g-text-mid)', fontWeight: 600, marginBottom: 8 }}>
-              ENROLLED AUTHENTICATORS
-            </div>
+          <div style={{ marginTop: 16 }}>
+            <h3 className="sl-k" style={{ marginBottom: 4 }}>Your authenticators</h3>
             {factors.map(f => (
-              <div key={f.id} style={factorRow}>
-                <div>
-                  <div className="text-slate-200 font-medium">
-                    {f.friendly_name || 'Authenticator'}
-                  </div>
-                  <div className="text-caption text-slate-400 mt-0.5">
-                    {f.factor_type} · enrolled {new Date(f.created_at).toLocaleDateString('en-GB')}
+              <div key={f.id} className="sl-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ color: 'var(--g-text-hi)', fontWeight: 500, overflowWrap: 'anywhere' }}>{f.friendly_name || 'Authenticator'}</div>
+                  <div className="sl-d" style={{ fontSize: 13, marginTop: 2 }}>
+                    {f.factor_type === 'totp' ? 'Authenticator app' : f.factor_type === 'phone' ? 'Phone' : f.factor_type}, added {fmtDate(f.created_at)}
                   </div>
                 </div>
-                <button onClick={() => removeFactor(f.id)} style={btnDanger}>
+                <button type="button" onClick={() => removeFactor(f.id)} className="sl-btn" style={{ color: 'var(--sl-short-fg)' }} aria-label={`Remove ${f.friendly_name || 'authenticator'}`}>
                   Remove
                 </button>
               </div>
             ))}
-            <button onClick={startEnroll} style={{ ...btnSubtle, marginTop: 8 }}>
+            <button type="button" onClick={startEnroll} className="sl-btn" style={{ marginTop: 12 }}>
               Add another authenticator
             </button>
           </div>
         )}
 
         {enrolling && (
-          <div style={{ marginTop: 16, padding: 20, background: 'rgba(255,255,255,0.03)', borderRadius: 'var(--r-md)', border: '1px solid rgba(255,255,255,0.06)' }}>
-            <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--g-text-max)', margin: '0 0 12px' }}>
-              Step 1 — Scan the QR code
-            </h3>
-            <div className="flex gap-5 items-start flex-wrap">
-              <div style={{ background: 'white', padding: 12, borderRadius: 'var(--r-md)', width: 200, height: 200, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div className="sl-in" style={{ marginTop: 16, padding: 16 }}>
+            <h3 style={stepHead}>Step 1. Scan the QR code</h3>
+            <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+              {/* The QR sits on white in both themes: scanners need the contrast. */}
+              <div style={{ background: '#ffffff', padding: 12, borderRadius: 10, width: 200, height: 200, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>
                 {/* Supabase returns totp.qr_code as a data: URI (image/svg+xml),
                     not raw SVG markup — render it as an image so it scales to
                     fit rather than overflowing and covering the controls below. */}
-                <img src={enrolling.qrSvg} alt="Two-factor authentication QR code" width={176} height={176} style={{ display: 'block', width: 176, height: 176 }} />
+                <img src={enrolling.qrSvg} alt="QR code to scan with your authenticator app" width={176} height={176} style={{ display: 'block', width: 176, height: 176 }} />
               </div>
-              <div style={{ flex: 1, minWidth: 220 }}>
-                <div className="text-meta text-slate-400 mb-2">
-                  Can't scan? Enter this secret manually in your authenticator app:
-                </div>
-                <div style={{
-                  padding: '10px 12px',
-                  background: 'rgba(0,0,0,0.3)',
-                  borderRadius: 'var(--r-sm)',
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 13,
-                  color: 'var(--c-cyan)',
-                  wordBreak: 'break-all',
-                  userSelect: 'all',
-                }}>
+              <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                <p className="sl-d" style={{ fontSize: 14, margin: '0 0 8px', lineHeight: 1.5 }}>
+                  Cannot scan? Type this key into your authenticator app instead:
+                </p>
+                <div className="sl-m" style={{ padding: '10px 12px', background: 'var(--g-field)', border: '1px solid var(--sl-line)', borderRadius: 10, fontSize: 14, color: 'var(--g-text-hi)', wordBreak: 'break-all', userSelect: 'all' }}>
                   {enrolling.secret}
                 </div>
               </div>
             </div>
 
-            <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--g-text-max)', margin: '20px 0 12px' }}>
-              Step 2 — Enter the 6-digit code your app shows
-            </h3>
-            <input
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              autoFocus
-              value={code}
-              onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              onKeyDown={e => e.key === 'Enter' && code.length === 6 && verifyEnroll()}
-              placeholder="123456"
-              style={otpInput}
-              maxLength={6}
-            />
-
-            <div className="flex gap-2.5 mt-4">
-              <button onClick={verifyEnroll} disabled={verifying || code.length !== 6} style={{
-                ...btnPrimary,
-                opacity: (verifying || code.length !== 6) ? 0.4 : 1,
-                cursor: (verifying || code.length !== 6) ? 'not-allowed' : 'pointer',
-              }}>
-                {verifying ? 'Verifying…' : 'Verify + enrol'}
-              </button>
-              <button onClick={cancelEnroll} style={btnSubtle}>
-                Cancel
-              </button>
-            </div>
+            <h3 style={{ ...stepHead, marginTop: 20 }}>Step 2. Enter the 6-digit code your app shows</h3>
+            <form onSubmit={(e) => { e.preventDefault(); verifyEnroll(); }}>
+              <CodeField
+                id="enroll-code" label="6-digit code" value={code} onChange={setCode} autoFocus
+                invalid={!!error} describedBy={error ? 'security-error' : undefined}
+                style={{ maxWidth: 260, marginBottom: 14 }}
+              />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button type="submit" disabled={verifying || code.length !== 6} aria-busy={verifying || undefined} className="sl-btn sl-btn-primary">
+                  {verifying ? 'Checking…' : 'Verify and turn on'}
+                </button>
+                <button type="button" onClick={cancelEnroll} className="sl-btn">Cancel</button>
+              </div>
+            </form>
           </div>
         )}
-
-        {error && (
-          <div style={errorBox}>{error}</div>
-        )}
-      </section>
-
-      <p className="text-slate-400 text-meta mt-8 text-center">
-        <Link href="/v4/dashboard" className="text-slate-400">← Back to dashboard</Link>
-      </p>
+      </Card>
     </PageShell>
   );
 }
@@ -308,103 +269,19 @@ function SecurityPageInner() {
 // ─── Layout shell ──────────────────────────────────────────────────────
 function PageShell({ children }) {
   return (
-    <div style={{
-      minHeight: '100vh',
-      background: 'linear-gradient(135deg, #0f172a, #1e293b, #0f172a)',
-      color: 'var(--g-text-hi)',
-      padding: '32px 24px 64px',
-      fontFamily: "'DM Sans', system-ui, sans-serif",
-    }}>
-      <div style={{ maxWidth: 720, margin: '0 auto' }}>
-        {children}
-      </div>
+    <ColumnPage width={720} brandHref="/v4/dashboard" actions={<Link href="/v4/dashboard" className="sl-btn">Back to your practices</Link>}>
+      {children}
+    </ColumnPage>
+  );
+}
+
+function LoadingLine() {
+  return (
+    <div className="sl-r" aria-busy="true" style={{ minHeight: 56 }}>
+      <Spinner size={22} />
+      <span className="sl-d">Loading…</span>
     </div>
   );
 }
 
-// ─── Styles ────────────────────────────────────────────────────────────
-const h1 = {
-  fontFamily: "var(--font-heading)",
-  fontSize: 32, fontWeight: 500, color: 'var(--g-text-max)',
-  marginBottom: 8,
-};
-const h2 = {
-  fontFamily: "var(--font-heading)",
-  fontSize: 18, fontWeight: 500, color: 'var(--g-text-max)',
-  marginBottom: 8,
-};
-const section = {
-  padding: 24,
-  background: 'rgba(15,23,42,0.6)',
-  border: '1px solid rgba(255,255,255,0.06)',
-  borderRadius: 'var(--r-lg)',
-  marginTop: 16,
-};
-const requiredBanner = {
-  padding: 14,
-  background: 'rgba(251,191,36,0.08)',
-  border: '1px solid rgba(251,191,36,0.3)',
-  borderRadius: 'var(--r-md)',
-  marginBottom: 16,
-};
-const factorRow = {
-  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-  padding: 12,
-  background: 'rgba(255,255,255,0.02)',
-  borderRadius: 'var(--r-md)',
-  marginBottom: 6,
-};
-const otpInput = {
-  width: '100%', maxWidth: 200,
-  padding: '12px 16px',
-  background: 'rgba(0,0,0,0.3)',
-  border: '1px solid rgba(255,255,255,0.1)',
-  borderRadius: 'var(--r-md)',
-  color: 'var(--g-text-max)',
-  fontFamily: "var(--font-mono)",
-  fontSize: 22,
-  letterSpacing: 4,
-  textAlign: 'center',
-};
-const btnPrimary = {
-  padding: '10px 18px',
-  background: '#0891b2',
-  color: 'var(--g-text-max)',
-  border: 'none',
-  borderRadius: 'var(--r-md)',
-  fontSize: 14,
-  fontWeight: 600,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  marginTop: 12,
-};
-const btnSubtle = {
-  padding: '10px 18px',
-  background: 'rgba(255,255,255,0.05)',
-  color: 'var(--g-text-soft)',
-  border: '1px solid rgba(255,255,255,0.1)',
-  borderRadius: 'var(--r-md)',
-  fontSize: 13,
-  fontWeight: 500,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-const btnDanger = {
-  padding: '6px 12px',
-  background: 'rgba(239,68,68,0.1)',
-  color: 'var(--c-red)',
-  border: '1px solid rgba(239,68,68,0.3)',
-  borderRadius: 'var(--r-sm)',
-  fontSize: 12,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-const errorBox = {
-  marginTop: 14,
-  padding: '10px 14px',
-  background: 'rgba(239,68,68,0.1)',
-  border: '1px solid rgba(239,68,68,0.3)',
-  borderRadius: 'var(--r-md)',
-  color: 'var(--c-red)',
-  fontSize: 13,
-};
+const stepHead = { fontFamily: 'var(--font-heading)', fontSize: 16, fontWeight: 500, color: 'var(--g-text-max)', margin: '0 0 12px' };

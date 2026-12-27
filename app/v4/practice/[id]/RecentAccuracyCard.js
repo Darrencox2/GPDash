@@ -15,6 +15,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import DemandComparisonPanel from './DemandComparisonPanel';
+import { Note, PROSE } from './parts';
 
 export default function RecentAccuracyCard({
   practiceId,
@@ -59,51 +60,44 @@ export default function RecentAccuracyCard({
     return demandSettings?.schoolHolidayRanges || null;
   }, [schoolHolidayRanges, demandSettings]);
 
-  // Skip rendering entirely if there's no prior calibration — the panel
-  // would otherwise compare against the hardcoded Winscombe baseline,
-  // which gives misleading numbers for a practice that hasn't yet had
-  // its own model fitted.
+  // With no prior calibration the panel would compare against the built-in
+  // baseline, which is misleading for a practice that has not had its own
+  // model fitted. Say so instead.
   if (!demandSettings || typeof demandSettings.baseline !== 'number') {
-    return null;
+    return (
+      <p className="sl-d" style={PROSE}>
+        Nothing to compare yet: the model has not been calibrated for this practice. Upload demand history above and this will show how well the prediction tracks it.
+      </p>
+    );
   }
 
   if (err) {
-    return (
-      <div style={{ padding: 12, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 'var(--r-md)', fontSize: 12, color: 'var(--c-red)' }}>
-        Couldn&apos;t load recent demand history: {err}
-      </div>
-    );
+    return <Note tone="short">The recent demand history could not be loaded. {err}</Note>;
   }
 
   if (rows == null) {
-    return (
-      <div className="p-3 text-mid text-meta">
-        Loading recent accuracy…
-      </div>
-    );
+    return <p className="sl-d" role="status" style={{ margin: 0, minHeight: 44, display: 'flex', alignItems: 'center' }}>Loading recent accuracy…</p>;
   }
 
   if (rows.length === 0) {
     return (
-      <div style={{ padding: 12, background: 'var(--g-tile-2)', border: '1px solid var(--g-border)', borderRadius: 'var(--r-md)', fontSize: 12, color: 'var(--g-text-mid)' }}>
-        No demand history in the last {days} days yet.
-      </div>
+      <p className="sl-d" style={PROSE}>
+        No demand history in the last {days} days. Upload a recent export above, or set up the automated import below, and this will show how well the prediction is tracking.
+      </p>
     );
   }
 
   return (
     <div>
-      <p className="text-body-sm text-mid leading-body mb-2">
-        How the current model has been tracking against your actual demand
-        for the last {rows.length} day{rows.length === 1 ? '' : 's'} on file.
-        Filtered to weekdays only in the chart.
+      <p className="sl-d" style={PROSE}>
+        How the current model has tracked your actual demand over the last {rows.length} {rows.length === 1 ? 'day' : 'days'} on file. Weekdays only.
       </p>
       <DemandComparisonPanel
         uploadedRows={rows}
         settings={demandSettings}
         schoolHolidayRanges={effectiveHolidays}
         listSize={listSize}
-        title="Model accuracy — recent history"
+        title="Predicted against actual"
         firstTimeMode="hide"
       />
     </div>

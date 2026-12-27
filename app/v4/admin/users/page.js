@@ -3,16 +3,18 @@
 import { cookies } from 'next/headers';
 import { createClient } from '@/utils/supabase/server';
 import { requireAdmin } from '@/lib/admin-guard';
-import AdminNav from '../AdminNav';
+import { AdminShell } from '../_ui';
+import { ConfigError, Notice } from '@/app/_lib/public-ui';
 import UserSearch from './UserSearch';
 import UserListTable from './UserListTable';
 
 export const dynamic = 'force-dynamic';
+export const metadata = { title: 'Users, platform admin' };
 
 export default async function AdminUsersPage({ searchParams }) {
   const cookieStore = await cookies();
   const supabase = createClient(cookieStore);
-  if (!supabase) return <div className="p-8 text-ink-max">Configuration error.</div>;
+  if (!supabase) return <ConfigError />;
 
   await requireAdmin(supabase, { returnTo: '/v4/admin/users' });
 
@@ -22,45 +24,19 @@ export default async function AdminUsersPage({ searchParams }) {
   });
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      background: 'linear-gradient(135deg, #0f172a, #1e293b, #0f172a)',
-      color: 'var(--g-text-hi)',
-      padding: '32px 32px 64px',
-    }}>
-      <div style={{ maxWidth: 1180, margin: '0 auto' }}>
-        <AdminNav active="users" />
+    <AdminShell
+      active="users"
+      title="Users"
+      sub="Everyone with a GPDash account. Search by email or name, then open a person to see and change their account."
+    >
+      <UserSearch initialSearch={search} />
 
-        <div className="mb-1">
-          <UserSearch initialSearch={search} />
-        </div>
+      {error && <Notice tone="short" title="The user list could not be loaded">{error.message}</Notice>}
 
-        {error && (
-          <div style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--c-red)', padding: 14, borderRadius: 'var(--r-md)', marginTop: 18, fontSize: 14 }}>
-            {error.message}
-          </div>
-        )}
-
-        {/* UserListTable handles stats, filter chips, sort, orphan flag.
-            Server still runs the search query (preserves ?q= URL flow) and
-            passes the rows down for client-side enrichment. */}
-        <UserListTable users={users || []} />
-
-        <div style={{
-          marginTop: 36,
-          paddingTop: 20,
-          borderTop: '1px solid rgba(255,255,255,0.06)',
-          fontSize: 12,
-          color: 'var(--meta)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 12,
-        }}>
-          <span>GPDash · Platform admin</span>
-          <span>Only platform admins see this section.</span>
-        </div>
-      </div>
-    </div>
+      {/* UserListTable handles stats, filters, sort and the no-practice flag.
+          The server still runs the search query (preserves the ?q= URL flow)
+          and passes the rows down. */}
+      <UserListTable users={users || []} search={search} />
+    </AdminShell>
   );
 }

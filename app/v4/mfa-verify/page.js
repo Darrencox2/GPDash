@@ -21,14 +21,15 @@ export const dynamic = 'force-dynamic';
 
 import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
 import { mapAuthError } from '@/lib/friendly-errors';
-import { AuthCard, formStyles as f } from '../_lib/auth-ui';
+import { AuthCard, primaryButton, quietButton } from '../_lib/auth-ui';
+import { CodeField, Notice, Spinner } from '@/app/_lib/public-ui';
+import { useErrorFocus } from '@/app/_lib/useErrorFocus';
 
 export default function MfaVerifyPage() {
   return (
-    <Suspense fallback={<AuthCard title="Two-factor verification">{null}</AuthCard>}>
+    <Suspense fallback={<AuthCard title="Two-step sign-in">{null}</AuthCard>}>
       <MfaVerifyInner />
     </Suspense>
   );
@@ -46,13 +47,14 @@ function MfaVerifyInner() {
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const errorRef = useErrorFocus(error);
 
   // On mount: find the factor, issue a challenge so the form is ready
   // to verify the moment the user pastes their code in.
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (!supabase) { setError('Supabase not configured'); setLoading(false); return; }
+      if (!supabase) { setError('Verification is not available: the site is missing its database settings. Tell the person who runs GPDash.'); setLoading(false); return; }
       const { data: list, error: lerr } = await supabase.auth.mfa.listFactors();
       if (cancelled) return;
       if (lerr || !list?.totp || list.totp.length === 0) {
@@ -68,7 +70,7 @@ function MfaVerifyInner() {
       // when the user submits.
       const { data: chal, error: cerr } = await supabase.auth.mfa.challenge({ factorId: factor.id });
       if (cancelled) return;
-      if (cerr) { setError(cerr.message); setLoading(false); return; }
+      if (cerr) { setError(mapAuthError(cerr.message)); setLoading(false); return; }
       setChallengeId(chal.id);
       setLoading(false);
     })();
@@ -89,7 +91,7 @@ function MfaVerifyInner() {
       code,
     });
     if (verr) {
-      setError('Code incorrect or expired. Try the next code from your app.');
+      setError('That code is not right or has expired. Enter the next code your app shows.');
       setVerifying(false);
       setCode('');
       // Audit: failed challenge attempt
@@ -125,69 +127,34 @@ function MfaVerifyInner() {
 
   if (loading) {
     return (
-      <AuthCard title="Two-factor verification">
-        <div className="text-slate-400 text-center p-5">
-          Loading…
+      <AuthCard title="Two-step sign-in">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 56 }} aria-busy="true">
+          <Spinner size={22} label="Getting ready" />
+          <span className="sl-d">Getting ready…</span>
         </div>
       </AuthCard>
     );
   }
 
+  const canVerify = !!factorId && !!challengeId;
+
   return (
-    <AuthCard title="Two-factor verification">
-      <p style={{ color: 'var(--g-text-soft)', fontSize: 14, lineHeight: 1.55, marginBottom: 20 }}>
-        Open your authenticator app and enter the current 6-digit code for GPDash.
-      </p>
-      <div style={f.field}>
-        <label style={f.label}>Verification code</label>
-        <input
-          type="text"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          autoFocus
-          value={code}
-          onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-          onKeyDown={e => e.key === 'Enter' && code.length === 6 && verify()}
-          placeholder="123456"
-          maxLength={6}
-          style={{
-            ...f.input,
-            fontFamily: "var(--font-mono)",
-            fontSize: 22,
-            letterSpacing: 4,
-            textAlign: 'center',
-          }}
+    <AuthCard title="Two-step sign-in" subtitle="Open your authenticator app and enter the current 6-digit code for GPDash.">
+      <form onSubmit={(e) => { e.preventDefault(); verify(); }}>
+        {error && <Notice tone="short" id="mfa-error" ref={errorRef} style={{ marginBottom: 16 }}>{error}</Notice>}
+        <CodeField
+          id="mfa-code" label="6-digit code" value={code} onChange={setCode}
+          autoFocus disabled={!canVerify} invalid={!!error && canVerify} describedBy={error ? 'mfa-error' : undefined}
         />
-      </div>
-
-      {error && (
-        <div style={{
-          marginBottom: 16, padding: '10px 14px',
-          background: 'rgba(239,68,68,0.1)',
-          border: '1px solid rgba(239,68,68,0.3)',
-          borderRadius: 'var(--r-md)', color: 'var(--c-red)', fontSize: 13,
-        }}>{error}</div>
-      )}
-
-      <button
-        onClick={verify}
-        disabled={verifying || code.length !== 6}
-        style={{ ...f.button, ...((verifying || code.length !== 6) ? f.buttonDisabled : {}) }}
-      >
-        {verifying ? 'Verifying…' : 'Verify'}
-      </button>
-
-      <div style={{ ...f.footerLink, marginTop: 20 }}>
-        Lost access to your authenticator?{' '}
-        <button onClick={signOut} style={{
-          background: 'transparent', border: 'none', padding: 0,
-          color: 'var(--c-cyan)', cursor: 'pointer', fontSize: 13, textDecoration: 'underline',
-          fontFamily: 'inherit',
-        }}>
-          Sign out
+        <button type="submit" disabled={verifying || code.length !== 6 || !canVerify} aria-busy={verifying || undefined} className={primaryButton}>
+          {verifying ? 'Checking…' : 'Verify'}
         </button>
-        {' '}and contact a platform admin for recovery.
-      </div>
+      </form>
+
+      <p className="sl-d" style={{ fontSize: 14, lineHeight: 1.5, margin: '16px 0 0' }}>
+        Lost access to your authenticator? Sign out and ask a platform admin to help you recover the account.
+      </p>
+      <button type="button" onClick={signOut} className={quietButton} style={{ marginTop: 10 }}>Sign out</button>
     </AuthCard>
   );
 }

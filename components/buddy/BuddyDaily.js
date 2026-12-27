@@ -1,10 +1,10 @@
 'use client';
 import { confirmDialog, promptDialog } from '@/components/ui';
 import { PageTop, Panel, Sq, Chip } from '@/components/ui/slate';
-import { buddyHeadline } from '@/lib/headline';
+import { buddyHeadline, notInBreakdown } from '@/lib/headline';
 import { useState, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { DAYS, getWeekStart, getActiveWeekStart, addWeeks, formatWeekRange, formatDate, getCurrentDay, generateBuddyAllocations, groupAllocationsByCovering, DEFAULT_SETTINGS, toLocalIso, toHuddleDateStr, matchesStaffMember, computeDayStatus, logEvent, findCoveringAbsence, isCpdOn, getScheduledSessions } from '@/lib/data';
+import { DAYS, getActiveWeekStart, addWeeks, formatWeekRange, getCurrentDay, generateBuddyAllocations, groupAllocationsByCovering, DEFAULT_SETTINGS, toHuddleDateStr, matchesStaffMember, computeDayStatus, logEvent, findCoveringAbsence, isCpdOn, getScheduledSessions } from '@/lib/data';
 import { getCliniciansForDate, parseHuddleDateStr, getSlotRowsForClinicianDate, getSiteColour } from '@/lib/huddle';
 import { getEffectivePattern, patternDayLabel } from '@/lib/session-patterns';
 import { STATUS_TRANSITIONS, applyTransition, undoTransition, adjustTransition, getWindDownAlerts } from '@/lib/status-transitions';
@@ -14,11 +14,13 @@ import BuddyOverrideModal from './BuddyOverrideModal';
 import ChangeHistoryPanel from './ChangeHistoryPanel';
 import { usualSites, siteByClinician, groupBySite } from './buddy-sites';
 
-export default function BuddyDaily({ data, saveData, password, toast, selectedWeek, setSelectedWeek, selectedDay, setSelectedDay, syncStatus, setSyncStatus, isGenerating, setIsGenerating, helpers, huddleData, setActiveSection, onRevertChange }) {
+export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSelectedWeek, selectedDay, setSelectedDay, syncStatus, helpers, huddleData, onRevertChange }) {
   const canEdit = canEditPracticeData(data);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const { ensureArray, getDateKey, getDateKeyForDay, getTodayKey, isPastDate, isToday, isClosedDay, getClosedReason, toggleClosedDay, hasPlannedAbsence, getPlannedAbsenceReason, getPresentClinicians, getAbsentClinicians, getDayOffClinicians, getClinicianStatus, getDayStatus, emis, togglePresence, getCurrentAllocations, getClinicianById, getWeekAbsences, dataVersion, setDataVersion, setData } = helpers;
+  const { ensureArray, getDateKey, getDateKeyForDay, isPastDate, isToday, isClosedDay, getClosedReason, toggleClosedDay, hasPlannedAbsence, getPlannedAbsenceReason, getPresentClinicians, getAbsentClinicians, getDayOffClinicians, getClinicianStatus, getDayStatus, emis, togglePresence, getCurrentAllocations, getClinicianById } = helpers;
+  // Who is signed in, for the "by" on anything changed by hand.
+  const me = data?._v4?.userName || data?._v4?.userEmail || null;
 
   // Lazy supabase client for the manual override audit-log insert.
   // Allocations themselves still flow through saveData → /api/v4/data
@@ -50,12 +52,17 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
       ? c.windDown
       : null;
   const windDownLabel = (wd) => {
-    const base = wd?.type === 'sick' ? 'Long term absence' : 'Leaving';
-    if (!wd?.endDate) return base;
+    if (!wd?.endDate) return 'No end date';
     const weeksLeft = Math.max(0, Math.ceil((new Date(wd.endDate + 'T23:59:59') - Date.now()) / (7 * 86400000)));
-    return `${base} - ${weeksLeft} wk${weeksLeft === 1 ? '' : 's'} left`;
+    return `${weeksLeft} week${weeksLeft === 1 ? '' : 's'} left`;
   };
   const [wdMenuOpen, setWdMenuOpen] = useState(null); // clinicianId
+  useEffect(() => {
+    if (!wdMenuOpen) return undefined;
+    const close = () => setWdMenuOpen(null);
+    document.addEventListener('click', close);
+    return () => document.removeEventListener('click', close);
+  }, [wdMenuOpen]);
   const presentClinicians = cliniciansList.filter(c => presentIds.includes(c.id));
   const absentClinicians = cliniciansList.filter(c => absentIds.includes(c.id));
   const dayOffClinicians = cliniciansList.filter(c => dayOffIds.includes(c.id));
@@ -104,36 +111,6 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
   })();
   const hasCsvMismatches = csvMismatches.presentNoCSV.size > 0 || csvMismatches.absentHasCSV.size > 0;
 
-  const getDiagnostic = (c) => {
-    const status = getClinicianStatus(c.id, selectedDay);
-    const dateKey = getDateKey();
-    const lines = [`${c.name} (${c.initials})`, `Status: ${status}`, `Role: ${c.role}`];
-    if (hasPlannedAbsence(c.id, dateKey)) lines.push(`Planned: ${getPlannedAbsenceReason(c.id, dateKey)}`);
-    if (c.longTermAbsent) lines.push('Long-term absent');
-    // Upgrade hint: if the live status is "absent" but the clinician
-    // isn't scheduled on this day AND has no planned absence today,
-    // it's the day-off-adjacent-to-leave upgrade firing. Explain why
-    // so the user doesn't wonder "why is my Wednesday day-off person
-    // showing as red absent?" The upgrade fires when the immediately
-    // previous OR next working day has a planned absence — usually a
-    // multi-day leave block that incidentally spans their day off.
-    if (status === 'absent' && !hasPlannedAbsence(c.id, dateKey)) {
-      const dayRota = data?.weeklyRota?.[selectedDay] || [];
-      const isScheduled = (Array.isArray(dayRota) ? dayRota : Object.values(dayRota)).includes(c.id);
-      if (!isScheduled) {
-        lines.push('⚠ Flagged for cover (day off adjacent to leave)');
-      }
-    }
-    const isOverridden = overriddenIds.has(c.id);
-    const csvNoSession = csvMismatches.presentNoCSV.has(c.id);
-    const csvHasSession = csvMismatches.absentHasCSV.has(c.id);
-    const hasOverride = currentAlloc?.hasOverride;
-    if (csvNoSession) lines.push('⚠ EMIS: No sessions found');
-    if (csvHasSession) lines.push('⚠ EMIS: Has sessions booked');
-    if (isOverridden && hasOverride) lines.push('⚠ Manual override active');
-    return lines.join('\n');
-  };
-
   // ─── Plain-English "why this status" for the hover tooltip ───────────
   // Mirrors the decision path in computeDayStatus so the explanation is
   // always faithful to how the conclusion was actually reached: working-
@@ -146,64 +123,70 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
     const dayRota = data?.weeklyRota?.[selectedDay] || [];
     const scheduled = (Array.isArray(dayRota) ? dayRota : Object.values(dayRota)).includes(c.id);
     const planned = hasPlannedAbsence(c.id, dateKey);
-    const reason = planned ? getPlannedAbsenceReason(c.id, dateKey) : null;
+    const reason = planned ? tidyReason(getPlannedAbsenceReason(c.id, dateKey)) : null;
     const isOverridden = overriddenIds.has(c.id) || whyOf(c.id) === 'manual';
     const cpd = !isOverridden && (dayStatus?.cpd || []).includes(c.id);
     const why = whyOf(c.id);
+    // The board shows any day of the week, so "today" is only said of today.
+    const on = isToday(dateKey) ? 'today' : `on ${selectedDay}`;
     const lines = [];
 
+    const wd = windDownFor(c, dateKey);
     if (c.longTermAbsent) {
-      lines.push('Flagged as long-term absent, so always counted as away until that flag is cleared.');
+      lines.push('Flagged as long term absent, so always counted as away until that flag is cleared.');
+    } else if (wd && !isOverridden && status !== 'present') {
+      lines.push(wd.type === 'sick'
+        ? `Set as long term absent, so counted as away until ${shortDate(wd.endDate)}. Cover files and actions their results.`
+        : `Set as leaving. Their remaining work is covered until ${shortDate(wd.endDate)}.`);
     } else if (isOverridden) {
-      lines.push(status === 'present' ? 'Manually set to present for today. This wins over EMIS and TeamNet.'
-        : status === 'absent' ? 'Manually set to absent for today. This wins over EMIS and TeamNet.'
-        : 'Manually set to a day off for today. This wins over EMIS and TeamNet.');
+      lines.push(`Set as ${status === 'present' ? 'in' : status === 'absent' ? 'away' : 'a day off'} by hand ${on === 'today' ? 'for today' : `for ${selectedDay}`}. This wins over EMIS and TeamNet.`);
     } else if (why === 'emis-in') {
-      lines.push('EMIS has sessions for them today, so they are counted as in.');
+      lines.push(`EMIS has sessions for them ${on}, so they are counted as in.`);
     } else if (why === 'emis-in-extra') {
-      lines.push(`EMIS has sessions for them today, so they are counted as in, although ${selectedDay} is not one of their usual working days.`);
+      lines.push(`EMIS has sessions for them ${on}, so they are counted as in, although ${selectedDay} is not one of their usual working days.`);
     } else if (why === 'emis-in-clash') {
-      lines.push(`EMIS has sessions for them today, so they are counted as in. TeamNet has them on leave${reason ? ` (${reason})` : ''} - one of the two needs correcting.`);
+      lines.push(`EMIS has sessions for them ${on}, so they are counted as in. TeamNet has them on leave${reason ? ` (${reason})` : ''}. One of the two needs correcting.`);
     } else if (why === 'emis-out-leave') {
-      lines.push(`Nothing in EMIS for them today, and leave is recorded${reason ? ` (${reason})` : ''}.`);
+      lines.push(`Nothing in EMIS for them ${on}, and leave is recorded${reason ? ` (${reason})` : ''}.`);
     } else if (why === 'emis-out-cpd') {
       lines.push(status === 'absent'
-        ? 'On CPD today and away the next day they are due in, so cover files and actions their results.'
-        : 'On CPD today - treated like a day off, so cover only views results.');
+        ? `On CPD ${on} and away the next day they are due in, so cover files and actions their results.`
+        : `On CPD ${on}. Treated like a day off, so cover only views results.`);
     } else if (why === 'emis-out-swap') {
-      lines.push(`${selectedDay} is a usual working day, but EMIS has nothing for them today and no leave is recorded. They are working either side, so this is treated as a swapped day off - cover only views results.`);
+      lines.push(`${selectedDay} is a usual working day, but EMIS has nothing for them ${on} and no leave is recorded. They are working either side, so this is treated as a swapped day off and cover only views results.`);
     } else if (why === 'emis-out-run') {
-      lines.push(`${selectedDay} is a usual working day, but EMIS has nothing for them today or on a neighbouring working day, and no leave is recorded. Treated as away - cover files and actions their results.`);
+      lines.push(`${selectedDay} is a usual working day, but EMIS has nothing for them ${on} or on a neighbouring working day, and no leave is recorded. Treated as away, so cover files and actions their results.`);
     } else if (status === 'present') {
-      lines.push(`Works ${selectedDay}s in the working-days grid, and has no leave recorded for today.`);
+      lines.push(`Works ${selectedDay}s in the working days grid, and has no leave recorded ${on === 'today' ? 'for today' : `for this ${selectedDay}`}.`);
     } else if (cpd && status === 'dayoff') {
-      lines.push('On CPD today - treated like a day off, so cover only views results.');
+      lines.push(`On CPD ${on}. Treated like a day off, so cover only views results.`);
     } else if (cpd && status === 'absent') {
-      lines.push('On CPD today and on leave the next day they are in, so cover files and actions their results.');
-    } else if (status === 'dayOff' || status === 'dayoff') {
-      lines.push(dayStatus?.emisLed
-        ? `Nothing in EMIS for them today, and ${selectedDay} is not one of their usual working days - a normal day off.`
-        : `Does not work ${selectedDay}s in the working-days grid, so today is a normal day off — no cover needed.`);
+      lines.push(`On CPD ${on} and on leave the next day they are in, so cover files and actions their results.`);
+    } else if (status === 'dayoff') {
+      if (planned) {
+        lines.push(`${reason || 'Leave'} is recorded, and ${selectedDay} is not one of their working days, so it counts as a day off and cover only views results.`);
+      } else {
+        lines.push(dayStatus?.emisLed
+          ? `Nothing in EMIS for them ${on}, and ${selectedDay} is not one of their usual working days. A normal day off.`
+          : `Does not work ${selectedDay}s in the working days grid, so this is a normal day off. Cover only views results.`);
+      }
     } else if (status === 'absent') {
       if (planned) {
-        lines.push(`On planned leave today${reason ? ` — ${reason}` : ''}.`);
+        lines.push(`On planned leave ${on}${reason ? ` (${reason})` : ''}.`);
       } else if (!scheduled) {
-        lines.push(`Normally off on ${selectedDay}s, but flagged for cover because the working day before or after is away.`);
+        lines.push(`Normally off on ${selectedDay}s, but needs full cover because the working day before or after is leave.`);
       } else {
-        lines.push('Counted as away because today sits inside a multi-day leave block (the leave was recorded on a working day either side).');
+        lines.push('Counted as away because this day sits inside a run of leave (the leave was recorded on a working day either side).');
       }
     }
 
-    if (csvMismatches.presentNoCSV.has(c.id)) lines.push('Heads-up: no sessions found for them in the latest EMIS upload.');
-    if (csvMismatches.absentHasCSV.has(c.id)) lines.push('Heads-up: EMIS shows sessions booked for them today.');
+    if (csvMismatches.presentNoCSV.has(c.id)) lines.push('Check: no sessions found for them in the latest EMIS upload.');
+    if (csvMismatches.absentHasCSV.has(c.id)) lines.push(`Check: EMIS shows sessions booked for them ${on}.`);
 
     // Audit trail: who last changed this clinician's status for this day.
     const ovMeta = data?.dailyOverrides?.[`${dateKey}-${selectedDay}`]?.meta?.[c.id];
-    if (ovMeta?.at) {
-      const when = new Date(ovMeta.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-      lines.push(`Changed by ${ovMeta.by || 'a colleague'} \u00b7 ${when}`);
-    }
-    return { status, lines };
+    if (ovMeta?.at) lines.push(`Changed by ${ovMeta.by || 'a colleague'}, ${stamp(ovMeta.at)}`);
+    return { chip: chipFor(c, status), lines };
   };
 
   const handleGenerate = () => {
@@ -257,12 +240,12 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
     }
 
     navigator.clipboard.writeText(s.trim());
-    toast('Copied to clipboard', 'success', 2000);
+    toast?.(`${selectedDay} copied for EMIS`, 'success', 2000);
   };
 
   const handleCopyWeek = () => {
     const missing = DAYS.filter(d => { const dk = getDateKeyForDay(d); return !isClosedDay(dk) && !data?.allocationHistory?.[dk]; });
-    if (missing.length > 0) { toast?.(`Nothing allocated yet for ${missing.join(', ')}`, 'warning', 4000); return; }
+    if (missing.length > 0) { toast?.(`The week cannot be copied yet: no cover is saved for ${missing.join(', ')}`, 'warning', 5000); return; }
 
     let s = 'BUDDY COVER\n';
     const wcDate = new Date(getDateKeyForDay('Monday') + 'T12:00:00');
@@ -320,7 +303,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
     });
 
     navigator.clipboard.writeText(s.trim());
-    toast('Week copied to clipboard', 'success', 2000);
+    toast?.('Week copied for EMIS', 'success', 2000);
   };
 
   // Week strip data
@@ -364,7 +347,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
     if (!t) return;
     const next = applyTransition(data, clinicianId, t.key, {
       untilDate: transitionUntil || undefined,
-      by: data?._v4?.userDisplayName || null,
+      by: me,
     });
     // saveData is the persistence path: the save route's Mutation 6b writes
     // wind_down for any clinician whose incoming copy carries the field.
@@ -523,25 +506,25 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
   const undoWindDown = async (clinicianId) => {
     if (!canEdit) return;
     const c = cliniciansList.find((x) => x.id === clinicianId) || (data.clinicians || []).find?.((x) => x.id === clinicianId);
-    const label = c?.windDown?.type === 'sick' ? 'Long term absence' : 'Has left';
-    if (!(await confirmDialog({ title: `Undo ${label.toLowerCase()}?`, message: `${c?.name || 'This clinician'} returns to normal and the wind-down cover is removed.`, confirmLabel: 'Undo', danger: true }))) return;
-    saveData(undoTransition(data, clinicianId, { by: data?._v4?.userDisplayName || null }));
+    const label = c?.windDown?.type === 'sick' ? 'long term absence' : 'has left';
     setWdMenuOpen(null);
+    if (!(await confirmDialog({ title: `Undo ${label} for ${c?.name || 'this clinician'}?`, message: 'They go back to their usual working days, and the cover that was set up for the period is removed.', confirmLabel: 'Undo status', danger: true }))) return;
+    saveData(undoTransition(data, clinicianId, { by: me }));
   };
 
   const adjustWindDown = async (clinicianId) => {
     if (!canEdit) return;
     const c = (data.clinicians || []).find((x) => x.id === clinicianId);
     if (!c?.windDown) return;
+    setWdMenuOpen(null);
     const v = await promptDialog({
-      title: 'Change the wind-down end date', message: `${c.name} is currently covered until ${c.windDown.endDate}.`,
+      title: 'Change the end date', message: `${c.name} is covered until ${longDate(c.windDown.endDate)}.`,
       label: 'New end date', type: 'date', defaultValue: c.windDown.endDate,
       validate: (x) => (!/^\d{4}-\d{2}-\d{2}$/.test(x) ? 'Pick a date.' : x < (c.windDown.startDate || '') ? 'The end date is before the start date.' : ''),
     });
-    if (!v) { setWdMenuOpen(null); return; }
-    const adjusted = adjustTransition(data, clinicianId, v.trim(), { by: data?._v4?.userDisplayName || null });
+    if (!v) return;
+    const adjusted = adjustTransition(data, clinicianId, v.trim(), { by: me });
     saveData(adjusted);
-    setWdMenuOpen(null);
   };
 
   // Group this week's presentNoCSV mismatches by clinician; if someone is
@@ -593,7 +576,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
   const headline = buddyHeadline({
     absentIds, dayOffIds,
     allocations: currentAlloc?.allocations || {}, dayOffAllocations: currentAlloc?.dayOffAllocations || {},
-    generated: !!currentAlloc, closed,
+    generated: !!currentAlloc, closed, past,
   });
 
   // The board is generated FROM the TeamNet sync, and a fortnight-old one
@@ -603,7 +586,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
   const syncLabel = data.lastSyncTime
     ? (syncStale
         ? `TeamNet synced ${Math.floor(syncAgeH / 24)} day${Math.floor(syncAgeH / 24) === 1 ? '' : 's'} ago`
-        : `TeamNet synced ${new Date(data.lastSyncTime).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`)
+        : `TeamNet synced ${stamp(data.lastSyncTime)}`)
     : 'TeamNet not synced';
   const onThisWeek = selectedWeek.getTime() === getActiveWeekStart().getTime();
 
@@ -622,46 +605,62 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
     ...absentClinicians.map((c) => ({ c, live: 'absent' })),
     ...dayOffClinicians.map((c) => ({ c, live: 'dayOff' })),
   ];
+  // Cover is "worked out" when a saved entry exists and either gives someone
+  // to somebody or has nobody to give (everyone in is a finished answer too).
+  const worked = !!currentAlloc && (hasAllocations || awayRows.length === 0);
   const canReassign = canEdit && !past;
   const reassignTargets = awayRows.filter((r) => coverOf[r.c.id]).map((r) => ({ absentId: r.c.id, coverType: coverOf[r.c.id].stored, currentCovererId: coverOf[r.c.id].covererId }));
 
-  const reasonFor = (c, live) => {
+  // The one chip for a person on this day, used by the cover table, the
+  // Attendance list and the hover card, so the three can never disagree.
+  // The WORD is the reason when one is recorded; the TONE is the state:
+  // red is away (cover files and actions), grey is a day off (cover only
+  // views). A reason that lands on a day off says so in words as well
+  // ("Annual leave, day off"), because leave on its own reads as away.
+  const chipFor = (c, status) => {
+    if (status === 'present') return { label: 'In', tone: 'ok', state: 'In' };
+    const away = status === 'absent';
+    const state = away ? 'Away' : 'Day off';
     const wd = windDownFor(c, dateKey);
     const why = whyOf(c.id);
-    const cpd = isCpdOn(data, c.id, dateKey);
-    if (c.longTermAbsent) return { label: 'Long term absence', tone: 'short' };
-    if (wd) return { label: wd.type === 'sick' ? 'Long term absence' : 'Leaving', tone: 'short' };
-    if (hasPlannedAbsence(c.id, dateKey)) {
-      const r = String(getPlannedAbsenceReason(c.id, dateKey) || 'Leave');
-      return { label: r.charAt(0).toUpperCase() + r.slice(1), tone: /train|study|cpd|course/i.test(r) ? 'tight' : 'short' };
-    }
-    if (cpd) return { label: 'CPD', tone: 'tight' };
-    if (overriddenIds.has(c.id) || why === 'manual') return { label: live === 'absent' ? 'Set as away' : 'Set as day off', tone: live === 'absent' ? 'short' : 'mute' };
-    if (why === 'emis-out-swap') return { label: 'Swapped day off', tone: 'mute' };
-    if (why === 'emis-out-run') return { label: 'Not in EMIS', tone: 'short' };
-    return live === 'absent' ? { label: 'Away', tone: 'short' } : { label: 'Day off', tone: 'mute' };
+    const byHand = overriddenIds.has(c.id) || why === 'manual';
+    let label = null; let tone = away ? 'short' : 'mute';
+    if (byHand) label = null;                                   // a hand change is the whole story
+    else if (c.longTermAbsent || wd?.type === 'sick') label = 'Long term absence';
+    else if (wd) label = 'Leaving';
+    else if (hasPlannedAbsence(c.id, dateKey)) {
+      label = tidyReason(getPlannedAbsenceReason(c.id, dateKey));
+      if (/train|study|cpd|course/i.test(label)) tone = 'tight';
+    } else if (isCpdOn(data, c.id, dateKey)) { label = 'CPD'; tone = 'tight'; }
+    else if (why === 'emis-out-swap') label = 'Swapped day off';
+    else if (why === 'emis-out-run') label = 'Not in EMIS';
+    if (!label || label === state) return { label: state, tone, state };
+    const saysDayOff = /day off/i.test(label);
+    return { label: away || saysDayOff ? label : `${label}, day off`, tone, state };
   };
 
-  const hoverProps = (c) => ({
-    onMouseEnter: (e) => { const r = e.currentTarget.getBoundingClientRect(); setHovered({ id: c.id, rect: { top: r.top, left: r.left, width: r.width, height: r.height } }); },
-    onMouseLeave: () => setHovered((h) => (h?.id === c.id ? null : h)),
-  });
+  // The "why" card opens on hover and on keyboard focus.
+  const showWhy = (c) => (e) => { const r = e.currentTarget.getBoundingClientRect(); setHovered({ id: c.id, rect: { top: r.top, left: r.left, width: r.width, height: r.height } }); };
+  const hideWhy = (c) => () => setHovered((h) => (h?.id === c.id ? null : h));
+  const hoverProps = (c) => ({ onMouseEnter: showWhy(c), onMouseLeave: hideWhy(c), onFocus: showWhy(c), onBlur: hideWhy(c) });
 
   const coverCell = (row) => {
     const cov = coverOf[row.c.id];
     const coverer = cov ? getClinicianById(cov.covererId) : null;
-    if (!coverer) return <Chip tone="short" title="Nobody in today has been given this person. Cover is worked out again whenever attendance changes.">No cover</Chip>;
+    if (!coverer) return <Chip tone="short" title="Nobody who is in has been given this person. Cover is worked out again whenever attendance changes.">No cover</Chip>;
     const ov = overrideFor(row.c.id);
-    const title = ov ? `Reassigned by hand: ${ov.reason}` : (canReassign ? 'Click to reassign' : undefined);
+    const title = ov ? `Reassigned by hand: ${ov.reason}` : (canReassign ? 'Reassign to someone else' : undefined);
     const inner = (
       <>
         <Sq size={30} colour={colourOf(coverer)}>{coverer.initials || '??'}</Sq>
-        <span className="min-w-0" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{coverer.name}</span>
-        {ov && <span aria-label="Reassigned by hand" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--accent-2)', flex: 'none' }} />}
+        <span className="min-w-0" style={{ overflowWrap: 'anywhere' }}>
+          {coverer.name}
+          {ov && <span role="img" aria-label="Reassigned by hand" style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: 'var(--accent-2)', marginLeft: 6, verticalAlign: 'middle' }} />}
+        </span>
       </>
     );
     return canReassign ? (
-      <button type="button" title={title} className="sl-r text-left" style={{ gap: 8, background: 'none', border: 0, padding: 0, color: 'inherit', cursor: 'pointer', maxWidth: '100%' }}
+      <button type="button" title={title} aria-label={`${coverer.name} covers ${row.c.name}. Reassign`} className="sl-r text-left" style={{ gap: 8, minHeight: 36, background: 'none', border: 0, padding: 0, color: 'inherit', cursor: 'pointer', maxWidth: '100%' }}
         onClick={() => setOverrideTarget({ absentId: row.c.id, coverType: cov.stored, currentCovererId: cov.covererId })}>{inner}</button>
     ) : <span className="sl-r" title={title} style={{ gap: 8 }}>{inner}</span>;
   };
@@ -687,27 +686,44 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
     const off = ensureArray(st ? st.dayOff : getDayOffClinicians(day)).filter((id) => buddyIds.has(id)).length;
     const isClosed = isClosedDay(dk);
     const ready = !!data?.allocationHistory?.[dk];
-    const leave = (weekAbsences[day] || []).map((a) => `${a.clinician.name}: ${a.reason}`);
+    const leave = (weekAbsences[day] || []).map((a) => `${a.clinician.name}: ${tidyReason(a.reason)}`);
     const tip = isClosed
       ? `Closed${getClosedReason(dk) ? `: ${getClosedReason(dk)}` : ''}`
-      : [`${abs} absent, ${off} on a day off`, ready ? null : 'Cover not worked out yet', leave.length ? `On leave (${leave.length}):\n${leave.join('\n')}` : null].filter(Boolean).join('\n');
-    return { day, dk, date: new Date(dk + 'T12:00:00').getDate(), away: abs + off, isClosed, ready, tip };
+      : [abs + off === 0 ? 'Everyone is in' : `${abs + off} not in: ${notInBreakdown(abs, off)}`, ready || isPastDate(dk) ? null : 'Cover not worked out yet', leave.length ? `Leave recorded (${leave.length}):\n${leave.join('\n')}` : null].filter(Boolean).join('\n');
+    return { day, dk, date: new Date(dk + 'T12:00:00').getDate(), notIn: abs + off, isClosed, ready: ready || isPastDate(dk), tip };
   });
 
   const [shareHost, setShareHost] = useState('www.gpdash.net');
   useEffect(() => { setShareHost(window.location.host.replace(/^app\./, '')); }, []);
   const isPublic = !!(data?._v4?.practiceBuddyCoverPublic && slug);
 
-  const STATUS_CHIP = { present: { label: 'In', tone: 'ok' }, absent: { label: 'Away', tone: 'short' }, dayoff: { label: 'Day off', tone: 'mute' } };
   const dot = (tone, ch, label) => (
-    <span title={label} aria-label={label} className="sl-h" style={{ width: 16, height: 16, borderRadius: '50%', flex: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, lineHeight: 1, background: `var(--sl-${tone})`, color: 'var(--sl-tile-ink)' }}>{ch}</span>
+    <span role="img" title={label} aria-label={label} className="sl-h" style={{ width: 16, height: 16, borderRadius: '50%', flex: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, lineHeight: 1, background: `var(--sl-${tone})`, color: 'var(--sl-tile-ink)' }}>{ch}</span>
   );
+
+  // First visit: nobody is in the buddy pool yet, so the board would be an
+  // empty week. Say so, and point straight at where people are switched on.
+  if (cliniciansList.length === 0) {
+    return (
+      <div>
+        <PageTop headline="Buddy cover. Nobody takes part yet." sub="Choose who shares cover and the board fills in" />
+        <Panel pad tone="tight">
+            <h2 className="sl-title" style={{ fontSize: 16 }}>Nobody is in the buddy cover pool yet</h2>
+            <p style={{ margin: '6px 0 0', lineHeight: 1.5, color: 'var(--g-text-soft)', maxWidth: '70ch' }}>
+              Buddy cover works out who looks after the results of colleagues who are not in. First choose who takes part: in Team, People, switch on &ldquo;in buddy system&rdquo; for the GPs and other clinicians who share cover. GP partners and salaried GPs are switched on by default.
+            </p>
+            {slug && canEdit && <a href={`/p/${slug}?section=team-people&grid=open`} className="sl-btn sl-btn-primary" style={{ marginTop: 12 }}>Choose who takes part</a>}
+            {!canEdit && <p className="sl-d" style={{ margin: '8px 0 0', fontSize: 13 }}>Ask a practice manager or partner to set this up.</p>}
+          </Panel>
+      </div>
+    );
+  }
 
   return (
     <div>
       <PageTop
         headline={{ ...headline, title: `Buddy cover. ${headline.title}` }}
-        sub={formatDate(dateKey)}
+        sub={longDate(dateKey, true)}
         actions={<>
           <div className="sl-seg" role="group" aria-label="Week">
             <button type="button" aria-label="Previous week" title="Previous week ( [ )" onClick={() => setSelectedWeek(addWeeks(selectedWeek, -1))}>&#9664;</button>
@@ -717,26 +733,15 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
           {!onThisWeek && <button type="button" className="sl-btn" onClick={() => { setSelectedWeek(getActiveWeekStart()); setSelectedDay(getCurrentDay()); }}>This week</button>}
           <span className="sl-r" style={{ gap: 6, fontSize: 13 }}>
             <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', flex: 'none', background: !data.lastSyncTime ? 'var(--g-text-mid)' : syncStale ? 'var(--sl-tight)' : 'var(--sl-ok)' }} />
-            <span style={{ color: syncStale ? 'var(--sl-tight-fg)' : 'var(--g-text-mid)' }}>{syncLabel}</span>
-            {syncStatus && <span style={{ color: 'var(--sl-ok-fg)' }}>{syncStatus}</span>}
+            <span title={syncStale ? 'Leave added to TeamNet since then is not on this board yet. Sync now to bring it in.' : undefined} style={{ color: syncStale ? 'var(--sl-tight-fg)' : 'var(--g-text-mid)' }}>{syncLabel}</span>
+            {syncStatus && <span role="status" style={{ color: /error|fail|first/i.test(syncStatus) ? 'var(--sl-short-fg)' : 'var(--sl-ok-fg)' }}>{syncStatus}</span>}
           </span>
-          {helpers?.syncTeamNet && <button type="button" className="sl-btn" onClick={() => helpers.syncTeamNet()}>Sync now</button>}
+          {/* The sync endpoint refuses anyone outside the management roles. */}
+          {canEdit && helpers?.syncTeamNet && <button type="button" className="sl-btn" onClick={() => helpers.syncTeamNet()}>Sync now</button>}
         </>}
       />
 
       <div className="flex flex-col" style={{ gap: 14 }}>
-        {/* First visit: nobody is in the buddy pool yet, so everything below
-            would be empty. Point straight at where people are switched on. */}
-        {cliniciansList.length === 0 && (
-          <Panel pad tone="tight">
-            <h2 className="sl-title" style={{ fontSize: 16 }}>No one is in the buddy-cover pool yet</h2>
-            <p style={{ margin: '6px 0 0', lineHeight: 1.5, color: 'var(--g-text-soft)' }}>
-              Buddy cover works out who covers absent colleagues, but first you need to choose which clinicians are part of the pool. Head to clinician setup and switch on &ldquo;in buddy system&rdquo; for the GPs and other clinicians who take part. GP partners and salaried GPs are switched on by default.
-            </p>
-            {slug && <a href={`/p/${slug}?section=team-people&grid=open`} className="sl-btn sl-btn-primary" style={{ marginTop: 12 }}>Set up clinicians</a>}
-          </Panel>
-        )}
-
         {/* The week: one card a day. */}
         <div className="flex" style={{ gap: 8 }} role="group" aria-label="Day">
           {dayCards.map((d) => {
@@ -753,10 +758,10 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                   opacity: d.isClosed && !sel ? 0.6 : 1,
                 }}>
                 <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{d.day.slice(0, 3)} {d.date}</span>
-                {isToday(d.dk) && <span aria-label="Today" title="Today" style={{ position: 'absolute', top: 5, right: 5, width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-2)' }} />}
+                {isToday(d.dk) && <span role="img" aria-label="Today" title="Today" style={{ position: 'absolute', top: 5, right: 5, width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-2)' }} />}
                 <span className="sl-r" style={{ gap: 6, fontSize: 13, color: 'var(--g-text-mid)', whiteSpace: 'nowrap' }}>
-                  {d.isClosed ? 'Closed' : `${d.away} away`}
-                  {!d.isClosed && !d.ready && <span aria-label="Cover not worked out yet" style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--sl-tight)', flex: 'none' }} />}
+                  {d.isClosed ? 'Closed' : d.notIn === 0 ? 'All in' : `${d.notIn} not in`}
+                  {!d.isClosed && !d.ready && <span role="img" aria-label="Cover not worked out yet" style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--sl-tight)', flex: 'none' }} />}
                 </span>
               </button>
             );
@@ -771,7 +776,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                   <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="var(--g-text-mid)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ marginBottom: 8 }}>
                     <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" /><path d="M9 22V12h6v10" />
                   </svg>
-                  <h2 className="sl-title">Practice Closed</h2>
+                  <h2 className="sl-title">Practice closed</h2>
                   <div className="sl-d">{getClosedReason(dateKey)}</div>
                   {canEdit && !past && <button type="button" className="sl-btn" style={{ marginTop: 12 }} onClick={() => toggleClosedDay(dateKey)}>Mark as open</button>}
                 </div>
@@ -783,7 +788,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                 right={<>
                   {/* Cover works itself out whenever attendance moves, so this
                       is only the way out for a day that somehow has nothing. */}
-                  {canEdit && !hasAllocations && !past && presentClinicians.length > 0 && (
+                  {canEdit && !worked && !past && presentClinicians.length > 0 && (
                     <button type="button" className="sl-btn sl-btn-primary" onClick={handleGenerate}>Generate</button>
                   )}
                   {canReassign && reassignTargets.length > 0 && (
@@ -799,35 +804,62 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                   )}
                 </>}
               >
-                {!hasAllocations ? (
+                {!worked ? (
                   <div style={{ padding: '16px 20px 18px' }}>
                     <div className="sl-in" style={{ padding: '14px 16px', borderStyle: 'dashed' }}>
-                      <div style={{ fontWeight: 500, color: 'var(--g-text-hi)' }}>Nothing allocated{selectedDay ? ` for ${selectedDay}` : ''} yet.</div>
+                      <div style={{ fontWeight: 500, color: 'var(--g-text-hi)' }}>{past ? `No cover recorded for ${selectedDay}.` : `No cover worked out for ${selectedDay} yet.`}</div>
                       <div className="sl-d" style={{ fontSize: 13, marginTop: 4 }}>
-                        {presentClinicians.length > 0 && !past
-                          ? 'Cover fills in on its own once attendance is set. Generate forces it if the day stays empty.'
-                          : 'Set who is in and cover will be allocated.'}
+                        {past
+                          ? 'No cover was recorded for this day, and past days cannot be changed.'
+                          : !canEdit
+                            ? 'Cover appears here once a practice manager or partner has set who is in.'
+                            : presentClinicians.length > 0
+                              ? 'Cover fills in on its own once attendance is set. Generate works it out now.'
+                              : 'Nobody is set as in. Set who is in under Attendance and cover is worked out.'}
                       </div>
                     </div>
                   </div>
                 ) : awayRows.length === 0 ? (
-                  <div className="sl-d" style={{ padding: '18px 20px' }}>Everyone is in, so nobody needs their results covering.</div>
+                  <div className="sl-d" style={{ padding: '18px 20px' }}>Everyone is in, so nobody needs their results covered.</div>
                 ) : (
-                  <div style={{ padding: '4px 20px 8px', overflowX: 'auto' }}>
+                  <>
+                  {/* Phone: one block a person, so who covers them is never
+                      off the side of the screen. */}
+                  <ul className="md:hidden" style={{ listStyle: 'none', margin: 0, padding: '2px 14px 6px' }}>
+                    {awayRows.map((row) => {
+                      const reason = chipFor(row.c, row.live === 'absent' ? 'absent' : 'dayoff');
+                      return (
+                        <li key={row.c.id} className="sl-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                          <span className="sl-sb" style={{ alignItems: 'flex-start' }}>
+                            <span className="sl-r min-w-0" style={{ gap: 8 }}>
+                              <Sq size={30} colour={colourOf(row.c)}>{row.c.initials || '??'}</Sq>
+                              <b style={{ fontWeight: 600, color: 'var(--g-text-max)', overflowWrap: 'anywhere' }}>{row.c.name}</b>
+                            </span>
+                            <Chip tone={reason.tone} style={{ flex: 'none', whiteSpace: 'normal', textAlign: 'right' }}>{reason.label}</Chip>
+                          </span>
+                          <span className="sl-r" style={{ gap: 8, flexWrap: 'wrap' }}>
+                            <span className="sl-d" style={{ fontSize: 13, flex: 'none' }}>{row.live === 'absent' ? 'File and action:' : 'View only:'}</span>
+                            {coverCell(row)}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div className="hidden md:block" style={{ padding: '4px 20px 8px', overflowX: 'auto' }}>
                     <table className="sl-table" style={{ minWidth: 560 }}>
                       <thead><tr>
-                        <th scope="col" style={{ width: '27%' }}>Away</th>
+                        <th scope="col" style={{ width: '27%' }}>Not in</th>
                         <th scope="col" style={{ width: '19%' }}>Reason</th>
                         <th scope="col" style={{ width: '27%' }}>File and action</th>
                         <th scope="col" style={{ width: '27%' }}>View only</th>
                       </tr></thead>
                       <tbody>
                         {awayRows.map((row) => {
-                          const reason = reasonFor(row.c, row.live);
+                          const reason = chipFor(row.c, row.live === 'absent' ? 'absent' : 'dayoff');
                           return (
                             <tr key={row.c.id}>
                               <th scope="row">
-                                <span className="sl-r" style={{ gap: 8, cursor: 'help' }} {...hoverProps(row.c)}>
+                                <span className="sl-r" tabIndex={0} style={{ gap: 8, cursor: 'help' }} {...hoverProps(row.c)}>
                                   <Sq size={30} colour={colourOf(row.c)}>{row.c.initials || '??'}</Sq>
                                   <b style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{row.c.name}</b>
                                 </span>
@@ -841,6 +873,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                       </tbody>
                     </table>
                   </div>
+                  </>
                 )}
               </Panel>
             )}
@@ -855,21 +888,21 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                   <h2 className="sl-title" style={{ fontSize: 16 }}>Check against EMIS</h2>
                 </span>
                 {!huddleData ? (
-                  <p style={{ margin: 0, lineHeight: 1.45 }}>Upload the appointment CSV to check the board against EMIS.</p>
+                  <p style={{ margin: 0, lineHeight: 1.45 }}>No EMIS appointment report has been uploaded, so there is nothing to check against. Until one is, who is in comes from working days and TeamNet. Upload the report on Today.</p>
                 ) : (
                   <>
                     <p className="sl-d" style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>{emisLine}.</p>
-                    {canEdit && issueCount === 0 && <p style={{ margin: 0, lineHeight: 1.45 }}>No inconsistencies. The board matches EMIS for this week&apos;s editable days.</p>}
+                    {canEdit && issueCount === 0 && <p style={{ margin: 0, lineHeight: 1.45 }}>Nothing to check. Attendance matches EMIS for the days of this week that can still be changed.</p>}
                   </>
                 )}
 
                 {issueCount > 0 && (
-                  <div className="flex flex-col" style={{ gap: 6, maxHeight: 300, overflowY: 'auto', margin: '0 -4px', padding: '0 4px' }}>
+                  <div className="flex flex-col" style={{ gap: 6 }}>
                     {windDownAlerts.map((a) => (
                       <div key={`wd-${a.clinicianId}`} className="sl-in" style={{ ...issueBox, borderColor: 'color-mix(in srgb, var(--sl-short) 50%, transparent)' }}>
-                        <b style={{ fontWeight: 600, color: 'var(--sl-short-fg)' }}>{a.name}: marked as left, but EMIS still shows sessions</b>
+                        <b style={{ fontWeight: 600, color: 'var(--sl-short-fg)' }}>{a.name}: set as left, but EMIS still shows sessions</b>
                         <span className="sl-d" style={{ fontSize: 13, lineHeight: 1.45 }}>Someone who has left should not appear in EMIS at all, yet they have booked sessions on {a.days.join(', ')}. Either their EMIS rota was not removed, or the status was set in error.</span>
-                        <span><button type="button" className="sl-btn sl-btn-sm" onClick={() => undoWindDown(a.clinicianId)}>Undo Has left</button></span>
+                        <span><button type="button" className="sl-btn sl-btn-sm" onClick={() => undoWindDown(a.clinicianId)}>Undo has left</button></span>
                       </div>
                     ))}
                     {rotaSuggestions.map((sug) => (
@@ -886,10 +919,10 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                       <div key={`sg-${g.id}`} className="sl-in" style={issueBox}>
                         <b style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{g.name}</b>
                         <span style={{ fontSize: 13, lineHeight: 1.45, color: 'var(--sl-tight-fg)' }}>No booked EMIS sessions on any of their days this week ({g.days.join(', ')}).</span>
-                        <span className="sl-d" style={{ fontSize: 13, lineHeight: 1.45 }}>If they have left or are off long-term, set a status so their work keeps getting covered:</span>
+                        <span className="sl-d" style={{ fontSize: 13, lineHeight: 1.45 }}>If they have left or are off long term, set a status so their work keeps getting covered.</span>
                         {transitionOpen?.id !== g.id && (
                           <div>
-                            <button type="button" className="sl-btn sl-btn-sm" aria-expanded={suggestMenuOpen === g.id} onClick={() => setSuggestMenuOpen(suggestMenuOpen === g.id ? null : g.id)}>Set status <span aria-hidden="true" style={{ fontSize: 11 }}>&#9662;</span></button>
+                            <button type="button" className="sl-btn sl-btn-sm" aria-haspopup="menu" aria-expanded={suggestMenuOpen === g.id} onClick={() => setSuggestMenuOpen(suggestMenuOpen === g.id ? null : g.id)}>Set status <span aria-hidden="true" style={{ fontSize: 11 }}>&#9662;</span></button>
                             {suggestMenuOpen === g.id && (
                               <div className="sl-in" style={{ marginTop: 6, overflow: 'hidden', background: 'var(--g-panel)' }}>
                                 {Object.values(STATUS_TRANSITIONS).map((t) => (
@@ -898,7 +931,7 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                                     className="block w-full text-left"
                                     style={{ padding: '8px 12px', fontSize: 13, color: 'var(--g-text-hi)', background: 'transparent', border: 0, borderBottom: '1px solid var(--sl-line)', cursor: 'pointer' }}>
                                     <span className="block" style={{ fontWeight: 600 }}>{t.label}</span>
-                                    <span className="block sl-d" style={{ marginTop: 2 }}>{t.key === 'left_winddown' ? 'Covered while their work winds down, then removed' : 'Absent for an estimated period, auto-back when EMIS shows them'}</span>
+                                    <span className="block sl-d" style={{ marginTop: 2 }}>{t.key === 'left_winddown' ? 'Covered while their work winds down, then removed' : 'Away for an estimated period, and back automatically when EMIS shows them'}</span>
                                   </button>
                                 ))}
                               </div>
@@ -915,10 +948,10 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                             <div className="sl-in" style={{ padding: '10px 12px', background: 'var(--g-panel)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                               <b style={{ fontWeight: 600, fontSize: 13, color: 'var(--g-text-hi)' }}>{t.label}: {g.name}</b>
                               <label className="sl-r sl-d" style={{ gap: 8, fontSize: 13, flexWrap: 'wrap' }}>
-                                Until:
+                                Until
                                 <input type="date" value={until} min={new Date().toISOString().slice(0, 10)} onChange={(e) => setTransitionUntil(e.target.value)}
-                                  style={{ minHeight: 34, padding: '0 8px', borderRadius: 8, fontSize: 13, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-hi)' }} />
-                                <span>(about {weeksApprox} wk{weeksApprox === 1 ? '' : 's'})</span>
+                                  style={{ minHeight: 36, padding: '0 8px', borderRadius: 8, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-hi)' }} />
+                                <span>(about {weeksApprox} week{weeksApprox === 1 ? '' : 's'})</span>
                               </label>
                               <span className="sl-d" style={{ fontSize: 13, lineHeight: 1.45 }}>{t.describe(weeksApprox, untilPretty)}</span>
                               <span className="sl-r" style={{ gap: 6 }}>
@@ -936,12 +969,12 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                         <span style={{ lineHeight: 1.45 }}>
                           <b style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{m.name}</b> <span className="sl-d">{m.day}</span><br />
                           <span style={{ fontSize: 13, color: 'var(--sl-tight-fg)' }}>
-                            {m.type === 'presentNoCSV' ? 'Marked present, but EMIS has no sessions' : m.type === 'leaveClash' ? 'Shown as in: EMIS has sessions, but TeamNet has leave' : 'Marked absent, but EMIS has sessions'}
+                            {m.type === 'presentNoCSV' ? 'Shown as in, but EMIS has no sessions' : m.type === 'leaveClash' ? 'Shown as in: EMIS has sessions, but TeamNet has leave' : 'Shown as away, but EMIS has sessions'}
                           </span>
                         </span>
                         <span className="sl-r" style={{ gap: 6 }}>
-                          <button type="button" className="sl-btn sl-btn-sm" onClick={() => togglePresence(m.id, m.day, 'present', { confirm: true })}>Present</button>
-                          <button type="button" className="sl-btn sl-btn-sm" onClick={() => togglePresence(m.id, m.day, 'absent', { confirm: true })}>Absent</button>
+                          <button type="button" className="sl-btn sl-btn-sm" aria-label={`${m.name}, ${m.day}: set as in`} onClick={() => togglePresence(m.id, m.day, 'present', { confirm: true })}>In</button>
+                          <button type="button" className="sl-btn sl-btn-sm" aria-label={`${m.name}, ${m.day}: set as away`} onClick={() => togglePresence(m.id, m.day, 'absent', { confirm: true })}>Away</button>
                         </span>
                       </div>
                     ))}
@@ -950,9 +983,9 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
 
                 {canEdit && cliniciansListWithWindDown.length > 0 && (
                   <div className="sl-d" style={{ fontSize: 13, lineHeight: 1.5 }}>
-                    <span className="sl-k" style={{ display: 'block', marginBottom: 2 }}>Wind-downs in progress</span>
+                    <span className="sl-k" style={{ display: 'block', marginBottom: 2 }}>Leaving or long term absent</span>
                     {cliniciansListWithWindDown.map((c) => (
-                      <div key={c.id}>{c.name}: {c.windDown.type === 'sick' ? 'long term absence' : 'leaving'}, until {new Date(c.windDown.endDate + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</div>
+                      <div key={c.id}>{c.name}: {c.windDown.type === 'sick' ? 'long term absence' : 'leaving'}, covered until {shortDate(c.windDown.endDate)}</div>
                     ))}
                   </div>
                 )}
@@ -964,17 +997,17 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                       {decidedThisWeek.map((d, i) => (
                         <div key={`${d.id}-${d.day}-${i}`} style={{ fontSize: 13, lineHeight: 1.45 }}>
                           <b style={{ fontWeight: 600, color: 'var(--g-text-hi)' }}>{d.name}</b> <span className="sl-d">{d.day}</span>{' '}
-                          <span style={{ fontWeight: 600, color: d.to === 'present' ? 'var(--sl-ok-fg)' : d.to === 'absent' ? 'var(--sl-short-fg)' : 'var(--g-text-mid)' }}>{d.to === 'present' ? 'Present' : d.to === 'absent' ? 'Absent' : 'Day off'}</span>
-                          <div className="sl-d">{d.by || 'A colleague'}{d.at ? ` \u00b7 ${new Date(d.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</div>
+                          <span style={{ fontWeight: 600, color: d.to === 'present' ? 'var(--sl-ok-fg)' : d.to === 'absent' ? 'var(--sl-short-fg)' : 'var(--g-text-mid)' }}>{d.to === 'present' ? 'In' : d.to === 'absent' ? 'Away' : 'Day off'}</span>
+                          <div className="sl-d">{d.by || 'A colleague'}{d.at ? `, ${stamp(d.at)}` : ''}</div>
                         </div>
                       ))}
                     </div>
                   </details>
                 )}
 
-                {canEdit && data?._v4?.practiceId && (
-                  <a href={`/v4/practice/${data._v4.practiceId}`} className="sl-link" style={{ alignSelf: 'flex-start' }}
-                    title="Open the working days grid on the practice page: the three session rota that buddy cover runs on">Edit working days</a>
+                {canEdit && slug && (
+                  <a href={`/p/${slug}?section=team-people&grid=open`} className="sl-link" style={{ alignSelf: 'flex-start' }}
+                    title="Each person's usual working days, which attendance falls back on when EMIS has nothing">Working days grid</a>
                 )}
               </section>
 
@@ -984,14 +1017,14 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                 {isPublic ? (
                   <>
                     <a href={`/buddy/${slug}`} target="_blank" rel="noreferrer" className="sl-m" style={{ fontSize: 14, color: 'var(--sl-over-fg)', textDecoration: 'none', overflowWrap: 'anywhere' }}>{shareHost}/buddy/{slug}</a>
-                    <span className="sl-d" style={{ fontSize: 13 }}>Public page, refreshes every 2 minutes.</span>
+                    <span className="sl-d" style={{ fontSize: 13, lineHeight: 1.45 }}>The team&apos;s page: no sign-in, refreshes every 2 minutes. It shows who covers whom, never why someone is not in.</span>
                   </>
                 ) : (
-                  <span className="sl-d" style={{ fontSize: 13, lineHeight: 1.45 }}>The public buddy page is switched off for this practice, so the copies below carry no link.</span>
+                  <span className="sl-d" style={{ fontSize: 13, lineHeight: 1.45 }}>The team&apos;s public page is switched off for this practice{canEdit ? ', so the copies below carry no link. Switch it on in Practice settings, Buddy cover' : ''}.</span>
                 )}
                 {canEdit ? (
                   <span className="sl-r" style={{ gap: 8, flexWrap: 'wrap' }}>
-                    <button type="button" className="sl-btn" disabled={!hasAllocations || closed} title={hasAllocations && !closed ? `Copy ${selectedDay} in the layout EMIS takes` : 'Nothing allocated for this day yet'} onClick={handleCopyDay}>Copy day for EMIS</button>
+                    <button type="button" className="sl-btn" disabled={!worked || closed} title={closed ? 'The practice is closed on this day' : worked ? `Copy ${selectedDay} in the layout EMIS takes` : 'No cover worked out for this day yet'} onClick={handleCopyDay}>Copy day for EMIS</button>
                     <button type="button" className="sl-btn" title="Copy Monday to Friday in the layout EMIS takes" onClick={handleCopyWeek}>Copy week</button>
                   </span>
                 ) : null}
@@ -1002,10 +1035,10 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
           {!closed && (
             <Panel
               title="Attendance"
-              right={<span>{presentClinicians.length} in &middot; {absentClinicians.length + dayOffClinicians.length} away ({dayOffClinicians.length} on a day off)</span>}
+              right={<span>{[`${presentClinicians.length} in`, notInBreakdown(absentClinicians.length, dayOffClinicians.length)].filter(Boolean).join(' \u00b7 ')}</span>}
             >
               <div style={{ padding: '10px 16px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {(past || canEdit) && <span className="sl-d" style={{ fontSize: 13 }}>{past ? 'Past days are locked.' : 'Click a person to change them.'}</span>}
+                <span className="sl-d" style={{ fontSize: 13 }}>{past ? 'Past days cannot be changed.' : canEdit ? 'Select a person to change them: in, day off, away.' : 'Only practice managers and partners can change who is in.'}</span>
                 {siteGroups.map((grp) => (
                   <div key={grp.name} className="flex flex-col" style={{ gap: 6 }}>
                     <span className="sl-r" style={{ gap: 8, paddingTop: 4 }}>
@@ -1014,58 +1047,62 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                     </span>
                     {grp.people.map((c) => {
                       const status = getClinicianStatus(c.id, selectedDay);
-                      const chip = STATUS_CHIP[status] || STATUS_CHIP.dayoff;
+                      const chip = chipFor(c, status);
                       const hasPlanned = hasPlannedAbsence(c.id, dateKey);
-                      const plannedReason = getPlannedAbsenceReason(c.id, dateKey);
                       const isOverridden = overriddenIds.has(c.id);
                       const hasCsvFlag = csvMismatches.presentNoCSV.has(c.id) || csvMismatches.absentHasCSV.has(c.id);
                       const wd = windDownFor(c, dateKey);
                       const cov = findCoveringAbsence(data, c.id, dateKey);
                       const halfDay = (cov?.session === 'am' || cov?.session === 'pm') ? cov.session : null;
                       const pattern = dayPatternLabels[c.id] && dayPatternLabels[c.id] !== 'Not in' ? dayPatternLabels[c.id] : null;
+                      const until = cov?.endDate && cov.endDate !== dateKey ? `to ${shortDate(cov.endDate)}` : null;
+                      // The chip already names the reason for anyone who is not in,
+                      // so the line under the name only adds what the chip cannot.
+                      const reasonShown = status !== 'present' && !isOverridden;
                       const notes = [
                         pattern,
                         halfDay ? (halfDay === 'pm' ? 'PM off, in AM' : 'AM off, in PM') : null,
-                        hasPlanned && !wd ? `${plannedReason || 'Leave'}${cov?.endDate && cov.endDate !== dateKey ? ` until ${new Date(cov.endDate + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}` : null,
-                        halfDay && cov?.reason && !hasPlanned ? cov.reason : null,
-                        c.longTermAbsent ? 'Long term absence' : null,
+                        hasPlanned && !wd && !halfDay ? (reasonShown ? (until ? `Leave ${until}` : null) : [tidyReason(getPlannedAbsenceReason(c.id, dateKey)), until].filter(Boolean).join(' ')) : null,
+                        halfDay && cov?.reason ? tidyReason(cov.reason) : null,
                       ].filter(Boolean);
                       const editable = canEdit && !past;
+                      const stateLine = `${c.name}: ${chip.state}${chip.label !== chip.state ? `, ${chip.label}` : ''}`;
                       return (
-                        <div key={c.id} className="sl-in sl-r" {...hoverProps(c)}
+                        <div key={c.id} className="sl-in sl-r" onMouseEnter={showWhy(c)} onMouseLeave={hideWhy(c)}
                           onClick={editable ? () => togglePresence(c.id, selectedDay) : undefined}
-                          style={{ minHeight: 44, padding: '4px 10px', cursor: editable ? 'pointer' : 'help', opacity: wd ? 0.6 : 1 }}>
+                          style={{ minHeight: 48, padding: '4px 10px', cursor: editable ? 'pointer' : 'help' }}>
                           <Sq size={28} colour={colourOf(c)}>{c.initials || '??'}</Sq>
-                          <span className="min-w-0" style={{ flex: 1, lineHeight: 1.25 }}>
+                          <span className="min-w-0" style={{ flex: 1, lineHeight: 1.3 }}>
                             <span className="sl-r" style={{ gap: 6 }}>
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                              <span title={c.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: wd ? 'var(--g-text-mid)' : undefined }}>{c.name}</span>
                               {isOverridden && dot('tight', '!', 'Changed by hand')}
                               {hasCsvFlag && dot('over', '?', 'Does not match EMIS')}
                             </span>
                             {(notes.length > 0 || wd) && (
                               <span className="sl-r sl-d" style={{ gap: 6, fontSize: 12, flexWrap: 'wrap' }}>
-                                {wd && (
-                                  <span className="relative">
-                                    <button type="button" className="sl-link" style={{ fontSize: 12 }}
-                                      title={canEdit ? 'Click to adjust or undo this status' : windDownLabel(wd)}
-                                      onClick={canEdit ? (e) => { e.stopPropagation(); setWdMenuOpen((m) => (m === c.id ? null : c.id)); } : (e) => e.stopPropagation()}>{windDownLabel(wd)}</button>
-                                    {wdMenuOpen === c.id && canEdit && (
-                                      <span className="absolute left-0 top-full z-20 flex flex-col sl-in" style={{ marginTop: 4, minWidth: 160, overflow: 'hidden', background: 'var(--surface-solid)', boxShadow: 'var(--sl-shadow)' }} onClick={(e) => e.stopPropagation()}>
-                                        <button type="button" onClick={() => adjustWindDown(c.id)} className="text-left" style={{ padding: '9px 12px', fontSize: 13, background: 'none', border: 0, color: 'var(--g-text-hi)', cursor: 'pointer' }}>Adjust end date</button>
-                                        <button type="button" onClick={() => undoWindDown(c.id)} className="text-left" style={{ padding: '9px 12px', fontSize: 13, background: 'none', border: 0, color: 'var(--sl-short-fg)', cursor: 'pointer' }}>Undo status</button>
+                                {notes.length > 0 && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={notes.join(' \u00b7 ')}>{notes.join(' \u00b7 ')}</span>}
+                                {wd && (canEdit ? (
+                                  <span className="relative" onKeyDown={(e) => { if (e.key === 'Escape' && wdMenuOpen === c.id) { e.stopPropagation(); setWdMenuOpen(null); } }}>
+                                    <button type="button" className="sl-link" style={{ fontSize: 12 }} aria-haspopup="menu" aria-expanded={wdMenuOpen === c.id}
+                                      title="Change the end date or undo this status"
+                                      onClick={(e) => { e.stopPropagation(); setHovered(null); setWdMenuOpen((m) => (m === c.id ? null : c.id)); }}>{windDownLabel(wd)}</button>
+                                    {wdMenuOpen === c.id && (
+                                      <span role="menu" className="absolute left-0 top-full z-20 flex flex-col sl-in" style={{ marginTop: 4, minWidth: 180, overflow: 'hidden', background: 'var(--g-panel)', boxShadow: 'var(--sl-shadow)' }} onClick={(e) => e.stopPropagation()}>
+                                        <button type="button" role="menuitem" onClick={() => adjustWindDown(c.id)} className="text-left" style={{ minHeight: 40, padding: '0 12px', fontSize: 14, background: 'none', border: 0, borderBottom: '1px solid var(--sl-line)', color: 'var(--g-text-hi)', cursor: 'pointer' }}>Change end date</button>
+                                        <button type="button" role="menuitem" onClick={() => undoWindDown(c.id)} className="text-left" style={{ minHeight: 40, padding: '0 12px', fontSize: 14, background: 'none', border: 0, color: 'var(--sl-short-fg)', cursor: 'pointer' }}>Undo status</button>
                                       </span>
                                     )}
                                   </span>
-                                )}
-                                {notes.length > 0 && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={notes.join(' \u00b7 ')}>{notes.join(' \u00b7 ')}</span>}
+                                ) : <span>{windDownLabel(wd)}</span>)}
                               </span>
                             )}
                           </span>
                           {editable ? (
-                            <button type="button" title="Change: in, day off, away" onClick={(e) => { e.stopPropagation(); togglePresence(c.id, selectedDay); }}
+                            <button type="button" title="Change: in, day off, away" aria-label={`${stateLine}. Change`} onFocus={showWhy(c)} onBlur={hideWhy(c)}
+                              onClick={(e) => { e.stopPropagation(); togglePresence(c.id, selectedDay); }}
                               className={`sl-chip sl-chip-${chip.tone}`} style={{ border: 0, cursor: 'pointer', fontSize: 12, fontWeight: 600, minHeight: 28, flex: 'none' }}>{chip.label}</button>
                           ) : (
-                            <Chip tone={chip.tone} style={{ fontSize: 12, fontWeight: 600, flex: 'none' }}>{chip.label}</Chip>
+                            <span tabIndex={0} aria-label={stateLine} onFocus={showWhy(c)} onBlur={hideWhy(c)} className={`sl-chip sl-chip-${chip.tone}`} style={{ fontSize: 12, fontWeight: 600, flex: 'none' }}>{chip.label}</span>
                           )}
                         </div>
                       );
@@ -1080,11 +1117,11 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
                   </span>
                 )}
 
-                <span className="sl-r" style={{ gap: 14, flexWrap: 'wrap', paddingTop: 8, marginTop: 4, borderTop: '1px solid var(--sl-line)' }}>
-                  {slug && <a href={`/p/${slug}?section=team-people&grid=open`} className="sl-link" title="Open the standing weekly pattern editor for the buddy-cover team">Working days grid</a>}
+                {canEdit && <span className="sl-r" style={{ gap: 14, flexWrap: 'wrap', paddingTop: 8, marginTop: 4, borderTop: '1px solid var(--sl-line)' }}>
+                  {canEdit && slug && <a href={`/p/${slug}?section=team-people&grid=open`} className="sl-link" title="Each person's usual working days, in Team, People">Working days grid</a>}
                   {canEdit && slug && <a href={`/v4/practice/${slug}?tab=buddy-cover`} className="sl-link" title="How cover is shared out: open Buddy rules in Settings">Buddy rules</a>}
                   {canEdit && !past && <button type="button" className="sl-link" onClick={() => toggleClosedDay(dateKey, 'Bank Holiday')}>Mark closed</button>}
-                </span>
+                </span>}
               </div>
             </Panel>
           )}
@@ -1139,12 +1176,12 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
         />
       )}
 
-      <StatusHoverTooltip hovered={hovered} explainStatus={explainStatus} getClinicianById={getClinicianById} />
+      <StatusHoverTooltip hovered={wdMenuOpen ? null : hovered} explainStatus={explainStatus} getClinicianById={getClinicianById} />
       {slotTip && (
         <div className="fixed z-50 pointer-events-none" style={{ left: slotTip.x, top: slotTip.y - 8, transform: 'translate(-50%, -100%)' }}>
-          <div className="sl-in" style={{ padding: 12, minWidth: 210, maxWidth: 280, background: 'var(--surface-solid)', boxShadow: '0 20px 50px -14px rgba(0,0,0,0.7)' }}>
-            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--g-text-hi)' }}>{slotTip.name}, {slotTip.day}</div>
-            <div className="sl-k" style={{ fontSize: 11, margin: '4px 0 2px' }}>EMIS appointments that day</div>
+          <div className="sl-in sl-page" role="tooltip" style={{ padding: 12, minWidth: 210, maxWidth: 280, background: 'var(--g-panel)', borderColor: 'var(--sl-edge)', boxShadow: '0 20px 50px -14px rgba(0,0,0,0.55)' }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--g-text-max)' }}>{slotTip.name}, {slotTip.day}</div>
+            <div className="sl-k" style={{ margin: '4px 0 2px' }}>EMIS appointments that day</div>
             {slotTip.lines.length === 0 && <div className="sl-d" style={{ fontSize: 13 }}>None found</div>}
             {slotTip.lines.map((l) => <div key={l} style={{ fontSize: 13, lineHeight: 1.45, color: 'var(--g-text-soft)' }}>{l}</div>)}
           </div>
@@ -1154,15 +1191,24 @@ export default function BuddyDaily({ data, saveData, password, toast, selectedWe
   );
 }
 
-// Styled, portaled hover tooltip that explains WHY a clinician shows as
-// Present / Absent / Day off. Portaled to document.body so it is never
+// House style for dates and times: "Wed 16 Dec", "16 December 2026", "09:12".
+const at12 = (v) => new Date(String(v).slice(0, 10) + 'T12:00:00');
+const shortDate = (v) => at12(v).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+const longDate = (v, weekday = false) => at12(v).toLocaleDateString('en-GB', { ...(weekday ? { weekday: 'long' } : {}), day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '');
+const stamp = (v) => { const d = new Date(v); return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} at ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
+// TeamNet sends reasons in Title Case ("Annual Leave"); the page is sentence
+// case. Words in capitals (CPD, A/L) are left alone.
+const tidyReason = (r) => {
+  const str = String(r || 'Leave').trim();
+  const words = str.split(/\s+/).map((w, i) => (i > 0 && /^[A-Z][a-z]+$/.test(w) ? w.toLowerCase() : w));
+  const out = words.join(' ');
+  return out.charAt(0).toUpperCase() + out.slice(1);
+};
+
+// Styled, portaled hover card that explains WHY a clinician shows as
+// In / Away / Day off. Portaled to document.body so it is never
 // clipped by the buddy card grid's overflow, and positioned from the
 // hovered card's rect (placed below, or above if there is no room).
-const STATUS_META = {
-  present: { label: 'Present', colour: 'var(--c-green-2)', bg: 'rgba(16,185,129,0.18)', icon: '✓' },
-  absent:  { label: 'Absent',  colour: 'var(--c-red-2)', bg: 'rgba(239,68,68,0.18)',  icon: '✗' },
-  dayOff:  { label: 'Day off', colour: 'var(--c-amber-2)', bg: 'rgba(251,191,36,0.16)',  icon: '—' },
-};
 function StatusHoverTooltip({ hovered, explainStatus, getClinicianById }) {
   // Self-correcting horizontal clamp: the pill rect is measured inside the
   // zoomed page while the tip renders portaled to body — engines disagree on
@@ -1204,8 +1250,7 @@ function StatusHoverTooltip({ hovered, explainStatus, getClinicianById }) {
   if (!mounted || !hovered || typeof document === 'undefined') return null;
   const c = getClinicianById(hovered.id);
   if (!c) return null;
-  const { status, lines } = explainStatus(c);
-  const meta = STATUS_META[status] || STATUS_META.dayOff;
+  const { chip, lines } = explainStatus(c);
 
   const rect = hovered.rect;
   const W = 300;
@@ -1229,25 +1274,23 @@ function StatusHoverTooltip({ hovered, explainStatus, getClinicianById }) {
     {/* Inner card: the entrance animation, measured for the clamp. shtIn
         moves it in Y only, so the horizontal rect stays truthful. */}
     <div
-      ref={tipRef}
+      ref={tipRef} role="tooltip" className="sl-page"
       style={{
-        background: 'var(--surface-solid)', border: '1px solid var(--g-line)',
-        borderRadius: 'var(--r-lg)', padding: '13px 15px',
-        boxShadow: '0 20px 50px -14px rgba(0,0,0,0.7)',
+        background: 'var(--g-panel)', border: '1px solid var(--sl-edge)',
+        borderRadius: 12, padding: '12px 14px',
+        boxShadow: '0 20px 50px -14px rgba(0,0,0,0.55)',
         animation: 'shtIn 0.16s ease-out',
       }}
     >
-      <style>{`@keyframes shtIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }`}</style>
-      <div className="flex items-center gap-2 mb-2">
-        <span style={{ fontWeight: 600, color: 'var(--g-text-pale)', fontSize: 14 }}>{c.name}</span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto', padding: '2px 9px', borderRadius: 'var(--r-pill)', background: meta.bg, color: meta.colour, fontSize: 12, fontWeight: 600 }}>
-          <span>{meta.icon}</span>{meta.label}
-        </span>
+      <style>{'@keyframes shtIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } } @media (prefers-reduced-motion: reduce) { [role="tooltip"] { animation: none !important; } }'}</style>
+      <div className="sl-sb" style={{ marginBottom: 8, alignItems: 'flex-start' }}>
+        <span style={{ fontWeight: 600, color: 'var(--g-text-max)', fontSize: 14 }}>{c.name}</span>
+        <Chip tone={chip.tone} style={{ fontSize: 12, fontWeight: 600, flex: 'none' }}>{chip.state}</Chip>
       </div>
       {lines.map((l, i) => (
         <div key={i} style={{ fontSize: 13, color: i === 0 ? 'var(--g-text-hi)' : 'var(--g-text-mid)', lineHeight: 1.5, marginTop: i === 0 ? 0 : 6 }}>{l}</div>
       ))}
-      <div style={{ fontSize: 11, color: 'var(--meta)', marginTop: 9 }}>{c.role}{c.initials ? ` · ${c.initials}` : ''}</div>
+      <div className="sl-d" style={{ fontSize: 12, marginTop: 8 }}>{[c.role, c.initials].filter(Boolean).join(' \u00b7 ')}</div>
     </div>
     </div>
   );

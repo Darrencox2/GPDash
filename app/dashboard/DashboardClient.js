@@ -918,7 +918,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
     const currentStatus = getClinicianStatus(id, day);
     const next = targetStatus || (currentStatus === 'present' ? 'dayoff' : currentStatus === 'dayoff' ? 'absent' : 'present');
     const { dailyOverrides: newOverrides, status: after } = applyManualPresence(data, dateKey, day, id, next, {
-      emis, confirm: !!opts.confirm, by: data?._v4?.userDisplayName || data?._v4?.userEmail || null,
+      emis, confirm: !!opts.confirm, by: data?._v4?.userName || data?._v4?.userEmail || null,
     });
     const clins = ensureArray(data.clinicians).filter(c => c.buddyCover && c.status !== 'left' && c.status !== 'administrative');
     const { allocations, dayOffAllocations } = generateBuddyAllocations(clins, after.present, after.absent, after.dayOff, data.settings || DEFAULT_SETTINGS);
@@ -959,7 +959,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
                     }
                   } catch { /* the next full load catches up */ }
                 })();
-        if (!silent) setSyncStatus(`Synced — ${result.imported ?? 0} absences imported, ${result.removed ?? 0} replaced`);
+        if (!silent) setSyncStatus(`Synced. ${result.imported ?? 0} absences imported, ${result.removed ?? 0} replaced`);
       }
     } catch (err) {
       if (!silent) setSyncStatus('Sync failed');
@@ -1122,7 +1122,13 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
       }
       coverFpRef.current = null;
       windDownSweepDone.current = { base: false, huddle: false };
-      setData(normalizeData(json));
+      // The refresh route does not know the account profile name: keep the
+      // one this page loaded with, so "who" stays a name and not an email.
+      setData(prev => {
+        const next = normalizeData(json);
+        const keep = prev?._v4?.userName;
+        return keep && next?._v4 && !next._v4.userName ? { ...next, _v4: { ...next._v4, userName: keep } } : next;
+      });
       setDataVersion(v => v + 1);
       setSaveConflict(null);
       toast('Refreshed - showing the latest saved data', 'success', 2500);
@@ -1175,7 +1181,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
             the page and lose which week you were looking at. */}
         <SectionErrorBoundary key={isCapacity ? 'huddle-forward' : activeSection} section={activeSection} practice={data?._v4?.practiceName}>
         <ShellContext.Provider value={shell}>
-        <div className="sl-page mx-auto px-3 pb-24 pt-4 sm:px-4 lg:px-6 lg:pt-5 lg:pb-6 animate-in" style={{ maxWidth: 1640 }}>
+        <div className="sl-page mx-auto px-3 pb-6 pt-4 sm:px-4 lg:px-6 lg:pt-5 animate-in" style={{ maxWidth: 1640 }}>
           {/* "Is this you?" — auto-suggest matching clinician records when
               the signed-in user has a surname but isn't yet linked. */}
           <LinkClinicianSuggest data={data} />
@@ -1264,9 +1270,9 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
           {activeSection === 'room-dashboard' && <RoomDashboard data={data} saveData={saveData} huddleData={huddleData} toast={toast} setActiveSection={setActiveSection} />}
           </Suspense>
         </div>
-        <footer className="mt-8 pb-6">
-          <div className="text-center text-xs text-slate-400">
-            GPDash — {data._v4?.practiceName || 'Practice'} · v4 Postgres
+        <footer className="mt-8 pb-24 lg:pb-6 px-4 print:hidden">
+          <div className="text-center" style={{ fontSize: 13, color: 'var(--g-text-mid)', lineHeight: 1.9 }}>
+            GPDash · {data._v4?.practiceName || 'Practice'}
             {canEditPracticeData(data) && (
               <>
                 {' · '}
@@ -1282,6 +1288,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
             {' · '}
             {allPractices.length > 1 ? (
               <select
+                aria-label="Switch practice"
                 value={practiceId}
                 onChange={(e) => {
                   const p = allPractices.find(x => x.id === e.target.value);
@@ -1291,14 +1298,14 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
                   background: 'transparent',
                   border: '1px solid rgba(148,163,184,0.3)',
                   color: 'var(--g-text-mid)',
-                  fontSize: 11,
-                  padding: '2px 6px',
-                  borderRadius: 'var(--r-sm)',
+                  fontSize: 13,
+                  padding: '4px 8px',
+                  borderRadius: 8,
                   cursor: 'pointer',
                 }}
               >
                 {allPractices.map(p => (
-                  <option key={p.id} value={p.id} style={{ background: '#0f172a', color: 'var(--g-text-hi)' }}>
+                  <option key={p.id} value={p.id}>
                     {p.name} ({p.role})
                   </option>
                 ))}

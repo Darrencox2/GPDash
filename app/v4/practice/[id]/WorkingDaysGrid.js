@@ -1,34 +1,28 @@
 'use client';
 
-// WorkingDaysGrid — modal for setting standard AM/PM working pattern
-// per clinician. Opened from a single button on the Clinicians tab so
-// the main table stays uncluttered.
+// Working days: the usual week for each person, as a dialog.
 //
-// Storage: working_patterns table, one row per clinician with
-// effective_to = null. Each row's `pattern` is a JSONB blob:
-//   { mon: { am: 'in', pm: 'off', eve: 'off' }, ... } - three sessions (unified rota)
-// Days stored as 3-letter lowercase keys (mon, tue, wed, thu, fri).
-// Saturday/Sunday excluded for now — GP practices don't typically
-// rota out weekends through this system.
+// Storage: working_patterns, one row a person with effective_to = null.
+// The row's `pattern` is { mon: { am: 'in', pm: 'off', eve: 'half' }, ... }
+// on three-letter lowercase day keys, Monday to Friday. A session is in,
+// half or off; a half still counts as working for presence and cover, and
+// exists so the weekly count can match a contract (5.5 sessions).
 //
-// AM/PM is a real distinction here — many clinicians do half-day
-// sessions, and a "Tuesday morning only" pattern is common. Each
-// AM and PM toggles independently.
-//
-// Sessions/week is computed live: sum of `in` cells across all
-// AM and PM slots. Whole day in = 2 sessions; AM only = 1.
+// Each person's row saves a moment after its last change. Closing writes
+// anything still waiting first.
 
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { confirmDialog } from '@/components/ui';
 import { createClient } from '@/utils/supabase/client';
 import { normalizeWorkingPattern } from '@/lib/v4-data';
+import { useDialog, FIELD, SaveNote, plural } from '@/components/team/parts';
 
 const DAYS = [
-  { key: 'mon', label: 'Mon' },
-  { key: 'tue', label: 'Tue' },
-  { key: 'wed', label: 'Wed' },
-  { key: 'thu', label: 'Thu' },
-  { key: 'fri', label: 'Fri' },
+  { key: 'mon', label: 'Mon', long: 'Monday' },
+  { key: 'tue', label: 'Tue', long: 'Tuesday' },
+  { key: 'wed', label: 'Wed', long: 'Wednesday' },
+  { key: 'thu', label: 'Thu', long: 'Thursday' },
+  { key: 'fri', label: 'Fri', long: 'Friday' },
 ];
 
 // Order clinicians the same way the table does: by ROLES array order,
@@ -85,6 +79,10 @@ export default function WorkingDaysGrid({ practiceId, clinicians, initialPattern
   const [savingIds, setSavingIds] = useState(new Set());
   const [errors, setErrors] = useState({}); // clinicianId → error message
   const saveTimers = useRef({}); // clinicianId → timeout
+  const pending = useRef({});    // clinicianId → the pattern waiting on that timeout
+  const [closing, setClosing] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [everSaved, setEverSaved] = useState(false);
   // Auto-generate state — separate from per-row saving since it touches
   // potentially every clinician at once and has its own progress arc.
   const [generating, setGenerating] = useState(false);
@@ -110,8 +108,8 @@ export default function WorkingDaysGrid({ practiceId, clinicians, initialPattern
           .is('effective_to', null);
         if (cancelled) return;
         if (error) {
-          // Non-fatal — keep the initial seed. User can still edit + save.
-          setRefreshing(false);
+          // Keep what loaded with the page; it can still be edited and saved.
+          setLoadError(error.message || 'the request failed');
           return;
         }
         const fresh = {};
@@ -152,7 +150,10 @@ export default function WorkingDaysGrid({ practiceId, clinicians, initialPattern
 
   // Persist a single clinician's pattern. Upsert: if row exists update,
   // otherwise insert with effective_from = today.
+  // Resolves true when the row was written, false when it was not (the
+  // reason is then shown beside the person's name).
   const saveClinician = useCallback(async (clinicianId, payload) => {
+    delete pending.current[clinicianId];
     setSavingIds(prev => new Set([...prev, clinicianId]));
     setErrors(prev => { const n = { ...prev }; delete n[clinicianId]; return n; });
     try {
@@ -181,8 +182,11 @@ export default function WorkingDaysGrid({ practiceId, clinicians, initialPattern
           [clinicianId]: { ...prev[clinicianId], rowId: data.id },
         }));
       }
+      setEverSaved(true);
+      return true;
     } catch (e) {
-      setErrors(prev => ({ ...prev, [clinicianId]: e.message || 'Save failed' }));
+      setErrors(prev => ({ ...prev, [clinicianId]: e.message || 'the save failed' }));
+      return false;
     } finally {
       setSavingIds(prev => { const n = new Set(prev); n.delete(clinicianId); return n; });
     }
@@ -204,6 +208,7 @@ export default function WorkingDaysGrid({ practiceId, clinicians, initialPattern
       const next = { ...cur, pattern: nextPattern };
       // Debounce save: 600ms after the last click on this clinician
       if (saveTimers.current[clinicianId]) clearTimeout(saveTimers.current[clinicianId]);
+      pending.current[clinicianId] = next;
       saveTimers.current[clinicianId] = setTimeout(() => {
         saveClinician(clinicianId, next);
       }, 600);
@@ -221,6 +226,7 @@ export default function WorkingDaysGrid({ practiceId, clinicians, initialPattern
       }
       const next = { ...cur, pattern: nextPattern };
       if (saveTimers.current[clinicianId]) clearTimeout(saveTimers.current[clinicianId]);
+      pending.current[clinicianId] = next;
       saveTimers.current[clinicianId] = setTimeout(() => {
         saveClinician(clinicianId, next);
       }, 200);
@@ -228,28 +234,23 @@ export default function WorkingDaysGrid({ practiceId, clinicians, initialPattern
     });
   };
 
-  // Click outside / Escape to close
-  const handleBackdropClick = (e) => {
-    if (e.target === e.currentTarget) onClose();
-  };
-
-  // Auto-generate from CSV — fetches the practice's stored huddle_csv_data,
-  // runs the inference, and writes patterns for clinicians WITHOUT an
-  // existing row (don't overwrite manual edits). Tells the user how many
-  // got generated + how many were skipped because they already had patterns
-  // or had no CSV activity.
+  // Fill in from the stored EMIS report: works out each person's usual
+  // week from their appointments and writes it for the people with nothing
+  // set (or for everyone, when asked to replace). Says how many were set,
+  // how many had no appointments to go on, and how many could not be saved.
   const generateFromCsv = async ({ overwrite = false } = {}) => {
     setGenerating(true);
     setGenerateStatus(null);
     try {
-      const { data: csvRow } = await supabase
+      const { data: csvRow, error: csvError } = await supabase
         .from('huddle_csv_data')
         .select('data')
         .eq('practice_id', practiceId)
         .maybeSingle();
+      if (csvError) throw csvError;
       const parsed = csvRow?.data;
       if (!parsed?.dates?.length) {
-        setGenerateStatus({ ok: false, text: 'No CSV data on file. Upload an EMIS report first via the Today page.' });
+        setGenerateStatus({ ok: false, text: 'There is no EMIS report to read yet. Upload one on Today first.' });
         setGenerating(false);
         return;
       }
@@ -265,7 +266,7 @@ export default function WorkingDaysGrid({ practiceId, clinicians, initialPattern
           return !anyOn;
         });
       if (targets.length === 0) {
-        setGenerateStatus({ ok: false, text: 'No clinicians need a generated pattern. Use "Regenerate all" if you want to overwrite existing patterns.' });
+        setGenerateStatus({ ok: false, text: 'Everyone already has working days set. Use Replace everyone\u2019s to set them all again from the report.' });
         setGenerating(false);
         return;
       }
@@ -277,357 +278,239 @@ export default function WorkingDaysGrid({ practiceId, clinicians, initialPattern
 
       // Apply each inferred pattern via saveClinician (handles insert vs update)
       let succeeded = 0;
+      let notSaved = 0;
       for (const p of inferred) {
         const cur = patterns[p.clinicianId] || { pattern: {} };
         const payload = { ...cur, pattern: p.pattern };
-        try {
-          await saveClinician(p.clinicianId, payload);
-          // Mirror locally so the grid reflects immediately
+        // A failed save names itself beside the person and is not counted.
+        if (await saveClinician(p.clinicianId, payload)) {
           setPatterns(prev => ({
             ...prev,
             [p.clinicianId]: { ...prev[p.clinicianId], pattern: p.pattern },
           }));
           succeeded++;
-        } catch {
-          // saveClinician already sets the error on this row
+        } else {
+          notSaved++;
         }
       }
       const skipped = targets.length - inferred.length;
       const parts = [];
-      if (succeeded > 0) parts.push(`Generated ${succeeded} pattern${succeeded === 1 ? '' : 's'}`);
-      if (skipped > 0) parts.push(`${skipped} skipped (no CSV activity)`);
-      if (ambiguityWarnings?.length > 0) parts.push(`${ambiguityWarnings.length} ambiguous initials (check manually)`);
-      setGenerateStatus({ ok: succeeded > 0, text: parts.join(' · ') || 'Nothing to generate' });
+      if (succeeded > 0) parts.push(`Working days set for ${plural(succeeded, 'person', 'people')}.`);
+      if (notSaved > 0) parts.push(`${plural(notSaved, 'person', 'people')} could not be saved; the reason is beside each name.`);
+      if (skipped > 0) parts.push(`${plural(skipped, 'person', 'people')} had no appointments in the report to go on.`);
+      if (ambiguityWarnings?.length > 0) parts.push(`${plural(ambiguityWarnings.length, 'set of initials matches', 'sets of initials match')} more than one person; check those by hand.`);
+      setGenerateStatus({ ok: succeeded > 0 && notSaved === 0, text: parts.join(' ') || 'Nothing in the report to set working days from.' });
     } catch (e) {
-      setGenerateStatus({ ok: false, text: `Generation failed: ${e.message || e}` });
+      setGenerateStatus({ ok: false, text: `Could not fill in from the EMIS report: ${e.message || e}` });
     } finally {
       setGenerating(false);
     }
   };
 
+  // Closing writes anything still waiting on its timer first, so whoever
+  // opened the grid reads the saved patterns, not the ones before.
+  const close = async () => {
+    if (closing) return;
+    const waiting = Object.keys(pending.current);
+    if (waiting.length) {
+      setClosing(true);
+      await Promise.all(waiting.map((id) => {
+        clearTimeout(saveTimers.current[id]);
+        const payload = pending.current[id];
+        delete pending.current[id];
+        return saveClinician(id, payload);
+      }));
+    }
+    onClose();
+  };
+  const dialogRef = useDialog(close);
+
+  const failed = Object.keys(errors).length;
+  const busy = savingIds.size > 0 || closing;
+
   return (
     <div
-      onClick={handleBackdropClick}
-      style={{
-        position: 'fixed', inset: 0,
-        background: 'rgba(0,0,0,0.65)',
-        backdropFilter: 'blur(4px)',
-        zIndex: 1000,
-        display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
-        padding: '40px 16px',
-        overflowY: 'auto',
-      }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,0.62)', zIndex: 1000, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: 'min(40px, 3vw)', overflowY: 'auto' }}
     >
-      <div
-        onClick={e => e.stopPropagation()}
-        style={{
-          maxWidth: 920, width: '100%',
-          background: 'linear-gradient(135deg, var(--g-ink), var(--g-ink-2))',
-          border: '1px solid var(--g-line)',
-          borderRadius: 'var(--r-lg)',
-          padding: 24,
-          color: 'var(--g-text-hi)',
-          fontFamily: "'DM Sans', sans-serif",
-        }}
-      >
-        <div className="flex items-start justify-between mb-2">
-          <div>
-            <h2 style={{
-              fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 600,
-              color: 'var(--g-text-hi)', margin: 0,
-            }}>Working days grid</h2>
-            <select value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)}
-              style={{ marginTop: 8, background: 'var(--g-tile)', border: '1px solid rgba(255,255,255,0.14)', color: 'var(--g-text-hi)', borderRadius: 'var(--r-md)', padding: '4px 8px', fontSize: 12 }}>
-              <option value="buddy">Buddy cover clinicians</option>
-              <option value="all">All staff</option>
-              <option value="gp">GPs</option>
-              <option value="nursing">Nursing</option>
-              <option value="hca">HCAs</option>
-              <option value="other">Other</option>
-            </select>
-            <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--g-text-mid)', lineHeight: 1.5 }}>
-              Standard working pattern per clinician - morning, afternoon and evening sessions. Click a session to cycle off, full, half.
-              Saves as you go.
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="wdg-title" tabIndex={-1} className="sl-panel sl-page wdg"
+        style={{ maxWidth: 1000, width: '100%', background: 'var(--g-panel)' }}>
+        <style>{WDG_CSS}</style>
+        <div className="sl-head" style={{ alignItems: 'flex-start' }}>
+          <div style={{ minWidth: 0, flex: '1 1 320px' }}>
+            <h2 id="wdg-title" className="sl-title" style={{ fontSize: 20 }}>Working days</h2>
+            <p className="sl-d" style={{ margin: '4px 0 0', fontSize: 14, lineHeight: 1.45, maxWidth: '64ch' }}>
+              The usual week for each person: morning, afternoon and evening. Choose a square to step it through working, half a session and off. Saves as you go.
             </p>
           </div>
-          <button
-            onClick={onClose}
-            aria-label="Close"
-            style={{
-              background: 'transparent',
-              border: '1px solid rgba(255,255,255,0.15)',
-              color: 'var(--g-text-mid)',
-              borderRadius: 'var(--r-sm)',
-              fontSize: 18, padding: '4px 10px',
-              cursor: 'pointer', fontFamily: 'inherit',
-            }}
-          >×</button>
+          <div className="sl-r" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <label className="sl-r" style={{ gap: 8, fontSize: 13 }}>
+              <span className="sl-d">Show</span>
+              <select value={staffFilter} onChange={(e) => setStaffFilter(e.target.value)} style={{ ...FIELD, width: 'auto' }}>
+                <option value="buddy">People in buddy cover</option>
+                <option value="all">Everyone</option>
+                <option value="gp">GPs</option>
+                <option value="nursing">Nursing</option>
+                <option value="hca">HCAs</option>
+                <option value="other">Other roles</option>
+              </select>
+            </label>
+            <button type="button" className="sl-btn" onClick={close} disabled={closing}>Close</button>
+          </div>
         </div>
 
-        {/* Generate-from-CSV row */}
-        <div style={{
-          marginTop: 14, padding: '10px 12px',
-          background: 'rgba(16,185,129,0.06)',
-          border: '1px solid rgba(16,185,129,0.18)',
-          borderRadius: 'var(--r-md)',
-          display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
-        }}>
-          <div style={{ flex: 1, minWidth: 200, fontSize: 12, color: 'var(--g-text-hi)', lineHeight: 1.5 }}>
-            <strong className="text-emerald-400">Auto-generate from CSV</strong>
-            <div className="text-mid text-caption mt-0.5">
-              Looks at the last 12 weeks of appointment history. Sets AM or PM "in" when
-              the clinician appeared in ≥50% of weeks for that session.
+        <div style={{ padding: '14px 20px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {loadError && (
+            <div role="alert" className="sl-in" style={{ padding: '10px 12px', borderColor: 'var(--sl-tight)', color: 'var(--sl-tight-fg)', lineHeight: 1.45 }}>
+              Could not check for the latest working days: {loadError}. These are the ones loaded with the page.
             </div>
-          </div>
-          <button
-            onClick={() => generateFromCsv({ overwrite: false })}
-            disabled={generating}
-            style={{
-              padding: '7px 14px', fontSize: 12, fontWeight: 500,
-              background: generating ? 'var(--g-tile)' : 'rgba(16,185,129,0.15)',
-              border: '1px solid ' + (generating ? 'var(--g-line)' : 'rgba(16,185,129,0.30)'),
-              borderRadius: 'var(--r-sm)',
-              color: generating ? 'var(--g-text-mid)' : 'var(--c-green-2)',
-              cursor: generating ? 'not-allowed' : 'pointer',
-              fontFamily: 'inherit',
-            }}
-          >
-            {generating ? 'Generating…' : 'Generate for missing'}
-          </button>
-          <button
-            onClick={async () => {
-              if (!(await confirmDialog({ message: 'Overwrite ALL working patterns from CSV? This will replace any manual edits.', danger: true }))) return;
-              generateFromCsv({ overwrite: true });
-            }}
-            disabled={generating}
-            style={{
-              padding: '7px 14px', fontSize: 12, fontWeight: 500,
-              background: 'transparent',
-              border: '1px solid var(--g-line)',
-              borderRadius: 'var(--r-sm)',
-              color: generating ? 'var(--g-text-faint)' : 'var(--g-text-mid)',
-              cursor: generating ? 'not-allowed' : 'pointer',
-              fontFamily: 'inherit',
-            }}
-          >
-            Regenerate all
-          </button>
-        </div>
-        {generateStatus && (
-          <div style={{
-            marginTop: 8, padding: '8px 12px',
-            background: generateStatus.ok ? 'rgba(16,185,129,0.10)' : 'rgba(245,158,11,0.10)',
-            border: `1px solid ${generateStatus.ok ? 'rgba(16,185,129,0.30)' : 'rgba(245,158,11,0.30)'}`,
-            color: generateStatus.ok ? 'var(--c-green-2)' : 'var(--c-amber)',
-            borderRadius: 'var(--r-sm)', fontSize: 12,
-          }}>
-            {generateStatus.text}
-          </div>
-        )}
+          )}
 
-        <div style={{
-          marginTop: 16,
-          border: '1px solid var(--g-border-2)',
-          borderRadius: 'var(--r-md)',
-          overflow: 'auto',
-        }}>
-          <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, minWidth: 760 }}>
-            <thead>
-              <tr style={{ background: 'var(--g-tile-2)' }}>
-                <Th width={220} sticky>Clinician</Th>
-                {DAYS.map(d => (
-                  <Th key={d.key} width={88} className="text-center">{d.label}</Th>
-                ))}
-                <Th width={60} className="text-center">/wk</Th>
-                <Th width={120} className="text-center">Quick set</Th>
-              </tr>
-              <tr style={{ background: 'var(--g-tile-2)' }}>
-                <Th sticky />
-                {DAYS.map(d => (
-                  <th key={`sub-${d.key}`} style={{
-                    padding: '4px 6px',
-                    fontSize:11, color: 'var(--g-text-mid)', fontWeight: 500,
-                    borderBottom: '1px solid var(--g-border-2)',
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-around' }}>
-                      <span>AM</span><span>PM</span><span>Eve</span>
-                    </div>
-                  </th>
-                ))}
-                <th style={{ borderBottom: '1px solid var(--g-border-2)' }} />
-                <th style={{ borderBottom: '1px solid var(--g-border-2)' }} />
-              </tr>
-            </thead>
-            <tbody>
-              {ordered.length === 0 && (
+          <div className="sl-in sl-r" style={{ padding: '10px 12px', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 260px', minWidth: 0, lineHeight: 1.45 }}>
+              <b style={{ color: 'var(--g-text-max)' }}>Fill in from the EMIS report</b>
+              <div className="sl-d" style={{ fontSize: 13 }}>
+                Reads the last 12 weeks of appointments. A morning or afternoon is set as working when the person had appointments in it in at least half of those weeks.
+              </div>
+            </div>
+            <button type="button" className="sl-btn sl-btn-sm" onClick={() => generateFromCsv({ overwrite: false })} disabled={generating}
+              title="Only people with no working days set are filled in">
+              {generating ? 'Working…' : 'Fill in the blanks'}
+            </button>
+            <button type="button" className="sl-btn sl-btn-sm" disabled={generating}
+              onClick={async () => {
+                if (!(await confirmDialog({
+                  title: 'Replace everyone\u2019s working days?',
+                  message: 'Every person\u2019s working days are set again from the EMIS report. Anything set by hand here is lost.',
+                  confirmLabel: 'Replace', danger: true,
+                }))) return;
+                generateFromCsv({ overwrite: true });
+              }}>
+              Replace everyone&rsquo;s
+            </button>
+          </div>
+          {generateStatus && (
+            <div role="status" className="sl-in" style={{ padding: '8px 12px', lineHeight: 1.45, borderColor: generateStatus.ok ? 'var(--sl-ok)' : 'var(--sl-tight)', color: generateStatus.ok ? 'var(--sl-ok-fg)' : 'var(--sl-tight-fg)' }}>
+              {generateStatus.text}
+            </div>
+          )}
+
+          <div className="sl-in" style={{ overflowX: 'auto', background: 'transparent', position: 'relative' }} aria-busy={refreshing}>
+            <table className="sl-table" style={{ minWidth: 900 }}>
+              <thead>
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-body-sm text-mid">
-                    No active clinicians to configure.
-                  </td>
+                  <th scope="col" rowSpan={2} className="wdg-pin" style={{ paddingLeft: 12, minWidth: 190, verticalAlign: 'bottom' }}>Person</th>
+                  {DAYS.map(d => <th key={d.key} scope="colgroup" colSpan={3} style={{ textAlign: 'center', borderBottom: 0, paddingBottom: 2 }}>{d.label}</th>)}
+                  <th scope="col" rowSpan={2} style={{ textAlign: 'center', verticalAlign: 'bottom' }}>Sessions</th>
+                  <th scope="col" rowSpan={2} style={{ textAlign: 'center', verticalAlign: 'bottom', paddingRight: 12 }}>Whole week</th>
                 </tr>
-              )}
-              {ordered.map((c, i) => {
-                const data = patterns[c.id] || { pattern: {} };
-                const sessions = sessionsFromPattern(data.pattern);
-                const saving = savingIds.has(c.id);
-                const err = errors[c.id];
-                return (
-                  <tr key={c.id} style={{
-                    background: i % 2 === 1 ? 'var(--g-tile-2)' : 'transparent',
-                  }}>
-                    <Td sticky>
-                      <div className="text-body-sm text-hi font-medium">{c.name}</div>
-                      <div className="text-caption text-mid mt-0.5">
-                        {c.role || 'Unassigned'}{c.initials ? ` · ${c.initials}` : ''}
-                      </div>
-                      {err && <div className="text-caption text-red-300 mt-0.5">{err}</div>}
-                    </Td>
-                    {DAYS.map(d => {
-                      const dayPattern = data.pattern[d.key] || {};
-                      return (
-                        <Td key={d.key} className="text-center px-1 py-1.5">
-                          <div style={{ display: 'inline-flex', gap: 3 }}>
-                            <SessionToggle
-                              on={dayPattern.am === 'in'}
-                              half={dayPattern.am === 'half'}
-                              onClick={() => toggle(c.id, d.key, 'am')}
-                              label={`${d.label} AM`}
-                            />
-                            <SessionToggle
-                              on={dayPattern.pm === 'in'}
-                              half={dayPattern.pm === 'half'}
-                              onClick={() => toggle(c.id, d.key, 'pm')}
-                              label={`${d.label} PM`}
-                            />
-                            <SessionToggle
-                              on={dayPattern.eve === 'in'}
-                              half={dayPattern.eve === 'half'}
-                              onClick={() => toggle(c.id, d.key, 'eve')}
-                              label={`${d.label} Evening`}
-                            />
-                          </div>
-                        </Td>
-                      );
-                    })}
-                    <Td className="text-center">
-                      <span style={{
-                        fontSize: 13, fontWeight: 600,
-                        color: sessions === 0 ? 'var(--g-text-faint)' : 'var(--g-text-hi)',
-                      }}>
-                        {sessions}
-                      </span>
-                      {saving && (
-                        <div style={{ fontSize:11, color: 'var(--g-text-mid)', marginTop: 2 }}>Saving…</div>
-                      )}
-                    </Td>
-                    <Td className="text-center">
-                      <div style={{ display: 'inline-flex', gap: 4 }}>
-                        <SmallBtn onClick={() => setRow(c.id, true)}>All</SmallBtn>
-                        <SmallBtn onClick={() => setRow(c.id, false)}>Clear</SmallBtn>
-                      </div>
-                    </Td>
+                <tr>
+                  {DAYS.flatMap(d => SESSIONS.map(([k, short, long]) => (
+                    <th key={`${d.key}${k}`} scope="col" className="wdg-s" style={{ textAlign: 'center', paddingTop: 0, letterSpacing: 0, textTransform: 'none' }}>
+                      <abbr title={`${d.long} ${long}`} style={{ textDecoration: 'none' }}>{short}</abbr>
+                    </th>
+                  )))}
+                </tr>
+              </thead>
+              <tbody>
+                {ordered.length === 0 && (
+                  <tr>
+                    <td colSpan={18} className="sl-d" style={{ padding: '32px 16px', textAlign: 'center' }}>
+                      {staffFilter === 'buddy'
+                        ? 'Nobody is in buddy cover yet. Choose Everyone above, or switch people into buddy cover in Edit the team.'
+                        : staffFilter === 'all' ? 'Nobody on the team yet.' : 'Nobody on the team has a role in this group.'}
+                    </td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                )}
+                {ordered.map((c) => {
+                  const data = patterns[c.id] || { pattern: {} };
+                  const sessions = sessionsFromPattern(data.pattern);
+                  const err = errors[c.id];
+                  return (
+                    <tr key={c.id}>
+                      <th scope="row" className="wdg-pin" style={{ paddingLeft: 12 }}>
+                        <span style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{c.name}</span>
+                        <span className="sl-d" style={{ display: 'block', fontSize: 12 }}>{c.role || 'No role set'}{c.initials ? ` · ${c.initials}` : ''}</span>
+                        {err && <span role="alert" style={{ display: 'block', fontSize: 12, color: 'var(--sl-short-fg)' }}>Not saved: {err}</span>}
+                      </th>
+                      {DAYS.flatMap(d => SESSIONS.map(([k, , long], si) => {
+                        const v = (data.pattern[d.key] || {})[k];
+                        return (
+                          <td key={`${d.key}${k}`} className={si === 0 ? 'wdg-c wdg-first' : 'wdg-c'}>
+                            <SessionToggle value={v === 'in' ? 'in' : v === 'half' ? 'half' : 'off'} disabled={refreshing || closing}
+                              onClick={() => toggle(c.id, d.key, k)} label={`${c.name}, ${d.long} ${long}`} />
+                          </td>
+                        );
+                      }))}
+                      <td style={{ textAlign: 'center' }}>
+                        <span className="sl-m" style={{ fontWeight: 700, color: sessions === 0 ? 'var(--g-text-mid)' : 'var(--g-text-max)' }}>{sessions}</span>
+                        {savingIds.has(c.id) && <span className="sl-d" style={{ display: 'block', fontSize: 12 }}>Saving…</span>}
+                      </td>
+                      <td style={{ textAlign: 'center', paddingRight: 12, whiteSpace: 'nowrap' }}>
+                        <button type="button" className="sl-btn sl-btn-sm" disabled={refreshing || closing} onClick={() => setRow(c.id, true)} aria-label={`Set ${c.name} to every morning and afternoon`}>All</button>{' '}
+                        <button type="button" className="sl-btn sl-btn-sm" disabled={refreshing || closing} onClick={() => setRow(c.id, false)} aria-label={`Clear the week for ${c.name}`}>Clear</button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
-        <div className="mt-3.5 flex justify-between items-center">
-          <p style={{ margin: 0, fontSize: 11, color: 'var(--g-text-mid)', lineHeight: 1.5, maxWidth: 540 }}>
-            This is the standard week — daily overrides (sick days, training, swapped
-            sessions) are handled elsewhere on the dashboard and won't change this grid.
-            Weekends aren't included.
-          </p>
-          <button
-            onClick={onClose}
-            style={{
-              padding: '8px 18px',
-              background: '#0891b2',
-              border: '1px solid #06b6d4',
-              borderRadius: 'var(--r-md)',
-              color: 'var(--g-text-max)', fontSize: 13, fontWeight: 500,
-              cursor: 'pointer', fontFamily: 'inherit',
-            }}
-          >Done</button>
+          <div className="sl-sb" style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            <div style={{ flex: '1 1 320px', minWidth: 0 }}>
+              <div className="sl-r sl-d" style={{ gap: 14, flexWrap: 'wrap', fontSize: 13 }} aria-hidden="true">
+                <span className="sl-r" style={{ gap: 6 }}><span className="wdg-t" data-v="in" style={{ width: 18, height: 18 }} />Working</span>
+                <span className="sl-r" style={{ gap: 6 }}><span className="wdg-t" data-v="half" style={{ width: 18, height: 18, fontSize: 12 }}>½</span>Half a session</span>
+                <span className="sl-r" style={{ gap: 6 }}><span className="wdg-t" data-v="off" style={{ width: 18, height: 18 }} />Off</span>
+              </div>
+              <p className="sl-d" style={{ margin: '8px 0 0', fontSize: 13, lineHeight: 1.5, maxWidth: '70ch' }}>
+                This is the usual week. Leave, sickness and swapped sessions are recorded day by day elsewhere and do not change it. Weekends are not included.
+              </p>
+            </div>
+            <span className="sl-r" style={{ gap: 12, flexWrap: 'wrap' }}>
+              <SaveNote state={failed ? 'error' : busy ? 'saving' : everSaved ? 'saved' : 'idle'}
+                error={`${plural(failed, 'person was', 'people were')} not saved. The reason is beside each name.`} />
+              <button type="button" className="sl-btn sl-btn-primary" onClick={close} disabled={closing}>{closing ? 'Saving…' : 'Done'}</button>
+            </span>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-// ─── Toggle for a single AM or PM cell ─────────────────────────────────
-// Compact square: 18×18. Filled emerald when 'in', hollow when 'off'.
-// Clicking flips. We use buttons (not checkboxes) so keyboard tab order
-// is predictable and the visual treatment is consistent with the rest
-// of the app.
-function SessionToggle({ on, half, onClick, label }) {
-  const active = on || half;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      role="switch"
-      aria-checked={active}
-      aria-label={label}
-      title={`${label}${half ? ' (half session)' : on ? '' : ' (off)'} - click to cycle off / full / half`}
-      style={{
-        width: 24, height: 24, padding: 0,
-        background: on ? '#10b981' : half ? 'linear-gradient(180deg, #10b981 50%, transparent 50%)' : 'transparent',
-        border: `1.5px solid ${active ? '#10b981' : 'rgba(255,255,255,0.18)'}`,
-        borderRadius: 'var(--r-sm)',
-        cursor: 'pointer',
-        transition: 'background 0.12s, border 0.12s',
-        boxShadow: active ? '0 0 6px rgba(16,185,129,0.4)' : 'none',
-      }}
-    />
-  );
-}
+const SESSIONS = [['am', 'AM', 'morning'], ['pm', 'PM', 'afternoon'], ['eve', 'Eve', 'evening']];
+const WDG_CSS = `
+.wdg .sl-table th, .wdg .sl-table td { padding: 6px 2px; }
+.wdg .sl-table thead th.wdg-s { font-size: 12px; font-weight: 500; }
+.wdg .wdg-first { padding-left: 10px; border-left: 1px solid var(--sl-line); }
+.wdg .wdg-c { text-align: center; }
+.wdg .wdg-pin { position: sticky; left: 0; z-index: 1; background: var(--g-panel); text-align: left; }
+@media (max-width: 560px) { .wdg .wdg-pin { min-width: 128px !important; max-width: 128px; overflow-wrap: anywhere; } }
+.wdg tbody tr:hover > * { background-color: var(--sl-hover); }
+.wdg tbody tr:hover > .wdg-pin { background-image: linear-gradient(var(--sl-hover), var(--sl-hover)); background-color: var(--g-panel); }
+.wdg-t { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 7px; box-sizing: border-box; font-size: 13px; font-weight: 700; line-height: 1; flex: none; font-family: inherit; }
+button.wdg-t { cursor: pointer; }
+button.wdg-t:disabled { cursor: progress; opacity: 0.6; }
+.wdg-t[data-v="off"] { background: transparent; border: 1.5px solid var(--sl-btn-bd); color: transparent; }
+.wdg-t[data-v="in"] { background: var(--sl-ok); border: 1.5px solid var(--sl-ok); color: var(--sl-tile-ink); }
+.wdg-t[data-v="half"] { background: var(--sl-ok-soft); border: 1.5px solid var(--sl-ok); color: var(--sl-ok-fg); }
+button.wdg-t[data-v="off"]:hover { border-color: var(--g-text-mid); }
+@media (max-width: 719px) { .wdg .wdg-pin { position: static; } }
+@media (pointer: coarse) { button.wdg-t { width: 40px; height: 40px; } }
+`;
 
-function SmallBtn({ onClick, children }) {
+// One session in the week. Three states, stepped through by a click:
+// off, working, half. The half shows as a word-sized mark, not just a tint.
+const STATE_WORD = { in: 'working', half: 'half a session', off: 'off' };
+function SessionToggle({ value, onClick, label, disabled }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      style={{
-        padding: '3px 8px', fontSize:11, fontWeight: 500,
-        background: 'var(--g-tile)',
-        border: '1px solid var(--g-line)',
-        borderRadius: 'var(--r-sm)', color: 'var(--g-text-mid)', cursor: 'pointer',
-        fontFamily: 'inherit',
-      }}
-    >{children}</button>
-  );
-}
-
-function Th({ children, width, sticky, style }) {
-  return (
-    <th style={{
-      textAlign: 'left',
-      padding: '10px 12px',
-      fontSize: 11, fontWeight: 600, color: 'var(--g-text-mid)',
-      textTransform: 'uppercase', letterSpacing: 0.4,
-      borderBottom: '1px solid var(--g-border-2)',
-      width, minWidth: width,
-      position: sticky ? 'sticky' : undefined,
-      left: sticky ? 0 : undefined,
-      background: sticky ? 'var(--g-surface)' : undefined,
-      zIndex: sticky ? 2 : undefined,
-      ...style,
-    }}>{children}</th>
-  );
-}
-
-function Td({ children, sticky, style }) {
-  return (
-    <td style={{
-      padding: '8px 12px',
-      borderBottom: '1px solid var(--g-tile)',
-      verticalAlign: 'middle',
-      position: sticky ? 'sticky' : undefined,
-      left: sticky ? 0 : undefined,
-      background: sticky ? 'inherit' : undefined,
-      ...style,
-    }}>{children}</td>
+    <button type="button" className="wdg-t" data-v={value} onClick={onClick} disabled={disabled}
+      aria-pressed={value === 'in' ? 'true' : value === 'half' ? 'mixed' : 'false'}
+      aria-label={`${label}: ${STATE_WORD[value]}`}
+      title={`${label}: ${STATE_WORD[value]}`}>
+      {value === 'half' ? '½' : ''}
+    </button>
   );
 }

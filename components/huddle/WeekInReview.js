@@ -9,8 +9,8 @@
 //      its full checklist opens underneath
 //   3. two columns: Checks, one row per check with a Look / Fix / Done
 //      chip, each row opening its five-day detail in place; and Open
-//      items, one card per open flag with the link that opens the right
-//      place, each one acknowledgeable
+//      items, every open flag grouped under its day, worst first, each with
+//      the link that opens the right place and a way to acknowledge it
 // Every name goes to that person's rota, every day to Today, every
 // capacity figure to the capacity week view, every ward round to its
 // set-up. The numbers come from lib/week-review.js; this file draws them.
@@ -25,9 +25,9 @@ import { PageTop, Panel, Tile, Chip } from '@/components/ui/slate';
 import SetupPanel from '@/components/huddle/review/SetupPanel';
 
 const SEV = {
-  high:   { label: 'to fix', tone: 'short', colour: 'var(--sl-short-fg)' },
-  medium: { label: 'to check', tone: 'tight', colour: 'var(--sl-tight-fg)' },
-  info:   { label: 'to note', tone: 'over', colour: 'var(--sl-over-fg)' },
+  high:   { label: 'to fix', word: 'Fix', tone: 'short', colour: 'var(--sl-short-fg)', rank: 0 },
+  medium: { label: 'to check', word: 'Check', tone: 'tight', colour: 'var(--sl-tight-fg)', rank: 1 },
+  info:   { label: 'to note', word: 'Note', tone: 'over', colour: 'var(--sl-over-fg)', rank: 2 },
 };
 const OK = 'var(--sl-ok-fg)';
 const FAINT = 'var(--g-text-mid)';
@@ -41,7 +41,6 @@ const CHIP_LABEL = { short: 'Fix', tight: 'Look', ok: 'Done', mute: 'Not set up'
 const DUTY = { fg: 'var(--duty-fg)' };
 const SESSION_WORD = { am: 'morning', pm: 'afternoon' };
 const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'];
-const OPEN_ITEMS_SHOWN = 5;
 
 const S = {
   meta: { fontSize: 12, color: 'var(--g-text-mid)' },
@@ -86,17 +85,17 @@ function short(name) {
 const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
 
 // A chevron that says open or closed.
-function Chevron({ open, colour = 'var(--meta)' }) {
+function Chevron({ open, colour = 'var(--g-text-mid)' }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={colour} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
-      style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 120ms', flex: 'none' }}>
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={colour} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
+      className="motion-reduce:transition-none" style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 120ms', flex: 'none' }}>
       <path d="M9 6l6 6-6 6" />
     </svg>
   );
 }
 // A coloured dot: the verdict in one glyph.
 function Dot({ colour, size = 8 }) {
-  return <span style={{ width: size, height: size, borderRadius: 999, background: colour, display: 'inline-block', flex: 'none' }} />;
+  return <span aria-hidden="true" style={{ width: size, height: size, borderRadius: 999, background: colour, display: 'inline-block', flex: 'none' }} />;
 }
 
 export default function WeekInReview({ data, saveData, huddleData, toast, setActiveSection, onOpenDate, onOpenWeek, onOpenClinician, requestedOpen }) {
@@ -205,21 +204,22 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
   const reviewed = !!review?.reviewed_at;
 
   const markReviewed = async () => {
-    let msg = `Mark w/c ${week.label} as reviewed?`;
-    if (openCounts.high > 0) msg = `${plural(openCounts.high, 'item')} still need${openCounts.high === 1 ? 's' : ''} fixing. Mark the week reviewed anyway?`;
-    const ok = await confirmDialog({ title: 'Mark week reviewed', message: msg });
+    let msg = `Mark the week of ${week.label} as reviewed?`;
+    if (openCounts.high > 0) msg = `${plural(openCounts.high, 'item')} still need${openCounts.high === 1 ? 's' : ''} fixing. Mark the week of ${week.label} as reviewed anyway?`;
+    const ok = await confirmDialog({ title: 'Mark week reviewed', message: msg, confirmLabel: 'Mark reviewed' });
     if (!ok) return;
-    const note = await promptDialog({ title: 'Anything to note for this week?', label: 'Note (optional)', defaultValue: review?.note || '' });
-    await persist({ reviewed_by: userId, reviewed_by_name: myName, reviewed_at: new Date().toISOString(), note: note == null ? (review?.note || null) : (note.trim() || null) });
-    toast?.('Week marked as reviewed');
+    const note = await promptDialog({ title: 'Anything to note for this week?', message: 'The note is shown beside the sign-off. Leave it empty if there is nothing to add.', label: 'Note (optional)', defaultValue: review?.note || '' });
+    const row = await persist({ reviewed_by: userId, reviewed_by_name: myName, reviewed_at: new Date().toISOString(), note: note == null ? (review?.note || null) : (note.trim() || null) });
+    // persist reports its own failure; only a saved sign-off is announced.
+    if (row) toast?.('Week marked as reviewed');
   };
   const reopen = async () => {
-    const ok = await confirmDialog({ title: 'Reopen this week', message: 'Clear the reviewed mark so the week is checked again?' });
+    const ok = await confirmDialog({ title: 'Reopen this week?', message: `The sign-off by ${review?.reviewed_by_name || 'someone'} is cleared so the week can be checked again. The note and acknowledged items are kept.`, confirmLabel: 'Reopen' });
     if (!ok) return;
     await persist({ reviewed_by: null, reviewed_by_name: null, reviewed_at: null });
   };
   const acknowledge = async (flag) => {
-    const reason = await promptDialog({ title: 'Acknowledge this item', message: flag.text, label: 'Why it is fine', validate: (v) => (!v || !v.trim() ? 'Say why, so the next reviewer knows.' : '') });
+    const reason = await promptDialog({ title: 'Fine, because', message: `${flag.day}: ${flag.text}.`, label: 'Why it is fine', validate: (v) => (!v || !v.trim() ? 'Say why, so the next reviewer knows.' : '') });
     if (reason == null) return;
     await persist({ acknowledged: { ...acknowledged, [flag.id]: { by: myName, at: new Date().toISOString(), reason: reason.trim() } } });
   };
@@ -252,10 +252,9 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
   const [checksOpen, setChecksOpen] = useState({});   // { [id]: true }
   const toggleCheck = (id) => setChecksOpen((o) => ({ ...o, [id]: !o[id] }));
   const [showAck, setShowAck] = useState(false);
-  const [allItems, setAllItems] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const dayPanelRef = useRef(null);
-  useEffect(() => { setDayOpen(null); setAllItems(false); }, [week.mondayIso]);
+  useEffect(() => { setDayOpen(null); }, [week.mondayIso]);
   const jumpToDay = (iso) => {
     setDayOpen(iso);
     setTimeout(() => dayPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
@@ -266,7 +265,7 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
     const label = short(display || name);
     const style = { fontWeight: 600, color: duty ? DUTY.fg : dim ? FAINT : 'var(--g-text-hi)' };
     return canOpenPerson(name)
-      ? <button onClick={() => openPerson(name)} title={`${display || name}: open rota`} style={{ ...S.link, ...style, textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{label}</button>
+      ? <button type="button" onClick={() => openPerson(name)} title={`${display || name}: open rota`} style={{ ...S.link, ...style, textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{label}</button>
       : <span style={style} title={display || name}>{label}</span>;
   };
 
@@ -322,7 +321,7 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
   const cellBase = { background: 'var(--g-tile)', border: '1px solid var(--sl-line)', borderRadius: 8, padding: '7px 9px', minHeight: 38, fontSize: 13, color: 'var(--g-text-hi)', boxSizing: 'border-box' };
   const closedCell = (d) => <div style={{ ...cellBase, color: FAINT, textAlign: 'center' }}>{d.closed ? (d.closedReason || 'Closed') : 'No export yet'}</div>;
   const DayHead = ({ d }) => (
-    <button onClick={() => jumpToDay(d.iso)} style={{ ...S.link, textAlign: 'center', fontSize: 12, fontWeight: 600, color: d.isToday ? 'var(--accent-text)' : 'var(--g-text-soft)', paddingBottom: 2 }} title="Open this day">
+    <button type="button" onClick={() => jumpToDay(d.iso)} style={{ ...S.link, textAlign: 'center', fontSize: 12, fontWeight: 600, color: d.isToday ? 'var(--accent-text)' : 'var(--g-text-soft)', paddingBottom: 2 }} title="Open this day">
       {d.dayName.slice(0, 3)} <span style={{ fontWeight: 400, color: 'var(--g-text-mid)' }}>{d.dt.getDate()}</span>
     </button>
   );
@@ -340,10 +339,10 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
   );
 
   const urgentCell = (u) => {
-    if (!u) return <div style={cellBase}>—</div>;
+    if (!u) return <div style={cellBase}>–</div>;
     const col = u.target > 0 ? (u.pct >= 100 ? OK : u.pct >= 80 ? SEV.medium.colour : SEV.high.colour) : 'var(--g-text-mid)';
     return (
-      <button onClick={openCapacity} style={{ ...S.link, ...cellBase, width: '100%' }} title="Open the capacity week view">
+      <button type="button" onClick={openCapacity} style={{ ...S.link, ...cellBase, width: '100%' }} title="Open this week in Weekly">
         <div className="flex items-baseline gap-1.5">
           <span className="font-mono-data" style={{ fontSize: 15, color: col }}>{u.slots}</span>
           <span style={S.meta}>{u.target > 0 ? `of ${u.target}` : 'no target'}</span>
@@ -355,12 +354,12 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
   };
   const siteCell = (d, site) => {
     const e = d.sites.find((x) => x.site.name === site.name);
-    if (!e) return <div style={cellBase}>—</div>;
+    if (!e) return <div style={cellBase}>–</div>;
     return (
       <div style={{ ...cellBase, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
         {['am', 'pm'].map((s) => {
           const sess = e.sessions?.[s];
-          if (!sess) return <div key={s}><span style={S.meta}>{s.toUpperCase()}</span><div style={{ color: FAINT }}>—</div></div>;
+          if (!sess) return <div key={s}><span style={S.meta}>{s.toUpperCase()}</span><div style={{ color: FAINT }}>–</div></div>;
           const col = STATE_COLOUR[sess.state] || STATE_COLOUR.none;
           return (
             <div key={s} title={sess.clins.map((c) => `${displayNameFor(c.name, clinicians)}${c.duty ? ' (duty)' : ''}${c.offering ? '' : ' - nothing bookable'}`).join('\n')}>
@@ -372,19 +371,20 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
       </div>
     );
   };
+  // One line per session: two names side by side do not fit a day column.
   const dutyCell = (d) => (
-    <div style={{ ...cellBase, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+    <div style={{ ...cellBase, display: 'flex', flexDirection: 'column', gap: 2 }}>
       {['am', 'pm'].map((s) => (
-        <div key={s}>
-          <span style={S.meta}>{s.toUpperCase()}</span>
-          <div>{d.duty[s] ? <Person name={d.duty[s].name} display={d.duty[s].display} duty /> : <span style={{ color: week.hasDutyConfig ? SEV.high.colour : FAINT }}>{week.hasDutyConfig ? 'none' : '—'}</span>}</div>
+        <div key={s} className="flex items-baseline" style={{ gap: 6, minWidth: 0 }}>
+          <span style={{ ...S.meta, flex: 'none', width: 22 }}>{s.toUpperCase()}</span>
+          <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{d.duty[s] ? <Person name={d.duty[s].name} display={d.duty[s].display} duty /> : <span style={{ color: week.hasDutyConfig ? SEV.high.colour : FAINT }}>{week.hasDutyConfig ? 'none' : '\u2013'}</span>}</span>
         </div>
       ))}
     </div>
   );
   const wardCell = (d, round) => {
     const r = d.wardRounds.find((x) => x.id === round.id);
-    if (!r) return <div style={{ ...cellBase, color: FAINT, textAlign: 'center' }}>·</div>;
+    if (!r) return <div style={{ ...cellBase, color: FAINT, textAlign: 'center' }} title="Not due this day">{'\u2013'}</div>;
     const col = r.status === 'uncovered' ? SEV.high.colour : r.status === 'inferred' ? SEV.medium.colour : OK;
     return (
       <div style={{ ...cellBase, borderLeft: `3px solid ${col}` }}>
@@ -402,7 +402,7 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
       case 'urgent': return <Grid rows={[['Urgent AM', (d) => urgentCell(d.urgent.am)], ['Urgent PM', (d) => urgentCell(d.urgent.pm)]]} />;
       case 'demand': return <Grid rows={[['Predicted', (d) => {
         const { predicted, urgentTotal } = d.demand;
-        if (predicted == null) return <div style={{ ...cellBase, color: FAINT }}>—</div>;
+        if (predicted == null) return <div style={{ ...cellBase, color: FAINT }}>–</div>;
         const over = urgentTotal != null && predicted > urgentTotal;
         return <div style={cellBase}><span className="font-mono-data" style={{ fontSize: 15, color: over ? SEV.medium.colour : 'var(--g-text-hi)' }}>{predicted}</span> <span style={S.meta}>vs {urgentTotal} urgent</span></div>;
       }]]} />;
@@ -426,7 +426,7 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
       case 'staff': return (
         <div style={{ fontSize: 13, color: 'var(--g-text-hi)', display: 'flex', flexDirection: 'column', gap: 4 }}>
           {week.staffChanges.length === 0 && <span style={{ color: 'var(--g-text-mid)' }}>No starts, leavers, session changes or leave beginning or ending this week.</span>}
-          {week.staffChanges.map((c) => <div key={c.id}><button onClick={() => jumpToDay(c.date)} style={{ ...S.link, color: 'var(--g-text-mid)', fontWeight: 600 }}>{fmtDate(c.date)}</button> {c.text}</div>)}
+          {week.staffChanges.map((c) => <div key={c.id}><button type="button" onClick={() => jumpToDay(c.date)} style={{ ...S.link, color: 'var(--g-text-mid)', fontWeight: 600, textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{fmtDate(c.date)}</button> {c.text}</div>)}
         </div>
       );
       default: return null;
@@ -452,15 +452,15 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
     if (!canEdit && !ack) return null;
     const place = push ? { marginLeft: 'auto', flex: 'none' } : {};
     return ack
-      ? <span style={{ ...S.meta, ...place }} title={`Acknowledged by ${ack.by}, ${fmtWhen(ack.at)}: ${ack.reason}`}>ok: {ack.reason}{canEdit && <> · <button type="button" className="sl-link" onClick={() => unacknowledge(flag)} disabled={saving} style={{ fontSize: 12 }}>undo</button></>}</span>
-      : <button type="button" className="sl-link" onClick={() => acknowledge(flag)} disabled={saving} style={{ ...place, color: 'var(--g-text-mid)' }}>Fine, because…</button>;
+      ? <span style={{ ...S.meta, ...place }} title={`Acknowledged by ${ack.by}, ${fmtWhen(ack.at)}`}>Fine, because: {ack.reason} ({ack.by}){canEdit && <> <button type="button" className="sl-link inline-flex items-center min-h-[44px] lg:min-h-[28px]" onClick={() => unacknowledge(flag)} disabled={saving} style={{ fontSize: 12, marginLeft: 6 }}>Undo</button></>}</span>
+      : <button type="button" className="sl-link inline-flex items-center min-h-[44px] lg:min-h-[28px]" onClick={() => acknowledge(flag)} disabled={saving} style={{ ...place, color: 'var(--g-text-mid)' }}>Fine, because…</button>;
   };
   // A line of the day checklist: dot, label, value, and the flag's
   // acknowledge button when the line has a flag.
   const Line = ({ colour, label, children, flag, onClick }) => (
     <div className="flex items-center gap-2 flex-wrap" style={{ padding: '8px 0', borderBottom: '1px solid var(--sl-line)', fontSize: 14, color: 'var(--g-text-hi)' }}>
       <Dot colour={colour} />
-      {onClick ? <button onClick={onClick} style={{ ...S.link, width: 150, flex: 'none', color: 'var(--g-text-soft)', textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{label}</button> : <span style={{ width: 150, flex: 'none', color: 'var(--g-text-soft)' }}>{label}</span>}
+      {onClick ? <button type="button" onClick={onClick} style={{ ...S.link, width: 150, flex: 'none', color: 'var(--g-text-soft)', textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{label}</button> : <span style={{ width: 150, flex: 'none', color: 'var(--g-text-soft)' }}>{label}</span>}
       <span className="flex items-center gap-1.5 flex-wrap" style={{ minWidth: 0 }}>{children}</span>
       {flag && <FlagActions flag={flag} />}
     </div>
@@ -476,7 +476,9 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
         sub={<Chip tone={v.tone}>{v.text}</Chip>}
         right={<>
           {onOpenDate && <button type="button" className="sl-btn sl-btn-sm" onClick={() => openDay(d.iso)}>Open on Today</button>}
-          <button type="button" className="sl-btn sl-btn-sm" onClick={() => setDayOpen(null)} aria-label="Close" style={{ width: 34, padding: 0 }}>✕</button>
+          <button type="button" className="sl-btn sl-btn-sm" onClick={() => setDayOpen(null)} aria-label={`Close ${d.dayName}`} title="Close" style={{ width: 34, padding: 0 }}>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
+          </button>
         </>}>
         <div style={{ padding: '4px 16px 10px' }}>
         {(d.closed || !d.hasData) ? (
@@ -558,58 +560,65 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
   // ── The sentence the page opens with, and the status strip ──────────
   const weekNo = isoWeek(week.monday);
   const toSort = openCounts.high + openCounts.medium;
-  const sentence = `Week ${weekNo}, ${fmtRange(week.monday, days[4].dt)}. ${
+  const sentence = `${
     reviewed ? `Signed off by ${review.reviewed_by_name || 'someone'}`
-    : !week.hasCsv ? 'Upload an EMIS export on Today to check this week'
-    : !week.hasData ? 'The EMIS export does not reach this week yet'
+    : !week.hasCsv ? 'No EMIS export yet'
+    : !week.hasData ? 'The export does not reach this week yet'
     : toSort === 0 ? `Nothing to sort before sign-off${openFlags.length ? `, ${openFlags.length} to note` : ''}`
-    : `${WORDS[toSort] || toSort} ${toSort === 1 ? 'thing' : 'things'} to sort before sign-off`}`;
+    : `${WORDS[toSort] || toSort} ${toSort === 1 ? 'thing' : 'things'} to sort before sign-off`}.`;
   const status = reviewed ? { text: 'Signed off', colour: OK }
     : !week.hasData ? { text: week.hasCsv ? 'Not in the export' : 'No export yet', colour: 'var(--g-text-soft)' }
     : openFlags.length === 0 ? { text: 'Ready to sign off', colour: OK }
     : { text: 'Review due', colour: openCounts.high ? SEV.high.colour : openCounts.medium ? SEV.medium.colour : OK };
   const fmtSigned = (iso) => new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
   const prevWeekNo = useMemo(() => { const p = new Date(week.monday); p.setDate(p.getDate() - 7); return isoWeek(p); }, [week.monday]);
-  const whichWeek = offset === 0 ? ' · this week' : offset === 1 ? ' · next week' : '';
+  const whichWeek = offset === 0 ? ' · this week' : offset === 1 ? ' · next week' : offset === -1 ? ' · last week' : '';
+  const headline = { title: `Capacity planning. ${sentence}`, detail: `Week ${weekNo}, ${fmtRange(week.monday, days[4].dt)}${whichWeek.replace(' ·', ',')}.` };
 
   // ── Open items: what each card is called and where its link goes ────
+  // Items sit under their day, so the title names the session and the thing.
   const itemTitle = (f) => {
-    const when = `${f.day}${f.session ? ` ${SESSION_WORD[f.session]}` : ''}`;
+    const when = f.session ? `, ${SESSION_WORD[f.session]}` : '';
     switch (f.kind) {
-      case 'urgent-short': return `Urgent capacity, ${when}`;
-      case 'demand-over': return `${f.day} demand`;
-      case 'site-short': case 'site-nobody-offering': return `${f.site}, ${when}`;
-      case 'duty-missing': return `Duty doctor, ${when}`;
-      case 'duty-clash': return `Duty and ward round, ${when}`;
-      case 'ward-uncovered': case 'ward-unclear': return `Ward rounds, ${when}`;
-      case 'plan-no-emis': case 'emis-but-away': return `Plan against EMIS, ${when}`;
-      case 'unknown-name': return `Not on the register, ${f.day}`;
-      case 'staff-change': return `Staff change, ${f.day}`;
-      case 'closed-with-slots': return `Closed day, ${f.day}`;
-      case 'no-data': return `No export, ${f.day}`;
-      default: return f.day;
+      case 'urgent-short': return `Urgent capacity${when}`;
+      case 'demand-over': return 'Predicted demand';
+      case 'site-short': case 'site-nobody-offering': return `${f.site}${when}`;
+      case 'duty-missing': return `Duty doctor${when}`;
+      case 'duty-clash': return `Duty and ward round${when}`;
+      case 'ward-uncovered': case 'ward-unclear': return `Ward rounds${when}`;
+      case 'plan-no-emis': case 'emis-but-away': return `Plan against EMIS${when}`;
+      case 'unknown-name': return 'Not on the register';
+      case 'staff-change': return 'Staff change';
+      case 'closed-with-slots': return 'Closed day with slots';
+      case 'no-data': return 'No export';
+      default: return 'To look at';
     }
   };
   const itemLink = (f) => {
-    if (['urgent-short', 'demand-over', 'site-short', 'site-nobody-offering'].includes(f.kind) && onOpenWeek) return { label: 'Open this week in Weekly', go: openCapacity };
+    if (['urgent-short', 'demand-over', 'site-short', 'site-nobody-offering'].includes(f.kind) && onOpenWeek) return { label: 'Open in Weekly', go: openCapacity };
     if (f.kind === 'staff-change' && setActiveSection) return { label: 'Open Staff changes', go: () => setActiveSection('staff-changes') };
-    if (['ward-uncovered', 'ward-unclear'].includes(f.kind) && canEdit) return { label: 'Open ward round set-up', go: openSetup };
-    if (onOpenDate) return { label: `Open ${f.day} on Today`, go: () => openDay(f.iso) };
+    if (['ward-uncovered', 'ward-unclear'].includes(f.kind) && canEdit) return { label: 'Set up ward rounds', go: openSetup };
+    if (onOpenDate) return { label: 'Open on Today', go: () => openDay(f.iso) };
     return null;
   };
   const nAck = week.flags.length - openFlags.length;
   const itemList = showAck ? week.flags : openFlags;
-  const itemsShown = allItems ? itemList : itemList.slice(0, OPEN_ITEMS_SHOWN);
+  // Grouped by day, worst first within the day. Nothing is held back: the
+  // rows are compact so a long list still scans.
+  const bySeverity = (a, b) => SEV[a.severity].rank - SEV[b.severity].rank;
+  const itemGroups = days.map((d) => ({ d, items: itemList.filter((f) => f.iso === d.iso).sort(bySeverity) })).filter((g) => g.items.length);
+  const stray = itemList.filter((f) => !days.some((d) => d.iso === f.iso)).sort(bySeverity);
+  if (stray.length) itemGroups.push({ d: null, items: stray });
 
   return (
     <div className="sl-page" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <PageTop className="!mb-0" headline="Capacity planning" sub={sentence} actions={<>
+      <PageTop className="!mb-0" headline={headline} actions={<>
         <div className="sl-r" style={{ gap: 4 }}>
           <button type="button" className="sl-btn" onClick={() => setOffset((o) => o - 1)} aria-label="Previous week" title="Previous week" style={{ width: 44, padding: 0, fontSize: 18 }}>&#8249;</button>
           <button type="button" className="sl-btn" onClick={() => setOffset((o) => o + 1)} aria-label="Next week" title="Next week" style={{ width: 44, padding: 0, fontSize: 18 }}>&#8250;</button>
         </div>
         {canEdit && (
-          <button type="button" className="sl-btn" onClick={() => setSetupOpen((o) => !o)} aria-pressed={setupOpen} title="Set up ward rounds and activity slot types" aria-label="Set up"
+          <button type="button" className="sl-btn" onClick={() => setSetupOpen((o) => !o)} title="Set up ward rounds and activity slot types" aria-label="Set up week review" aria-expanded={setupOpen}
             style={{ width: 44, padding: 0, ...(setupOpen ? { borderColor: 'var(--accent-2)' } : {}) }}>
             <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1.3l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2.2-1.3L14 3h-4l-.3 2.4a7 7 0 0 0-2.2 1.3l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2.6l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2.2 1.3L10 21h4l.3-2.4a7 7 0 0 0 2.2-1.3l2.4 1 2-3.4-2-1.6c.1-.4.1-.9.1-1.3z" /></svg>
           </button>
@@ -627,7 +636,7 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
 
       {/* ── The strip: the week's status, then the five days ── */}
       <section className="sl-panel" aria-label="Week in review" style={{ padding: '14px 16px', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'stretch' }}>
-        <div style={{ flex: '1 0 200px', maxWidth: 260, display: 'flex', flexDirection: 'column', justifyContent: 'center', lineHeight: 1.4, minWidth: 0 }}>
+        <div className="grow shrink-0 basis-full sm:basis-[200px] sm:max-w-[260px]" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', lineHeight: 1.4, minWidth: 0 }}>
           <span className="sl-k">Week {weekNo}{whichWeek}</span>
           <span className="sl-h" style={{ fontSize: 22, fontWeight: 500, color: status.colour }}>{status.text}</span>
           {reviewed ? (
@@ -725,38 +734,47 @@ export default function WeekInReview({ data, saveData, huddleData, toast, setAct
                 <li>Ward round slots say a GP is doing a round, not which home, so each home is matched by its usual GP. Amber means someone else holds the slots: check they are covering it.</li>
                 <li>Plan against EMIS compares the session rota and absences with who actually has EMIS slots. Someone on the rota with no slots is not set up. Someone away with slots needs them blocked.</li>
                 <li>Acknowledge an item when it is fine, say why, and the next reviewer sees it. Mark the week reviewed when you have been through it.</li>
-                <li>Names open that person on My rota. Days open on Today. Capacity figures open the capacity week view.</li>
+                <li>Names open that person on My rota. Days open on Today. Capacity figures open the week in Weekly.</li>
               </ul>
             )}
           </div>
         </Panel>
 
         {/* ── Open items ── */}
-        <Panel title="Open items" right={<>
-          {nAck > 0 && <button type="button" className="sl-link" onClick={() => setShowAck((v) => !v)}>{showAck ? 'hide' : 'show'} {nAck} acknowledged</button>}
-          <span>{openFlags.length}</span>
-        </>}>
-          <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {itemList.length === 0 && <div className="sl-d">{week.hasData ? 'Nothing open.' : 'Nothing to list until an EMIS export covers this week.'}</div>}
-            {itemsShown.map((f) => {
-              const ack = acknowledged[f.id];
-              const link = itemLink(f);
-              return (
-                <div key={f.id} className="sl-in" style={{ padding: '10px 12px', lineHeight: 1.4, opacity: ack ? 0.7 : 1 }}>
-                  <button type="button" onClick={() => jumpToDay(f.iso)} title={`Show ${f.day} in full`} className="flex items-center gap-2" style={{ ...S.link, fontWeight: 700, color: 'var(--g-text-max)' }}>
-                    <Dot colour={SEV[f.severity].colour} size={7} />{itemTitle(f)}
-                  </button>
-                  <div className="sl-d" style={{ fontSize: 13 }}>{f.text}.</div>
-                  <div className="flex items-center flex-wrap" style={{ columnGap: 14, minHeight: 36 }}>
-                    {link && <button type="button" className="sl-link" onClick={link.go} style={{ color: 'var(--accent-text)' }}>{link.label}</button>}
-                    <FlagActions flag={f} push={false} />
-                  </div>
+        <Panel title="Open items" sub={openFlags.length > 0 ? ['high', 'medium', 'info'].filter((k) => openCounts[k]).map((k) => `${openCounts[k]} ${SEV[k].label}`).join(', ') : null}
+          right={nAck > 0 ? <button type="button" className="sl-link inline-flex items-center min-h-[44px] lg:min-h-[28px]" onClick={() => setShowAck((v) => !v)} aria-pressed={showAck}>{showAck ? 'Hide' : 'Show'} {nAck} acknowledged</button> : null}>
+          <div style={{ padding: '4px 16px 10px' }}>
+            {itemList.length === 0 && <div className="sl-d" style={{ padding: '10px 0' }}>{!week.hasData ? 'Nothing to list until an EMIS export covers this week.' : nAck > 0 ? 'Nothing open. Everything flagged has been acknowledged.' : 'Nothing open. Every check passes.'}</div>}
+            {itemGroups.map(({ d, items }) => (
+              <section key={d ? d.iso : 'other'} aria-label={d ? `${d.dayName} ${fmtDate(d.iso)}` : 'Other'}>
+                <div className="sl-sb" style={{ padding: '10px 0 4px', borderBottom: '1px solid var(--sl-line)' }}>
+                  {d
+                    ? <button type="button" onClick={() => jumpToDay(d.iso)} title={`Show ${d.dayName} in full`} className="sl-k hover:underline" style={{ ...S.link, color: 'var(--g-text-soft)', minHeight: 28 }}>{d.dayName.slice(0, 3)} {fmtDate(d.iso)}</button>
+                    : <span className="sl-k">Other</span>}
+                  <span className="sl-d" style={{ fontSize: 12 }}>{plural(items.length, 'item')}</span>
                 </div>
-              );
-            })}
-            {itemList.length > OPEN_ITEMS_SHOWN && (
-              <button type="button" className="sl-btn sl-btn-sm" onClick={() => setAllItems((v) => !v)} aria-expanded={allItems}>{allItems ? 'Show fewer' : `Show all ${itemList.length}`}</button>
-            )}
+                <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                  {items.map((f, i) => {
+                    const ack = acknowledged[f.id];
+                    const link = itemLink(f);
+                    return (
+                      <li key={f.id} style={{ padding: '8px 0 6px', borderTop: i ? '1px solid var(--sl-line)' : 'none', lineHeight: 1.4, opacity: ack ? 0.75 : 1 }}>
+                        <div className="flex items-baseline" style={{ gap: 8 }}>
+                          <span style={{ alignSelf: 'center', display: 'flex' }}><Dot colour={SEV[f.severity].colour} size={7} /></span>
+                          <span style={{ fontWeight: 600, color: 'var(--g-text-max)', minWidth: 0 }}>{itemTitle(f)}</span>
+                          <span style={{ marginLeft: 'auto', flex: 'none', fontSize: 12, fontWeight: 600, color: ack ? FAINT : SEV[f.severity].colour }}>{ack ? 'Acknowledged' : SEV[f.severity].word}</span>
+                        </div>
+                        <div className="sl-d" style={{ fontSize: 13, paddingLeft: 15 }}>{f.text}.</div>
+                        <div className="flex items-center flex-wrap" style={{ columnGap: 14, paddingLeft: 15 }}>
+                          {link && <button type="button" className="sl-link inline-flex items-center min-h-[44px] lg:min-h-[28px]" onClick={link.go} style={{ color: 'var(--accent-text)' }}>{link.label}</button>}
+                          <FlagActions flag={f} push={false} />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
           </div>
         </Panel>
       </div>

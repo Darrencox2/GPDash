@@ -23,7 +23,7 @@ export function StatStrip({ figures, topDemand, wait, breaches, staffingError, m
   const top = topDemand[0];
   const w = wait?.tenth;
   const breachSub = breaches.length
-    ? `${breaches.slice(0, 2).join(', ')}${breaches.length > 2 ? ` and ${breaches.length - 2} more` : ''}`
+    ? (breaches.length === 1 ? breaches[0] : `${breaches[0]} and ${breaches.length - 1} more`)
     : 'every day meets its minimum';
   return (
     <div className="flex flex-wrap" style={{ gap: 12 }}>
@@ -40,10 +40,10 @@ export function StatStrip({ figures, topDemand, wait, breaches, staffingError, m
       <Figure label="Routine wait" onClick={() => onOpen('routine')} title="Working days until the tenth free routine GP slot"
         value={!wait ? '\u2013' : !w ? 'Over 60 days' : w.days === 0 ? 'Today' : `${w.days} ${w.days === 1 ? 'day' : 'days'}`}
         tone={!wait ? null : !w ? 'short' : w.days <= 3 ? 'ok' : w.days <= 7 ? 'tight' : 'short'}
-        sub={!wait ? 'no GP routine slots found' : w ? `to the 10th free GP slot, ${w.date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}` : 'fewer than 10 free GP slots'} />
+        sub={!wait ? 'no GP routine slots found' : w ? `10th free GP slot, ${w.date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}` : 'fewer than 10 free GP slots'} />
       {hasSites && (
-        <Figure label="Site minimums" onClick={minimumsSet ? onStaffing : onFilters} title={minimumsSet ? 'Show site staffing in each day' : 'Set a minimum clinician count per site'}
-          value={staffingError ? 'Not counted' : !minimumsSet ? 'Not set' : `${breaches.length} ${breaches.length === 1 ? 'breach' : 'breaches'}`}
+        <Figure label="Site minimums" onClick={minimumsSet ? onStaffing : onFilters} title={minimumsSet ? 'Days from today on where a site, or the whole practice, is below its minimum clinician count. Shows site staffing in each day.' : 'Set a minimum clinician count per site'}
+          value={staffingError ? 'Not counted' : !minimumsSet ? 'Not set' : `${breaches.length} ${breaches.length === 1 ? 'day' : 'days'} short`}
           tone={staffingError ? 'short' : !minimumsSet ? null : breaches.length ? 'tight' : 'ok'}
           sub={staffingError ? `could not be worked out: ${staffingError}` : !minimumsSet ? 'no minimum clinician count yet' : breachSub} />
       )}
@@ -52,7 +52,7 @@ export function StatStrip({ figures, topDemand, wait, breaches, staffingError, m
 }
 
 const dayLabel = (d) => `${d.dayShort} ${d.dayNum} ${d.monthStr}`;
-const Empty = ({ children }) => <p className="sl-d text-center" style={{ margin: 0, padding: '18px 0' }}>{children}</p>;
+const Empty = ({ children }) => <p className="sl-d" style={{ margin: 0, padding: '6px 0', maxWidth: '70ch', lineHeight: 1.55 }}>{children}</p>;
 const Bar = ({ pct, fill }) => (
   <span style={{ flex: 1, minWidth: 30, height: 6, borderRadius: 3, background: 'var(--sl-track)', overflow: 'hidden' }}>
     <span style={{ display: 'block', width: `${Math.max(0, Math.min(100, pct))}%`, height: '100%', background: fill }} />
@@ -83,7 +83,7 @@ export function InsightPanel({ selected, onSelect, weeks, shortDays, topDemand, 
       {selected && (
         <div style={{ padding: '14px 18px 16px' }}>
           {selected === 'short' && (shortDays.length === 0
-            ? <Empty>All days are meeting their urgent capacity target.</Empty>
+            ? <Empty>No day is short: each one has at least 80% of its urgent target.</Empty>
             : (
               <div className="sl-grid sl-stack-md" style={GRID2}>
                 {shortDays.map((d) => {
@@ -101,7 +101,7 @@ export function InsightPanel({ selected, onSelect, weeks, shortDays, topDemand, 
             ))}
 
           {selected === 'demand' && (topDemand.length === 0
-            ? <Empty>No demand prediction data yet.</Empty>
+            ? <Empty>No demand prediction for these six weeks yet.</Empty>
             : (
               <div className="sl-grid sl-stack-md" style={GRID2}>
                 {topDemand.map((d) => {
@@ -115,7 +115,7 @@ export function InsightPanel({ selected, onSelect, weeks, shortDays, topDemand, 
                       <span className="sl-d" style={{ fontSize: 13, flex: 1 }}>needs {d.needed} urgent</span>
                       {d.hasData ? (
                         <span className="text-right" style={{ flex: 'none', lineHeight: 1.25 }}>
-                          <span style={{ display: 'block', fontWeight: 600, color: TONE[tone] }}>{tone === 'ok' ? 'OK' : tone === 'tight' ? 'Tight' : 'Short'}</span>
+                          <span style={{ display: 'block', fontWeight: 600, color: TONE[tone] }}>{tone === 'ok' ? 'Covered' : tone === 'tight' ? 'Tight' : 'Short'}</span>
                           <span className="sl-d" style={{ fontSize: 12 }}>{u} of {d.needed}</span>
                         </span>
                       ) : <span className="sl-d" style={{ flex: 'none', fontSize: 12 }}>not exported yet</span>}
@@ -126,9 +126,9 @@ export function InsightPanel({ selected, onSelect, weeks, shortDays, topDemand, 
             ))}
 
           {selected === 'routine' && (rTarget <= 0
-            ? <Empty>Set a weekly routine target under Filters and targets to judge each week against it.</Empty>
+            ? <Empty>No weekly routine target is set. Set one under Filters and targets to judge each week against it.</Empty>
             : routineWeeks.length === 0
-              ? <Empty>No routine slot data uploaded yet.</Empty>
+              ? <Empty>The export has no routine slots in these six weeks.</Empty>
               : (
                 <div className="sl-grid sl-stack-md" style={GRID2}>
                   {routineWeeks.map((w) => {
@@ -146,7 +146,7 @@ export function InsightPanel({ selected, onSelect, weeks, shortDays, topDemand, 
               ))}
 
           {selected === 'trend' && (urgentWeeks.length === 0
-            ? <Empty>No urgent data uploaded yet.</Empty>
+            ? <Empty>The export has no urgent slots in these six weeks.</Empty>
             : (
               <div className="sl-grid sl-stack-md" style={GRID2}>
                 {urgentWeeks.map((w, i, arr) => {
@@ -164,12 +164,7 @@ export function InsightPanel({ selected, onSelect, weeks, shortDays, topDemand, 
             ))}
 
           {selected === 'patterns' && (patterns.length === 0
-            ? (
-              <div className="text-center" style={{ padding: '14px 0' }}>
-                <div style={{ color: 'var(--g-text-max)', marginBottom: 6 }}>Nothing flagged.</div>
-                <div className="sl-d" style={{ fontSize: 13, maxWidth: 520, margin: '0 auto', lineHeight: 1.5 }}>No recurring capacity issues detected in the current data. Patterns become more reliable once you have several weeks of CSV uploads: the detector looks across all available data to spot weekday-level imbalances, single-clinician concentration risk, routine target streaks, and a handful of other things.</div>
-              </div>
-            )
+            ? <Empty>Nothing flagged. No recurring capacity problem shows in the current export. Patterns get more reliable with several weeks of uploads: the same weekday running short, one clinician carrying a session, weeks in a row under the routine target.</Empty>
             : (
               <div className="flex flex-col" style={{ gap: 10 }}>
                 {patterns.map((p) => {
@@ -184,8 +179,8 @@ export function InsightPanel({ selected, onSelect, weeks, shortDays, topDemand, 
                         </div>
                         {p.affectedDates.length > 0 && <button type="button" onClick={() => onPickDay(p.affectedDates[0])} className="sl-btn sl-btn-sm" style={{ flex: 'none' }}>See day</button>}
                       </div>
-                      <div className="flex flex-col" style={{ padding: '12px 14px', gap: 10 }}>
-                        <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55, color: 'var(--g-text-soft)' }}>{p.detail}</p>
+                      <div className="flex flex-col" style={{ padding: '12px 14px', gap: 10, maxWidth: 860 }}>
+                        <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55, color: 'var(--g-text-soft)', maxWidth: '80ch' }}>{p.detail}</p>
                         {p.evidence && p.evidence.length > 0 && (
                           <div>
                             <div className="sl-k" style={{ marginBottom: 4 }}>Evidence</div>
@@ -200,7 +195,7 @@ export function InsightPanel({ selected, onSelect, weeks, shortDays, topDemand, 
                         {p.suggestion && (
                           <div style={{ padding: '8px 12px', borderRadius: 8, background: 'var(--sl-mute-soft)', borderLeft: '2px solid var(--accent-2)' }}>
                             <div className="sl-k" style={{ marginBottom: 2 }}>Suggestion</div>
-                            <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55, color: 'var(--g-text-soft)' }}>{p.suggestion}</p>
+                            <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55, color: 'var(--g-text-soft)', maxWidth: '80ch' }}>{p.suggestion}</p>
                           </div>
                         )}
                       </div>

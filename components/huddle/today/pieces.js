@@ -3,7 +3,7 @@
 // session cards, the week of paired bars, the small stats and the
 // noticeboard. They only draw what HuddleToday hands them; nothing here
 // calculates capacity.
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Chip } from '@/components/ui/slate';
 
 export const BAND_STATE = { Over: 'over', Good: 'ok', Tight: 'tight', Short: 'short' };
@@ -21,6 +21,7 @@ export const ICONS = {
   board: 'M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3',
   notice: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
   star: 'M12 2l3 6.5 7 .9-5 4.9 1.3 7L12 17.8 5.7 21.3 7 14.3 2 9.4l7-.9z',
+  close: 'M18 6L6 18M6 6l12 12',
   cog: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1.3l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2.2-1.3L14 3h-4l-.3 2.4a7 7 0 0 0-2.2 1.3l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2.6l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2.2 1.3L10 21h4l.3-2.4a7 7 0 0 0 2.2-1.3l2.4 1 2-3.4-2-1.6c.1-.4.1-.9.1-1.3z',
 };
 export { Icon };
@@ -29,22 +30,36 @@ export { Icon };
 // Previous day, the date, next day. The date itself opens a picker.
 export function DateStepper({ date, onPrev, onNext, open, setOpen, value, min, max, onPick }) {
   const arrow = { width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 0, borderRadius: 10, color: 'var(--g-text-soft)', cursor: 'pointer' };
+  const wrap = useRef(null);
+  // The picker closes on Escape and on a press anywhere outside it.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => { if (e.key === 'Escape') { setOpen(false); wrap.current?.querySelector('[aria-haspopup]')?.focus(); } };
+    const onDown = (e) => { if (wrap.current && !wrap.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown);
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onDown); };
+  }, [open, setOpen]);
+  const fmt = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   return (
-    <div style={{ position: 'relative', flex: 'none' }}>
+    <div ref={wrap} style={{ position: 'relative', flex: 'none' }}>
       <div className="sl-panel sl-r" style={{ gap: 2, padding: 4, borderRadius: 14 }}>
-        <button type="button" aria-label="Previous day" title="Previous day ( [ )" onClick={onPrev} style={arrow}><Icon d={ICONS.prev} /></button>
-        <button type="button" aria-label="Choose a date" aria-expanded={open} title="Choose a date" onClick={() => setOpen(!open)}
-          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0 6px', lineHeight: 1, background: 'none', border: 0, cursor: 'pointer', minHeight: 44, justifyContent: 'center', color: 'var(--g-text-max)' }}>
+        <button type="button" aria-label="Previous working day" title="Previous working day ( [ )" onClick={onPrev} style={arrow}><Icon d={ICONS.prev} /></button>
+        <button type="button" aria-label={`${date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}. Choose another date.`} aria-haspopup="dialog" aria-expanded={open} title="Choose a date" onClick={() => setOpen(!open)}
+          style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0 6px', minWidth: 44, lineHeight: 1, background: 'none', border: 0, borderRadius: 10, cursor: 'pointer', minHeight: 44, justifyContent: 'center', color: 'var(--g-text-max)' }}>
           <span className="sl-h" style={{ fontSize: 26, fontWeight: 600 }}>{date.getDate()}</span>
           <span className="sl-k" style={{ fontSize: 11 }}>{date.toLocaleDateString('en-GB', { month: 'short' })}</span>
         </button>
-        <button type="button" aria-label="Next day" title="Next day ( ] )" onClick={onNext} style={arrow}><Icon d={ICONS.next} /></button>
+        <button type="button" aria-label="Next working day" title="Next working day ( ] )" onClick={onNext} style={arrow}><Icon d={ICONS.next} /></button>
       </div>
       {open && (
-        <div className="sl-panel" style={{ position: 'absolute', top: '100%', left: 0, marginTop: 8, zIndex: 50, padding: 12, overflow: 'visible' }}>
-          <input type="date" aria-label="Date to view" value={value} min={min} max={max} onChange={(e) => onPick(e.target.value)}
-            className="focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            style={{ minHeight: 40, padding: '0 10px', borderRadius: 8, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }} />
+        <div role="dialog" aria-label="Choose a date" className="sl-panel" style={{ position: 'absolute', top: '100%', left: 0, marginTop: 8, zIndex: 50, padding: 14, overflow: 'visible', width: 240, boxShadow: '0 24px 48px -16px rgba(0,0,0,0.6)' }}>
+          <label style={{ display: 'block' }}>
+            <span className="sl-k" style={{ display: 'block', marginBottom: 6 }}>Go to a date</span>
+            <input type="date" autoFocus value={value} min={min} max={max} onChange={(e) => { if (e.target.value) onPick(e.target.value); }}
+              style={{ display: 'block', width: '100%', boxSizing: 'border-box', minHeight: 44, padding: '0 10px', borderRadius: 10, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }} />
+          </label>
+          <p className="sl-d" style={{ margin: '8px 0 0', fontSize: 13, lineHeight: 1.4 }}>Any day from {fmt(min)} to {fmt(max)}.</p>
         </div>
       )}
     </div>
@@ -57,26 +72,26 @@ export function DateStepper({ date, onPrev, onNext, open, setOpen, value, min, m
 function DutyDiagnostic({ diag, slotNames }) {
   return (
     <details style={{ borderRadius: 10, border: '1px dashed var(--sl-short)', background: 'var(--sl-short-soft)', color: 'var(--sl-short-fg)', fontSize: 13 }}>
-      <summary style={{ padding: '8px 10px', cursor: 'pointer', fontWeight: 600 }}>Duty doctor not detected</summary>
+      <summary style={{ padding: '8px 10px', cursor: 'pointer', fontWeight: 600 }}>Duty doctor not found</summary>
       <div style={{ padding: '0 10px 10px', lineHeight: 1.45 }}>
-        <div>Looking for: <span className="sl-m" style={{ fontSize: 12 }}>{(slotNames || []).map((s) => `"${s}"`).join(', ') || '(none)'}</span></div>
+        <div>Duty slot types looked for: <span className="sl-m" style={{ fontSize: 12 }}>{(slotNames || []).map((s) => `"${s}"`).join(', ') || '(none)'}</span></div>
         {diag.candidates.length === 0 ? (
-          <div style={{ marginTop: 4 }}>No slot data found for these slot types on this date and session. The slot type may be misspelled or have a leading or trailing space.</div>
+          <div style={{ marginTop: 4 }}>Nobody holds a slot of these types in this session. Check the duty slot types in the Urgent on the day cog: a name may have changed in EMIS.</div>
         ) : (
           <>
-            <div style={{ marginTop: 4 }}>Found these candidates (sorted by slot count):</div>
+            <div style={{ marginTop: 4 }}>Who holds them in this session, most slots first:</div>
             <ul style={{ margin: '4px 0 0', padding: 0, listStyle: 'none' }}>
               {diag.candidates.map((c, i) => (
                 <li key={i} style={{ display: 'flex', flexWrap: 'wrap', gap: '0 6px', alignItems: 'baseline' }}>
                   <span className="sl-m" style={{ fontSize: 12 }}>{c.name}</span>
                   <span>({c.count} slot{c.count === 1 ? '' : 's'})</span>
-                  <span style={{ marginLeft: 'auto', color: c.matchesStaff ? 'var(--sl-ok-fg)' : 'var(--sl-short-fg)' }}>{c.matchesStaff ? `→ ${c.matchedTo}` : 'no match in staff register'}</span>
+                  <span style={{ marginLeft: 'auto', color: c.matchesStaff ? 'var(--sl-ok-fg)' : 'var(--sl-short-fg)' }}>{c.matchesStaff ? `matches ${c.matchedTo}` : 'matches nobody in Team'}</span>
                 </li>
               ))}
             </ul>
             {diag.reason === 'all_filtered_as_dummies' && (
               <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--sl-line)' }}>
-                All candidates were filtered out: none of them match a clinician in your staff register. Either the duty slots are being recorded against an EMIS system entry (like &quot;TRIAGE, TELEPHONE&quot;), or the name format in your CSV differs from your saved clinicians. Add an alias for one of these names on the clinician&apos;s record to resolve.
+                None of these names matches a clinician in Team. Either the duty slots are recorded against an EMIS system entry (such as &quot;TRIAGE, TELEPHONE&quot;), or the name in the export is written differently from the clinician&apos;s record. Adding the export&apos;s name as an alias on that clinician&apos;s record fixes it.
               </div>
             )}
           </>
@@ -119,7 +134,7 @@ export function SessionCard({ label, slots, avail, booked, added, target, band, 
         <button type="button" onClick={onDuty} title={`${duty.name}: duty doctor${duty.location ? ` at ${duty.location}` : ''}${duty.total > 0 ? `, ${duty.total} urgent slots` : ', triaging'}. Open their slots.`}
           className="sl-r text-left" style={{ gap: '2px 10px', flexWrap: 'wrap', padding: '8px 10px', borderRadius: 10, border: 0, width: '100%', cursor: 'pointer', background: 'var(--sl-mute-soft)', boxShadow: `inset 3px 0 0 ${dutyColour || 'var(--accent-2)'}`, color: 'var(--g-text-max)' }}>
           <span style={{ color: 'var(--sl-tight)', display: 'flex' }}><Icon d={ICONS.star} size={16} fill="currentColor" /></span>
-          <span className="truncate" style={{ flex: '1 1 60px', minWidth: 0, fontWeight: 600 }}>{duty.title ? `${duty.title} ` : ''}{duty.name}</span>
+          <span style={{ overflowWrap: "anywhere", lineHeight: 1.25, flex: '1 1 130px', minWidth: 0, fontWeight: 600 }}>{duty.title ? `${duty.title} ` : ''}{duty.name}</span>
           <span className="sl-d" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>Duty{duty.location ? ` · ${duty.location}` : ''}</span>
         </button>
       )}
@@ -196,44 +211,54 @@ export function WeekBars({ days, onPick }) {
 }
 
 // ─── Noticeboard ─────────────────────────────────────────────────
+// When a notice was posted: the time today, the day as well before that.
+const noticeWhen = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
+};
+
 export function Noticeboard({ messages, canEdit, value, setValue, onAdd, onRemove }) {
   const [composing, setComposing] = useState(false);
   const post = () => { if (!value.trim()) return; onAdd(); };
   return (
-    <section className="sl-panel" style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
+    <section className="sl-panel" aria-label="Noticeboard" style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div className="sl-head">
         <span className="sl-r">
           <span style={{ color: 'var(--sl-over-fg)', display: 'flex' }}><Icon d={ICONS.notice} /></span>
           <h2 className="sl-title">Noticeboard</h2>
-          {messages.length > 0 && <span className="sl-d" style={{ fontSize: 13 }}>{messages.length} today</span>}
+          {messages.length > 0 && <span className="sl-d" style={{ fontSize: 13 }}>{messages.length} {messages.length === 1 ? 'notice' : 'notices'}</span>}
         </span>
         {canEdit && <button type="button" className="sl-link" aria-expanded={composing} onClick={() => setComposing(!composing)}>{composing ? 'Close' : 'Add a notice'}</button>}
       </div>
       <div style={{ padding: '12px 20px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {messages.length === 0 && <p className="sl-d" style={{ margin: 0 }}>No notices today.</p>}
+        {messages.length === 0 && !composing && (
+          <p className="sl-d" style={{ margin: 0, lineHeight: 1.5 }}>No notices. {canEdit ? 'Add one for anything the whole team should know today.' : 'Anything the whole team should know today appears here.'}</p>
+        )}
         {messages.map((msg, i) => {
-          const time = msg.addedAt ? new Date(msg.addedAt).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+          const when = noticeWhen(msg.addedAt);
           return (
-            <div key={msg.id || i} className="group" style={{ display: 'flex', gap: 10, alignItems: 'flex-start', paddingTop: i > 0 ? 10 : 0, borderTop: i > 0 ? '1px solid var(--sl-line)' : 0 }}>
+            <div key={msg.id || i} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', paddingTop: i > 0 ? 10 : 0, borderTop: i > 0 ? '1px solid var(--sl-line)' : 0 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <p style={{ margin: 0, lineHeight: 1.45, overflowWrap: 'anywhere', color: 'var(--g-text-hi)' }}>{msg.text}</p>
-                <span className="sl-d" style={{ fontSize: 12 }}>{msg.author || 'Anonymous'}{time && ` · ${time}`}</span>
+                <span className="sl-d" style={{ fontSize: 13 }}>{msg.author || 'Unsigned'}{when && ` · ${when}`}</span>
               </div>
               {canEdit && (
-                <button type="button" onClick={() => onRemove(i)} title="Delete notice" aria-label="Delete notice"
-                  className="sl-d opacity-60 hover:opacity-100 focus:opacity-100" style={{ background: 'none', border: 0, cursor: 'pointer', minWidth: 28, minHeight: 28, flex: 'none' }}>✕</button>
+                <button type="button" onClick={() => onRemove(i)} title="Delete this notice" aria-label={`Delete the notice: ${msg.text.slice(0, 60)}`}
+                  className="sl-d hover:text-ink-max" style={{ background: 'none', border: 0, borderRadius: 8, cursor: 'pointer', width: 44, height: 44, margin: '-8px -12px -8px 0', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon d={ICONS.close} size={15} /></button>
               )}
             </div>
           );
         })}
         {canEdit && composing && (
-          <div className="sl-r" style={{ gap: 8, paddingTop: 10, borderTop: '1px solid var(--sl-line)' }}>
-            <input type="text" autoFocus value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') post(); }}
-              placeholder="Add a notice…" aria-label="New notice"
-              className="focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              style={{ flex: 1, minWidth: 0, minHeight: 44, padding: '0 12px', borderRadius: 10, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }} />
-            <button type="button" className="sl-btn sl-btn-primary" onClick={post} disabled={!value.trim()}>Post</button>
-          </div>
+          <form onSubmit={(e) => { e.preventDefault(); post(); }} className="sl-r" style={{ gap: 8, flexWrap: 'wrap', paddingTop: messages.length > 0 ? 10 : 0, borderTop: messages.length > 0 ? '1px solid var(--sl-line)' : 0 }}>
+            <input type="text" autoFocus value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setComposing(false); }}
+              placeholder="What should the team know?" aria-label="New notice"
+              style={{ flex: '1 1 180px', minWidth: 0, minHeight: 44, padding: '0 12px', borderRadius: 10, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }} />
+            <button type="submit" className="sl-btn" disabled={!value.trim()}>Post notice</button>
+          </form>
         )}
       </div>
     </section>

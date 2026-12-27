@@ -3,8 +3,10 @@
 // lib/staff-plan counts them (a session in = 1, a half = 0.5).
 import { matchesStaffMember, allRoles } from '@/lib/data';
 import { locationMatchesSite } from '@/lib/site-staffing';
+import { totalsByMonth } from '@/lib/staff-plan';
 
-// Staff changes reads this on arrival and opens its add-a-person dialog.
+// Staff changes reads this on arrival, opens its planned-person dialog and
+// offers the way back to People.
 export const ADD_PERSON_FLAG = 'gpdash-staff-add-person';
 
 export const WEEK = [['mon', 'Monday'], ['tue', 'Tuesday'], ['wed', 'Wednesday'], ['thu', 'Thursday'], ['fri', 'Friday']];
@@ -25,6 +27,29 @@ export function sessionsIn(week) {
   let n = 0;
   for (const d of week) for (const k of ['am', 'pm', 'eve']) n += d[k] === 'in' ? 1 : d[k] === 'half' ? 0.5 : 0;
   return n;
+}
+
+// Sessions a week now: the figure the headline gives, and the same one
+// Staff changes opens on. It is the working patterns of everyone active,
+// run through the changes recorded for this month by the same walk Staff
+// changes uses (lib/staff-plan totalsByMonth): someone on recorded leave or
+// already gone counts nothing, a planned starter who has joined counts
+// theirs. `rows` are the People rows ({ id, name, status, sessions }).
+// Returns the figure, the plain sum of the patterns, and who makes up the
+// difference, so the page can say why the two are not the same number.
+export function sessionsNow(rows, plan, today) {
+  const real = (rows || []).filter((r) => r.status === 'active' && r.sessions > 0)
+    .map((r) => ({ id: r.id, name: r.name, sessions: r.sessions, kind: 'real' }));
+  const planned = (plan?.plannedPeople || []).map((p) => ({ ...p, kind: 'planned', sessions: 0 }));
+  const mk = String(today).slice(0, 7);
+  const { perPerson, totals } = totalsByMonth([...real, ...planned], plan?.events || [], [mk], { today });
+  const less = []; const more = [];
+  for (const p of [...real, ...planned]) {
+    const d = (perPerson[p.id]?.[mk] ?? p.sessions) - p.sessions;
+    if (d < 0) less.push({ name: p.name, n: -d });
+    else if (d > 0) more.push({ name: p.name, n: d });
+  }
+  return { now: totals[mk] ?? 0, patterns: real.reduce((n, p) => n + p.sessions, 0), less, more };
 }
 
 // Where each person usually works: the site EMIS has them booked at most

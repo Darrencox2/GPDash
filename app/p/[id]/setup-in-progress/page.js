@@ -16,9 +16,11 @@
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import { createClient } from '@/utils/supabase/server';
-import BrandHeader from '@/app/v4/_lib/BrandHeader';
+import Link from 'next/link';
+import { CentredPage } from '@/app/_lib/public-ui';
 
 export const dynamic = 'force-dynamic';
+export const metadata = { title: 'Setup in progress' };
 
 export default async function SetupInProgressPage({ params }) {
   const { id } = await params;
@@ -48,34 +50,21 @@ export default async function SetupInProgressPage({ params }) {
   }
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      background: 'linear-gradient(135deg, #0f172a, #1e293b, #0f172a)',
-      color: 'var(--g-text-hi)',
-      padding: 32,
-      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-      gap: 24,
-    }}>
-      <BrandHeader />
-      <div style={{
-        maxWidth: 480, width: '100%',
-        background: 'rgba(15,23,42,0.7)',
-        border: '1px solid rgba(255,255,255,0.08)',
-        borderRadius: 'var(--r-lg)', padding: 28, textAlign: 'center',
-      }}>
-        <div style={{ fontSize: 48, marginBottom: 12 }}>🛠️</div>
-        <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 600, color: 'var(--g-text-max)', marginBottom: 10 }}>
-          Setup in progress
+    <CentredPage width={480} brandHref="/v4/dashboard">
+      <section className="sl-panel" style={{ padding: '26px 24px 24px' }}>
+        <h1 className="sl-h" style={{ fontSize: 24, fontWeight: 500, lineHeight: 1.2, color: 'var(--g-text-max)', margin: '0 0 12px' }}>
+          This practice is still being set up
         </h1>
-        <p className="text-body text-slate-300 leading-body mb-[18px]">
-          Your practice admin is still configuring{' '}
-          <strong className="text-ink-max">{practice.name}</strong> on GPDash.
-          Check back shortly — they'll have it ready soon.
+        <p style={{ fontSize: 15, color: 'var(--g-text-soft)', lineHeight: 1.55, margin: '0 0 12px' }}>
+          Whoever runs <strong style={{ color: 'var(--g-text-max)', fontWeight: 600 }}>{practice.name}</strong> on
+          GPDash has not finished setting it up yet. There is nothing you need to do.
         </p>
-        <p className="text-meta text-slate-400 leading-body">
-          Once setup is complete you'll be able to access the dashboard at this URL.
+        <p className="sl-d" style={{ fontSize: 14, lineHeight: 1.55, margin: '0 0 20px' }}>
+          Once setup is finished, this same address opens the practice dashboard. Try again later, or ask them how it is going.
         </p>
-      </div>
-    </div>
+        <Link href={`/p/${practice.slug}`} className="sl-btn sl-btn-primary w-full">Check again</Link>
+        <Link href="/v4/dashboard" className="sl-btn w-full" style={{ marginTop: 10 }}>Back to your practices</Link>
+      </section>
+    </CentredPage>
   );
 }

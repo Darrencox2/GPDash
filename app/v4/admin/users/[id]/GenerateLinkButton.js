@@ -15,6 +15,7 @@
 // user's mailbox is the problem.
 
 import { useState } from 'react';
+import { Notice, inputStyle, labelStyle } from '@/app/_lib/public-ui';
 
 export default function GenerateLinkButton({ email, emailUnconfirmed, type, label }) {
   const [busy, setBusy] = useState(false);
@@ -39,12 +40,12 @@ export default function GenerateLinkButton({ email, emailUnconfirmed, type, labe
       });
       const json = await res.json();
       if (!res.ok) {
-        setError(json.error || `Failed (${res.status})`);
+        setError(json.error ? `The link could not be generated: ${json.error}` : `The link could not be generated (the server answered ${res.status}).`);
         return;
       }
       setLink(json.actionLink);
     } catch (e) {
-      setError(e.message || 'Network error');
+      setError(`The link could not be generated: ${e.message || 'the server could not be reached'}.`);
     } finally {
       setBusy(false);
     }
@@ -61,88 +62,52 @@ export default function GenerateLinkButton({ email, emailUnconfirmed, type, labe
 
   return (
     <div>
-      <button
-        onClick={generate}
-        disabled={busy}
-        style={{
-          padding: '8px 14px',
-          background: type === 'recovery' ? '#0891b2' : emailUnconfirmed ? '#d97706' : '#475569',
-          color: 'var(--g-text-max)',
-          border: 'none',
-          borderRadius: 'var(--r-md)',
-          fontSize: 13,
-          fontWeight: 500,
-          cursor: busy ? 'wait' : 'pointer',
-          opacity: busy ? 0.6 : 1,
-        }}
-      >
+      <p className="sl-d" style={{ fontSize: 14, lineHeight: 1.55, margin: '0 0 14px', maxWidth: '70ch' }}>
+        {emailUnconfirmed
+          ? 'For someone who signed up but never received the confirmation email. The link signs them in and confirms their email address in one step.'
+          : 'For someone who cannot get into their email, or whose password reset email never arrived. The link signs them in once.'}
+        {' '}Only send it once you are sure who you are talking to.
+      </p>
+
+      <button type="button" onClick={generate} disabled={busy} aria-busy={busy || undefined} className="sl-btn">
         {busy
           ? 'Generating…'
           : label
             ? label
             : emailUnconfirmed
-              ? 'Generate sign-up confirmation link'
+              ? 'Generate confirmation link'
               : 'Generate sign-in link'}
       </button>
 
-      {error && (
-        <div style={{
-          marginTop: 10,
-          padding: '8px 12px',
-          background: 'rgba(239,68,68,0.12)',
-          border: '1px solid rgba(239,68,68,0.3)',
-          color: 'var(--c-red)',
-          fontSize: 12,
-          borderRadius: 'var(--r-sm)',
-        }}>{error}</div>
-      )}
+      {error && <Notice tone="short" style={{ marginTop: 12 }}>{error}</Notice>}
 
       {link && (
-        <div className="mt-2.5">
-          <div className="text-caption text-slate-400 mb-1.5">
-            Send this link to <strong className="text-slate-300">{email}</strong>. It expires in 1 hour.
-          </div>
-          <div className="flex gap-1.5">
-            <input
-              readOnly
-              value={link}
-              onFocus={(e) => e.target.select()}
-              style={{
-                flex: 1,
-                padding: '7px 10px',
-                fontSize: 11,
-                fontFamily: 'ui-monospace, Menlo, monospace',
-                color: 'var(--g-text-hi)',
-                background: 'rgba(0,0,0,0.4)',
-                border: '1px solid rgba(255,255,255,0.08)',
-                borderRadius: 'var(--r-sm)',
-                outline: 'none',
-              }}
-            />
-            <button
-              onClick={copy}
-              style={{
-                padding: '7px 12px',
-                fontSize: 12,
-                color: copied ? 'var(--c-green-2)' : 'var(--g-text-soft)',
-                background: 'rgba(255,255,255,0.04)',
-                border: '1px solid rgba(255,255,255,0.08)',
-                borderRadius: 'var(--r-sm)',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {copied ? '✓ Copied' : 'Copy'}
-            </button>
-          </div>
-        </div>
+        <LinkToCopy
+          id="generated-link" link={link} copied={copied} onCopy={copy}
+          label={<>Send this link to <strong style={{ color: 'var(--g-text-max)' }}>{email}</strong>. It works once and expires in 1 hour.</>}
+        />
       )}
+    </div>
+  );
+}
 
-      <p className="text-slate-400 text-caption mt-2 leading-normal">
-        {emailUnconfirmed
-          ? 'Use this when the user signed up but never received the confirmation email. The link signs them in and confirms their email in one step.'
-          : 'Use this for users who can\'t access their email or have lost their password reset email.'}
-      </p>
+// A generated link with a copy button. Shared with the password reset card.
+export function LinkToCopy({ id, link, copied, onCopy, label }) {
+  return (
+    <div style={{ marginTop: 12 }}>
+      <label htmlFor={id} style={{ ...labelStyle, fontWeight: 400, lineHeight: 1.5 }}>{label}</label>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <input
+          id={id}
+          readOnly
+          value={link}
+          onFocus={(e) => e.target.select()}
+          style={{ ...inputStyle, flex: '1 1 220px', width: 'auto', minWidth: 0, fontSize: 13, fontFamily: 'var(--font-mono)' }}
+        />
+        <button type="button" onClick={onCopy} className="sl-btn">
+          <span aria-live="polite">{copied ? 'Copied' : 'Copy link'}</span>
+        </button>
+      </div>
     </div>
   );
 }

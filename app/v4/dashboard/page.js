@@ -1,5 +1,7 @@
-// /v4/dashboard — protected page, requires login.
-// Shows the signed-in user's practices and gives them a way to sign out.
+// /v4/dashboard: the practice list. Protected, requires sign-in.
+// Shows the signed-in user's practices and pending invites, the way to
+// find or set up a practice, and a way to sign out. Someone with exactly
+// one practice and no invites is sent straight to it.
 
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
@@ -7,7 +9,7 @@ import Link from 'next/link';
 import { createClient } from '@/utils/supabase/server';
 import SignOutButton from './SignOutButton';
 import AcceptInviteButton from './AcceptInviteButton';
-import BrandHeader from '../_lib/BrandHeader';
+import { Card, ColumnPage, ConfigError, NotSet, PageTitle, Row, fmtLongDate, plural, roleName } from '@/app/_lib/public-ui';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,14 +17,7 @@ export default async function DashboardPage() {
   const cookieStore = await cookies();
   const supabase = createClient(cookieStore);
 
-  if (!supabase) {
-    return (
-      <div style={{ padding: 32, maxWidth: 600, margin: '0 auto' }}>
-        <h1 style={{ fontSize: 20, color: 'var(--g-text-max)', marginBottom: 12 }}>Configuration error</h1>
-        <p className="text-body-sm text-slate-400">Supabase environment variables are not set.</p>
-      </div>
-    );
-  }
+  if (!supabase) return <ConfigError />;
 
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/v4/login');
@@ -60,171 +55,79 @@ export default async function DashboardPage() {
     redirect(`/p/${memberships[0].practices.slug || memberships[0].practices.id}`);
   }
 
+  const list = memberships || [];
+  const invites = pendingInvites || [];
+  const signedInAs = profile?.name || profile?.email || user.email;
+
   return (
-    <div style={{ maxWidth: 720, margin: '0 auto', padding: 32 }}>
+    <ColumnPage width={720} brandHref="/v4/dashboard" actions={<SignOutButton />}>
+      <PageTitle sub={`Signed in as ${signedInAs}`}>Your practices</PageTitle>
 
-      {/* Brand strip — same on every v4 page so users always know they're
-          in GPDash and can click back to /v4 to switch context. */}
-      <div className="mb-7">
-        <BrandHeader />
-      </div>
-
-      {/* Header */}
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 24, fontWeight: 600, color: 'var(--g-text-max)' }}>
-            Your dashboard
-          </h1>
-          <p className="text-body-sm text-slate-400 mt-1">
-            Signed in as {profile?.name || profile?.email || user.email}
-          </p>
-        </div>
-        <SignOutButton />
-      </div>
-
-      {/* Pending invites */}
-      {pendingInvites && pendingInvites.length > 0 && (
-        <Card>
-          <SectionTitle>Pending invites</SectionTitle>
-          {pendingInvites.map((inv) => (
-            <div key={inv.invite_id} style={{
-              padding: '14px 16px',
-              background: 'rgba(245,158,11,0.08)',
-              border: '1px solid rgba(245,158,11,0.2)',
-              borderRadius: 'var(--r-md)',
-              marginBottom: 8,
-            }}>
-              <div className="flex justify-between items-start gap-3">
-                <div className="flex-1 min-w-0">
-                  <div className="text-body font-medium text-slate-200">{inv.practice_name}</div>
-                  <div className="text-meta text-slate-300 mt-1">
-                    Invited by <strong>{inv.inviter_name}</strong> as <span className="text-amber-400 font-semibold">{inv.role}</span>
-                  </div>
-                  <div className="text-caption text-slate-400 mt-1">
-                    Sent to: {inv.invitee_email}
+      <div className="sl-grid">
+        {invites.length > 0 && (
+          <Card title="Invites waiting for you" sub={plural(invites.length, 'invite')} tone="tight" pad="4px 20px">
+            {invites.map((inv) => (
+              <div key={inv.invite_id} className="sl-row" style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+                <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+                  <div style={{ fontSize: 15, fontWeight: 500, color: 'var(--g-text-max)', overflowWrap: 'anywhere' }}>{inv.practice_name}</div>
+                  <div className="sl-d" style={{ fontSize: 13, marginTop: 2, overflowWrap: 'anywhere' }}>
+                    {inv.inviter_name} invited {inv.invitee_email} as {roleName(inv.role)}
                   </div>
                 </div>
-                <AcceptInviteButton inviteId={inv.invite_id} />
+                <AcceptInviteButton inviteId={inv.invite_id} practiceName={inv.practice_name} />
               </div>
-            </div>
-          ))}
-        </Card>
-      )}
-
-      {/* Profile card */}
-      <Card>
-        <SectionTitle>Your account</SectionTitle>
-        <Field label="Name">{profile?.name || '—'}</Field>
-        <Field label="Email">{profile?.email || user.email}</Field>
-        <Field label="User ID"><code className="text-caption text-slate-400">{user.id}</code></Field>
-        <Field label="Joined">{profile?.created_at ? new Date(profile.created_at).toLocaleString('en-GB') : '—'}</Field>
-      </Card>
-
-      {/* Practices card */}
-      <Card>
-        <div className="flex items-center justify-between mb-4">
-          <SectionTitle>Your practices</SectionTitle>
-          {memberships && memberships.length > 0 && (
-            <Link href="/v4/onboarding/create-practice" style={{ fontSize: 12, color: 'var(--c-green-2)', textDecoration: 'none' }}>
-              + New practice
-            </Link>
-          )}
-        </div>
-        {!memberships || memberships.length === 0 ? (
-          <div className="p-4 text-center">
-            <p className="text-body-sm text-slate-400 mb-4">
-              You're not a member of any practice yet.
-            </p>
-            <Link href="/v4/onboarding/create-practice" style={{
-              display: 'inline-block',
-              padding: '10px 16px',
-              fontSize: 13,
-              fontWeight: 600,
-              color: 'var(--g-text-max)',
-              background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-              borderRadius: 'var(--r-md)',
-              textDecoration: 'none',
-            }}>Set up your practice</Link>
-          </div>
-        ) : (
-          memberships.map((m) => (
-            <Link
-              key={m.practices.id}
-              href={`/p/${m.practices.slug || m.practices.id}`}
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                padding: '12px 14px',
-                background: 'rgba(255,255,255,0.04)',
-                borderRadius: 'var(--r-md)',
-                marginBottom: 8,
-                textDecoration: 'none',
-              }}
-            >
-              <div>
-                <div className="text-body font-medium text-slate-200">{m.practices.name}</div>
-                {m.practices.ods_code && (
-                  <div className="text-caption text-slate-400 mt-0.5">{m.practices.ods_code}</div>
-                )}
-              </div>
-              <span style={{
-                fontSize: 11,
-                padding: '3px 10px',
-                background: 'rgba(16,185,129,0.15)',
-                color: 'var(--c-green-2)',
-                borderRadius: 'var(--r-pill)',
-                fontWeight: 600,
-              }}>{m.role}</span>
-            </Link>
-          ))
+            ))}
+          </Card>
         )}
-      </Card>
 
-      <p className="text-slate-400 text-caption mt-6 text-center">
-        v4-rebuild branch · this is a preview environment
-      </p>
-    </div>
+        <Card
+          title="Practices"
+          sub={list.length > 0 ? plural(list.length, 'practice') : null}
+          right={list.length > 0 ? <Link href="/v4/onboarding/create-practice" className="sl-btn sl-btn-sm">Add a practice</Link> : null}
+          pad={list.length > 0 ? '4px 20px' : '20px'}
+        >
+          {list.length === 0 ? (
+            <div style={{ maxWidth: '60ch' }}>
+              <p style={{ fontSize: 15, color: 'var(--g-text-max)', margin: '0 0 6px', fontWeight: 500 }}>You are not a member of a practice yet.</p>
+              <p className="sl-d" style={{ fontSize: 14, lineHeight: 1.55, margin: '0 0 16px' }}>
+                Find your practice to get started. If it is already on GPDash you can ask to join it
+                from the same screen; if it is new, you set it up and become its owner. A colleague
+                can also invite you from their Users page, and the invite will appear here.
+              </p>
+              <Link href="/v4/onboarding/create-practice" className="sl-btn sl-btn-primary">Find or set up your practice</Link>
+            </div>
+          ) : (
+            list.map((m) => (
+              <Link
+                key={m.practices.id}
+                href={`/p/${m.practices.slug || m.practices.id}`}
+                className="sl-row"
+                style={{ justifyContent: 'space-between', textDecoration: 'none', minHeight: 44 }}
+              >
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: 15, fontWeight: 500, color: 'var(--g-text-max)', overflowWrap: 'anywhere' }}>{m.practices.name}</span>
+                  {m.practices.ods_code && (
+                    <span className="sl-d sl-m" style={{ display: 'block', fontSize: 12, marginTop: 2 }}>{m.practices.ods_code}</span>
+                  )}
+                </span>
+                <span className="sl-r" style={{ flex: 'none' }}>
+                  <span className="sl-chip sl-chip-mute">{roleName(m.role)}</span>
+                  <span aria-hidden="true" className="sl-d" style={{ fontSize: 18 }}>&rsaquo;</span>
+                </span>
+              </Link>
+            ))
+          )}
+        </Card>
+
+        <Card title="Your account" right={<Link href="/v4/security" className="sl-btn sl-btn-sm">Security</Link>} pad="4px 20px">
+          <Row label="Name">{profile?.name || <NotSet />}</Row>
+          <Row label="Email">{profile?.email || user.email}</Row>
+          <Row label="Joined">{profile?.created_at ? fmtLongDate(profile.created_at) : <NotSet>Not recorded</NotSet>}</Row>
+          <Row label="User ID"><code className="sl-m sl-d" style={{ fontSize: 12 }}>{user.id}</code></Row>
+        </Card>
+      </div>
+    </ColumnPage>
   );
 }
 
-function Card({ children }) {
-  return (
-    <div style={{
-      background: 'rgba(15,23,42,0.7)',
-      border: '1px solid rgba(255,255,255,0.06)',
-      borderRadius: 'var(--r-lg)',
-      padding: 24,
-      marginBottom: 16,
-    }}>{children}</div>
-  );
-}
-
-function SectionTitle({ children }) {
-  return (
-    <h2 style={{
-      fontFamily: "var(--font-heading)",
-      fontSize: 14,
-      fontWeight: 500,
-      color: 'var(--g-text-mid)',
-      textTransform: 'uppercase',
-      letterSpacing: 1,
-      marginBottom: 16,
-    }}>{children}</h2>
-  );
-}
-
-function Field({ label, children }) {
-  return (
-    <div style={{
-      display: 'flex',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      padding: '10px 0',
-      borderBottom: '1px solid rgba(255,255,255,0.04)',
-    }}>
-      <span className="text-body-sm text-slate-400">{label}</span>
-      <span className="text-body-sm text-slate-300">{children}</span>
-    </div>
-  );
-}
+export const metadata = { title: 'Your practices' };

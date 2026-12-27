@@ -1,36 +1,22 @@
 'use client';
 
-// QuickSetupTable — single-row-per-clinician inline-editable table.
+// The editable team table: one row a person, every everyday field editable
+// in place, with a bar for changing several people at once.
 //
-// Designed for fast first-pass setup after a CSV upload, but kept as a
-// permanent management view. Trades the depth of Team Members (room
-// preferences, primary/secondary buddies, alias management) for raw speed:
-// every essential field is editable on-screen without expanding cards.
+// Saving: an edit shows at once and is written about 800ms after the last
+// change. Only the columns that changed, on the rows that changed, are
+// written, straight to the clinicians table under the signed-in user's own
+// permissions. That keeps these edits clear of any other part of the app
+// saving the whole team with an older copy.
 //
-// Auto-save: edits update local state immediately and queue a debounced
-// save (~800ms after the last change). Field-level deltas are written
-// DIRECTLY to the clinicians table via the user's authenticated supabase
-// session (gated by the clinicians_update_admin RLS policy). Only the
-// columns that actually changed for the specific rows that changed are
-// touched — no bulk diff, no full-array POST. This isolates the table's
-// edits from any other component (dashboard, sync, side panel) that
-// might fire saves with stale clinicians data via the bulk POST endpoint.
-//
-// "Needs attention" highlight: rows are flagged amber when essential
-// fields are missing — empty initials, or role still set to a placeholder
-// like 'Staff' or a stray title (Mrs / Mr / Dr / etc) that the CSV
-// import couldn't reliably distinguish from a real role.
-//
-// Bulk actions: a checkbox at the start of every row + a select-all
-// checkbox in the header. When 1+ rows are selected, a sticky toolbar
-// appears with: set role / set group / set status / toggle buddy cover /
-// toggle who's in. Each action applies to every selected row in one
-// batch and is auto-saved like any other edit.
+// Rows that still need initials or a real role are marked, and sort first.
+// Used on Team, People (Edit the team) and in the setup wizard.
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
-import { guessGroupFromRole, buddyDefaultsForRole, allRoles, canonicaliseRole } from '@/lib/data';
+import { guessGroupFromRole, buddyDefaultsForRole, allRoles } from '@/lib/data';
+import { FIELD, FIELD_SM, Switch, SaveNote, plural } from '@/components/team/parts';
 import QuickRoleWizard from './QuickRoleWizard';
 import ClinicianTour from './ClinicianTour';
 import WorkingDaysGrid from './WorkingDaysGrid';
@@ -64,6 +50,8 @@ function isPlaceholderOrTitle(role) {
   const r = (role || '').trim().toLowerCase();
   return PLACEHOLDER_ROLES.has(r) || TITLE_LIKE.has(r);
 }
+
+const roleHeading = (c) => (isPlaceholderOrTitle(c.role) ? '' : c.role);
 
 function needsAttention(c) {
   if (!c.initials || c.initials.trim().length === 0) return true;
@@ -221,22 +209,23 @@ export default function QuickSetupTable({ practiceId, initialClinicians, initial
       // error in that case, just an empty array).
       const errors = results
         .map((r, i) => {
-          if (r.error) return `${writes[i].id}: ${r.error.message}`;
+          const who = clinicians.find(c => c.id === writes[i].id)?.name || 'One person';
+          if (r.error) return `${who} was not saved: ${r.error.message}`;
           if (!Array.isArray(r.data) || r.data.length === 0) {
-            return `${writes[i].id}: write affected 0 rows (RLS or wrong id?)`;
+            return `${who} was not saved: the change was refused. You may not have permission to edit the team.`;
           }
           return null;
         })
         .filter(Boolean);
       if (errors.length > 0) {
-        throw new Error(errors.join(' · '));
+        throw new Error(errors.join(' '));
       }
 
       lastSavedRef.current = clinicians;
       setSaveState('saved');
     } catch (e) {
       setSaveState('error');
-      setErrorMsg(e.message || 'Save failed — try again');
+      setErrorMsg(e.message || 'The changes were not saved. Try again.');
     } finally {
       inFlight.current = false;
     }
@@ -460,83 +449,41 @@ export default function QuickSetupTable({ practiceId, initialClinicians, initial
 
   const TOUR_INDEX = { quick: 1, sort: 2, days: 3, buddy: 4 };
   const tourPrimary = {
-    quick: { label: 'Run quick setup', fn: () => setShowQuickRole(true) },
+    quick: { label: 'Start quick role setup', fn: () => setShowQuickRole(true) },
     sort:  null,
-    days:  { label: 'Open working days grid', fn: () => setShowWorkingGrid(true) },
-    buddy: { label: 'Got it, finish', fn: finishTour },
+    days:  { label: 'Open working days', fn: () => setShowWorkingGrid(true) },
+    buddy: { label: 'Finish', fn: finishTour },
   }[tourStep] || null;
 
   return (
-    <div>
-      {/* Header strip: search, show-left toggle, save status,
-          working-days grid launcher */}
-      <div className="flex items-center gap-4 mb-4 flex-wrap">
+    <div className="qst">
+      <style>{QST_CSS}</style>
+
+      {/* Search, people who left, the two helpers, and how the last save went. */}
+      <div className="sl-r" style={{ gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
         <input
-          type="text" value={search} onChange={e => setSearch(e.target.value)}
-          placeholder="Search by name, role, or initials…"
-          style={{
-            flex: '1 1 240px', padding: '8px 12px', fontSize: 13,
-            background: 'var(--g-tile)',
-            border: '1px solid var(--g-border-2)',
-            borderRadius: 'var(--r-sm)', color: 'var(--g-text-hi)', outline: 'none', fontFamily: 'inherit',
-          }}
+          type="search" value={search} onChange={e => setSearch(e.target.value)}
+          placeholder="Search by name, role or initials" aria-label="Search the team"
+          style={{ ...FIELD, flex: '1 1 240px', width: 'auto' }}
         />
-        <label className="flex items-center gap-1.5 text-meta text-hi cursor-pointer">
-          <input type="checkbox" checked={showLeft} onChange={e => setShowLeft(e.target.checked)} />
-          Show left
+        <label className="sl-r" style={{ gap: 8, minHeight: 44, cursor: 'pointer', fontSize: 14 }}>
+          <input type="checkbox" checked={showLeft} onChange={e => setShowLeft(e.target.checked)} style={CHECK} />
+          Show people who left
         </label>
-        <button
-          type="button"
-          ref={workingGridBtnRef}
-          onClick={() => setShowWorkingGrid(true)}
-          style={{
-            padding: '8px 14px', fontSize: 12, fontWeight: 500,
-            background: 'rgba(16,185,129,0.10)',
-            border: '1px solid rgba(16,185,129,0.30)',
-            borderRadius: 'var(--r-sm)', color: 'var(--c-green-2)',
-            cursor: 'pointer', fontFamily: 'inherit',
-            whiteSpace: 'nowrap',
-          }}
-        >Working days grid</button>
-        <button
-          type="button"
-          ref={quickRoleBtnRef}
-          onClick={() => setShowQuickRole(true)}
-          style={{
-            padding: '8px 14px', fontSize: 12, fontWeight: 600,
-            background: 'rgba(99,102,241,0.16)',
-            border: '1px solid rgba(129,140,248,0.45)',
-            borderRadius: 'var(--r-sm)', color: 'var(--accent-pale)',
-            cursor: 'pointer', fontFamily: 'inherit',
-            whiteSpace: 'nowrap',
-          }}
-        >✨ Quick role setup</button>
-        <SaveIndicator state={saveState} errorMsg={errorMsg} onRetry={doSave} />
+        <button type="button" ref={workingGridBtnRef} className="sl-btn" onClick={() => setShowWorkingGrid(true)}>Working days</button>
+        <button type="button" ref={quickRoleBtnRef} className="sl-btn" onClick={() => setShowQuickRole(true)}>Quick role setup</button>
+        <span style={{ marginLeft: 'auto' }}><SaveNote state={saveState} error={errorMsg} onRetry={doSave} /></span>
       </div>
 
       {attentionCount > 0 && selectedCount === 0 && (
-        <div ref={attnBannerRef} style={{
-          padding: '10px 14px', marginBottom: 12,
-          background: 'rgba(245,158,11,0.08)',
-          border: '1px solid rgba(245,158,11,0.2)',
-          borderRadius: 'var(--r-sm)',
-          fontSize: 12, color: 'var(--c-sand)', lineHeight: 1.5,
-        }}>
-          <strong className="text-amber-400">{attentionCount} clinician{attentionCount === 1 ? '' : 's'} need{attentionCount === 1 ? 's' : ''} attention.</strong>{' '}
-          Highlighted rows are missing initials or have a placeholder role.{' '}
-          <button
-            type="button"
-            onClick={() => setShowQuickRole(true)}
-            style={{ background: 'none', border: 'none', padding: 0, color: 'var(--accent-pale)', cursor: 'pointer', fontWeight: 600, textDecoration: 'underline', fontFamily: 'inherit', fontSize: 12 }}
-          >Sort roles fast →</button>
-          {' '}or tick multiple rows and use the bulk actions toolbar.
+        <div ref={attnBannerRef} className="sl-in" style={{ padding: '10px 14px', marginBottom: 12, borderColor: 'var(--sl-tight)', lineHeight: 1.5 }}>
+          <b style={{ color: 'var(--sl-tight-fg)' }}>{plural(attentionCount, 'person needs', 'people need')} attention.</b>{' '}
+          The rows marked Needs a role or Needs initials are missing one or the other.{' '}
+          <button type="button" className="sl-link" style={{ fontSize: 14 }} onClick={() => setShowQuickRole(true)}>Sort roles quickly</button>
+          , or tick several rows and use the bar below.
         </div>
       )}
 
-      {/* Bulk actions toolbar — always visible. When nothing is selected
-          the controls are disabled and the bar shows a "tick a row to
-          start" prompt. Sticky to the top of the table area so it's
-          always reachable while scrolling through 30+ clinicians. */}
       <BulkActionsBar
         count={selectedCount}
         onClear={clearSelection}
@@ -547,90 +494,76 @@ export default function QuickSetupTable({ practiceId, initialClinicians, initial
         onSetWhosIn={(showWhosIn) => bulkUpdate({ showWhosIn })}
       />
 
-      <div style={{
-        border: '1px solid var(--g-border)',
-        borderRadius: 'var(--r-md)', overflow: 'hidden',
-      }}>
-        <div className="overflow-x-auto">
-          <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, minWidth: 970 }}>
-            <thead>
-              <tr style={{ background: 'var(--g-tile-2)' }}>
-                <Th width={36} style={{ textAlign: 'center', paddingLeft: 12, paddingRight: 4 }}>
-                  <input
-                    type="checkbox"
-                    checked={allFilteredSelected}
-                    ref={el => { if (el) el.indeterminate = someFilteredSelected && !allFilteredSelected; }}
-                    onChange={toggleSelectAllFiltered}
-                    aria-label="Select all visible rows"
-                    className="cursor-pointer"
+      <div className="sl-in" style={{ overflowX: 'auto', background: 'transparent', position: 'relative' }}>
+        <table className="sl-table" style={{ minWidth: 1040 }}>
+          <thead>
+            <tr>
+              <th scope="col" style={{ width: 44, paddingLeft: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={allFilteredSelected}
+                  ref={el => { if (el) el.indeterminate = someFilteredSelected && !allFilteredSelected; }}
+                  onChange={toggleSelectAllFiltered}
+                  aria-label="Select everyone listed"
+                  style={CHECK}
+                />
+              </th>
+              <th scope="col" style={{ width: 210 }}>Name</th>
+              <th scope="col" style={{ width: 86 }}>Initials</th>
+              <th scope="col" style={{ width: 230 }}>Role</th>
+              <th scope="col" style={{ width: 150 }}>Status</th>
+              <th scope="col" style={{ width: 96 }} title="Their results need cover when they are away"><span ref={buddyColRef}>Buddy cover</span></th>
+              <th scope="col" style={{ width: 96 }} title="Can be asked to cover a colleague who is away">Can cover</th>
+              <th scope="col" style={{ width: 96 }} title="Listed on the Who is in board on Today">Who is in</th>
+              <th scope="col" style={{ width: 80 }}><span className="sr-only">Details</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((c, i) => {
+              // A quiet heading whenever the role changes from the row above.
+              // Skipped while searching, when the order can mix roles.
+              const showRoleHeader = (
+                !search.trim() &&
+                (i === 0 || roleHeading(filtered[i - 1]) !== roleHeading(c))
+              );
+              return (
+                <React.Fragment key={c.id}>
+                  {showRoleHeader && (
+                    <tr>
+                      <th scope="colgroup" colSpan={9} className="sl-k" style={{ padding: '14px 12px 6px', background: 'var(--sl-hover)' }}>
+                        {roleHeading(c) || 'No role yet'}
+                      </th>
+                    </tr>
+                  )}
+                  <Row
+                    c={c}
+                    needsAttn={c.status !== 'left' && needsAttention(c)}
+                    selected={selectedIds.has(c.id)}
+                    onToggleSelect={() => toggleSelect(c.id)}
+                    onChange={(field, value) => updateField(c.id, field, value)}
+                    onOpenPanel={() => setPanelClinicianId(c.id)}
                   />
-                </Th>
-                <Th sticky stickyLeft={36} width={240}>Name</Th>
-                <Th width={80}>Initials</Th>
-                <Th width={170}>Role</Th>
-                <Th width={140}>Status</Th>
-                <Th width={100} className="text-center"><span ref={buddyColRef}>In buddy system</span></Th>
-                <Th width={100} className="text-center">Can cover</Th>
-                <Th width={100} className="text-center">Who's In</Th>
+                </React.Fragment>
+              );
+            })}
+            {filtered.length === 0 && (
+              <tr>
+                <td colSpan={9} className="sl-d" style={{ padding: '36px 16px', textAlign: 'center' }}>
+                  {clinicians.length === 0
+                    ? 'Nobody on the team yet. People arrive with the first EMIS report upload on Today.'
+                    : search.trim()
+                      ? `Nobody matches "${search.trim()}". Clear the search to see everyone.`
+                      : 'Everyone here has left. Tick Show people who left to see them.'}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {filtered.map((c, i) => {
-                // Insert a subtle role-section header whenever the role
-                // changes from the previous visible row. Skipped while a
-                // search/filter is active because the order can interleave
-                // roles arbitrarily.
-                const showRoleHeader = (
-                  !search.trim() &&
-                  (i === 0 || (filtered[i - 1].role || '') !== (c.role || ''))
-                );
-                return (
-                  <React.Fragment key={c.id}>
-                    {showRoleHeader && (
-                      <tr>
-                        <td colSpan={8} style={{
-                          padding: '14px 14px 6px',
-                          fontSize: 11, fontWeight: 600,
-                          color: 'var(--g-text-mid)',
-                          textTransform: 'uppercase',
-                          letterSpacing: 0.6,
-                          background: 'var(--g-tile-2)',
-                          borderTop: i === 0 ? 'none' : '1px solid var(--g-tile)',
-                        }}>
-                          {c.role || 'Unassigned role'}
-                        </td>
-                      </tr>
-                    )}
-                    <Row
-                      c={c}
-                      zebra={i % 2 === 1}
-                      needsAttn={c.status !== 'left' && needsAttention(c)}
-                      selected={selectedIds.has(c.id)}
-                      onToggleSelect={() => toggleSelect(c.id)}
-                      onChange={(field, value) => updateField(c.id, field, value)}
-                      onOpenPanel={() => setPanelClinicianId(c.id)}
-                    />
-                  </React.Fragment>
-                );
-              })}
-              {filtered.length === 0 && (
-                <tr>
-                  <td colSpan={8} style={{ padding: '40px 16px', textAlign: 'center', fontSize: 13, color: 'var(--g-text-mid)' }}>
-                    {clinicians.length === 0
-                      ? 'No clinicians yet. Upload a CSV from the Today page to populate this list.'
-                      : 'No clinicians match your filters.'}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+            )}
+          </tbody>
+        </table>
       </div>
 
-      <div className="mt-3 text-caption text-mid leading-normal">
-        Edits save automatically. <strong className="text-mid">Click a row</strong> to
-        open the details panel for aliases, buddy preferences, room preferences, and notes.
-      </div>
+      <p className="sl-d" style={{ fontSize: 13, margin: '10px 0 0', lineHeight: 1.5, maxWidth: '70ch' }}>
+        Details opens a person's title, aliases, preferred buddies, preferred rooms and notes.
+      </p>
 
       {showWorkingGrid && (
         <WorkingDaysGrid
@@ -649,7 +582,7 @@ export default function QuickSetupTable({ practiceId, initialClinicians, initial
         />
       )}
 
-      {tourStep && !showQuickRole && !showWorkingGrid && (
+      {tourStep && !showQuickRole && !showWorkingGrid && !panelClinicianId && (
         <ClinicianTour
           step={tourStep}
           targets={{ quick: quickRoleBtnRef, days: workingGridBtnRef, grid: attnBannerRef, buddy: buddyColRef }}
@@ -661,9 +594,8 @@ export default function QuickSetupTable({ practiceId, initialClinicians, initial
         />
       )}
 
-      {/* Side panel for the clicked clinician — looks up by id so it
-          always renders the latest local state (the row beneath might
-          have been edited via the table after the panel opened). */}
+      {/* The details drawer looks the person up by id, so it always shows
+          the row as the table has it now. */}
       {panelClinicianId && (() => {
         const c = clinicians.find(x => x.id === panelClinicianId);
         if (!c) return null;
@@ -677,10 +609,9 @@ export default function QuickSetupTable({ practiceId, initialClinicians, initial
             practiceId={practiceId}
             onClose={() => setPanelClinicianId(null)}
             onPatch={(next) => {
-              // Mirror panel edits back into the table state so the row
-              // reflects them immediately. Doesn't trigger the API save
-              // path (panel saves direct to Supabase) — we just keep
-              // local state aligned.
+              // The drawer saves for itself; this only keeps the row and
+              // the last-saved copy in step, so the table does not save
+              // the same change a second time.
               setClinicians(prev => prev.map(x => x.id === next.id ? { ...x, ...next } : x));
               lastSavedRef.current = lastSavedRef.current.map(x => x.id === next.id ? { ...x, ...next } : x);
             }}
@@ -692,230 +623,125 @@ export default function QuickSetupTable({ practiceId, initialClinicians, initial
   );
 }
 
+const CHECK = { width: 18, height: 18, accentColor: '#6366f1', cursor: 'pointer', flex: 'none' };
+// Row tints and the pinned name column. Below 720px the name scrolls with
+// the rest: a pinned column would take half a phone's width.
+const QST_CSS = `
+.qst .sl-table td, .qst .sl-table th { padding: 6px 10px 6px 0; }
+.qst .sl-table thead th { padding-top: 12px; padding-bottom: 10px; white-space: nowrap; }
+.qst tr.qst-row { cursor: pointer; }
+.qst tr.qst-row:hover > * { background-color: var(--sl-hover); }
+.qst tr.qst-row[data-attn="true"] > * { background-color: var(--sl-tight-soft); }
+.qst tr.qst-row[aria-selected="true"] > * { background-color: var(--sl-over-soft); }
+.qst .qst-pin { position: sticky; left: 0; z-index: 1; background-color: var(--g-panel); background-clip: padding-box; }
+.qst tr.qst-row:hover > .qst-pin { background-image: linear-gradient(var(--sl-hover), var(--sl-hover)); background-color: var(--g-panel); }
+.qst tr.qst-row[data-attn="true"] > .qst-pin { background-image: linear-gradient(var(--sl-tight-soft), var(--sl-tight-soft)); background-color: var(--g-panel); }
+.qst tr.qst-row[aria-selected="true"] > .qst-pin { background-image: linear-gradient(var(--sl-over-soft), var(--sl-over-soft)); background-color: var(--g-panel); }
+.qst .qst-bulk[data-active="true"] { position: sticky; top: 8px; z-index: 3; box-shadow: 0 12px 24px -16px rgba(0,0,0,0.7); border-color: var(--sl-over); }
+.qst [role="switch"]::before { content: ''; position: absolute; inset: -9px -3px; }
+@media (max-width: 719px) { .qst .qst-pin { position: static; } .qst .qst-bulk[data-active="true"] { position: static; } }
+@media (pointer: coarse) { .qst td input[type="text"], .qst td select, .qst .sl-btn-sm, .qst .qst-bulk select { min-height: 44px !important; } }
+`;
+
 // ─── Row ────────────────────────────────────────────────────────────────
-function Row({ c, zebra, needsAttn, selected, onToggleSelect, onChange, onOpenPanel }) {
+function Row({ c, needsAttn, selected, onToggleSelect, onChange, onOpenPanel }) {
   const [localInitials, setLocalInitials] = useState(c.initials || '');
   useEffect(() => { setLocalInitials(c.initials || ''); }, [c.initials]);
 
-  const baseBg = selected
-    ? 'rgba(34,211,238,0.08)' // selected: cyan tint
-    : (needsAttn
-      ? 'rgba(245,158,11,0.06)'
-      : (zebra ? 'var(--g-tile-2)' : 'transparent'));
-
-  const stickyBg = selected
-    ? '#0d2230'
-    : (needsAttn ? '#1f1a0e' : (zebra ? '#0f1825' : '#0d1422'));
-
-  // If the stored role is title-like (e.g. 'Mrs' lingering from a buggy
-  // CSV import), DON'T offer it as a "(custom)" option — that just
-  // lets the user keep the bad data. Treat it as empty in the dropdown
-  // so they have to pick a real role. The needs-attention banner already
-  // tells them why.
+  // A stored role that is really a title ("Mrs", left by an old import) is
+  // not offered back as a custom role: the row asks for a real one instead.
   const showRoleAsCustom = c.role && !ROLES.includes(c.role) && !isPlaceholderOrTitle(c.role);
   const dropdownRole = isPlaceholderOrTitle(c.role) ? '' : c.role;
+  const who = c.name || 'this person';
+  const missing = !needsAttn ? null : isPlaceholderOrTitle(c.role) ? 'Needs a role' : 'Needs initials';
 
-  // Click anywhere on the row that isn't an interactive control opens
-  // the details panel. `closest('input, select, button, label')` covers
-  // the inputs, selects, toggles (buttons), the bulk-select checkbox,
-  // and its <label> — anything that has its own click semantics.
+  // A click on the row that is not on a control opens the details drawer.
   const handleRowClick = (e) => {
     if (e.target.closest('input, select, button, label')) return;
     onOpenPanel?.();
   };
 
   return (
-    <tr
-      onClick={handleRowClick}
-      style={{
-        background: baseBg,
-        borderTop: '1px solid var(--g-tile)',
-        cursor: 'pointer',
-      }}
-    >
-      <Td style={{ textAlign: 'center', paddingLeft: 12, paddingRight: 4 }}>
-        <input type="checkbox" checked={selected} onChange={onToggleSelect} aria-label={`Select ${c.name}`} style={{ cursor: 'pointer', width: 18, height: 18, accentColor: '#6366f1' }} />
-      </Td>
-      <Td sticky stickyLeft={36} bg={stickyBg}>
+    <tr className="qst-row" onClick={handleRowClick} aria-selected={selected} data-attn={needsAttn && !selected ? 'true' : undefined}
+      style={{ opacity: c.status === 'left' ? 0.65 : 1 }}>
+      <td style={{ paddingLeft: 12 }}>
+        <input type="checkbox" checked={selected} onChange={onToggleSelect} aria-label={`Select ${who}`} style={CHECK} />
+      </td>
+      <td className="qst-pin">
+        <input type="text" value={c.name || ''} aria-label="Name" onChange={e => onChange('name', e.target.value)} style={FIELD_SM} />
+        {missing && <span style={{ display: 'block', fontSize: 12, marginTop: 3, color: 'var(--sl-tight-fg)' }}>{missing}</span>}
+      </td>
+      <td>
         <input
-          type="text" value={c.name || ''}
-          onChange={e => onChange('name', e.target.value)}
-          style={inputStyle}
-        />
-      </Td>
-      <Td>
-        <input
-          type="text" maxLength={4} value={localInitials}
+          type="text" maxLength={4} value={localInitials} aria-label={`Initials for ${who}`}
           onChange={e => {
             const v = e.target.value.toUpperCase().slice(0, 4);
             setLocalInitials(v);
             onChange('initials', v);
           }}
-          style={{ ...inputStyle, textAlign: 'center', fontFamily: "var(--font-mono)", letterSpacing: '0.05em' }}
-          placeholder="—"
+          className="sl-m" style={{ ...FIELD_SM, textAlign: 'center', letterSpacing: '0.05em', padding: '0 4px' }}
         />
-      </Td>
-      <Td>
-        <select value={dropdownRole || ''} onChange={e => onChange('role', e.target.value)} style={selectStyle}>
-          <option value="">— select —</option>
+      </td>
+      <td>
+        <select value={dropdownRole || ''} aria-label={`Role for ${who}`} onChange={e => onChange('role', e.target.value)} style={FIELD_SM}>
+          <option value="">Choose a role</option>
           {ROLES.map(r => <option key={r} value={r}>{r}</option>)}
           {showRoleAsCustom && <option value={c.role}>{c.role} (custom)</option>}
         </select>
-      </Td>
-      <Td>
-        <select value={c.status || 'active'} onChange={e => onChange('status', e.target.value)} style={selectStyle}>
+      </td>
+      <td>
+        <select value={c.status || 'active'} aria-label={`Status for ${who}`} onChange={e => onChange('status', e.target.value)} style={FIELD_SM}>
           {STATUSES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
         </select>
-      </Td>
-      <Td className="text-center">
-        <ToggleSwitch
-          on={!!c.buddyCover}
-          onClick={() => onChange('buddyCover', !c.buddyCover)}
-          colourOn="#a855f7"
-          ariaLabel={`In buddy system for ${c.name}`}
-        />
-      </Td>
-      <Td className="text-center">
-        {/* canProvideCover defaults to true. Disabled when the row is
-            NOT in the buddy system — if they're not participating,
-            "can cover others" is moot, and showing it as freely
-            editable would suggest a setting that has no effect. The
-            underlying value is preserved (state isn't touched when
-            disabled), so turning buddy back on restores their
-            previous preference. */}
-        <ToggleSwitch
-          on={c.canProvideCover !== false}
-          onClick={() => onChange('canProvideCover', c.canProvideCover === false)}
-          colourOn="#10b981"
-          ariaLabel={`Can cover others for ${c.name}`}
-          disabled={!c.buddyCover}
-        />
-      </Td>
-      <Td className="text-center">
-        <ToggleSwitch
-          on={c.showWhosIn !== false}
-          onClick={() => onChange('showWhosIn', c.showWhosIn === false)}
-          colourOn="#14b8a6"
-          ariaLabel={`Show ${c.name} on Who's In page`}
-        />
-      </Td>
+      </td>
+      <td>
+        <Switch on={!!c.buddyCover} onChange={(v) => onChange('buddyCover', v)} label={`Buddy cover for ${who}`} />
+      </td>
+      <td>
+        {/* Off and locked while they are outside buddy cover: someone who is
+            not in it cannot cover for it. */}
+        <Switch on={!!c.buddyCover && c.canProvideCover !== false} onChange={(v) => onChange('canProvideCover', v)}
+          label={`${who} can cover others`} disabled={!c.buddyCover}
+          title={c.buddyCover ? undefined : 'Switch Buddy cover on first'} />
+      </td>
+      <td>
+        <Switch on={c.showWhosIn !== false} onChange={(v) => onChange('showWhosIn', v)} label={`Show ${who} on Who is in`} />
+      </td>
+      <td style={{ paddingRight: 12, textAlign: 'right' }}>
+        <button type="button" className="sl-btn sl-btn-sm" onClick={onOpenPanel} aria-label={`Details for ${who}`}>Details</button>
+      </td>
     </tr>
   );
 }
 
-// ─── Modern toggle switch ──────────────────────────────────────────────
-// iOS-style slider. Coloured track when on (purple = buddy cover,
-// teal = who's in), neutral when off. 36×20 with an 18px knob that
-// slides on click. Bigger hit target than a checkbox, more
-// recognisable than the old "On"/"Off" pill, and matches what users
-// expect for boolean settings in modern apps.
-//
-// `disabled`: render dimmed and ignore clicks. Used for dependent
-// toggles like "Can cover" when the parent "In buddy system" toggle
-// is off — the underlying value is preserved so turning the parent
-// back on restores the user's previous preference; we just stop them
-// from editing while it has no effect.
-function ToggleSwitch({ on, onClick, colourOn, ariaLabel, disabled }) {
-  return (
-    <button
-      type="button"
-      onClick={disabled ? undefined : onClick}
-      role="switch"
-      aria-checked={on}
-      aria-disabled={disabled || undefined}
-      aria-label={ariaLabel}
-      disabled={disabled}
-      style={{
-        position: 'relative',
-        width: 48,
-        height: 26,
-        padding: 0,
-        background: on ? colourOn : 'rgba(255,255,255,0.10)',
-        border: `1px solid ${on ? colourOn : 'rgba(255,255,255,0.14)'}`,
-        borderRadius: 'var(--r-pill)',
-        cursor: disabled ? 'not-allowed' : 'pointer',
-        transition: 'background 0.15s, border 0.15s, opacity 0.15s',
-        boxShadow: on && !disabled ? `0 0 8px ${colourOn}55` : 'none',
-        opacity: disabled ? 0.35 : 1,
-        flexShrink: 0,
-      }}
-    >
-      <span
-        aria-hidden
-        style={{
-          position: 'absolute',
-          top: 2,
-          left: on ? 24 : 2,
-          width: 20,
-          height: 20,
-          background: 'white',
-          borderRadius: '50%',
-          boxShadow: '0 1px 2px rgba(0,0,0,0.35)',
-          transition: 'left 0.18s cubic-bezier(0.4, 0, 0.2, 1)',
-        }}
-      />
-    </button>
-  );
-}
-
-// ─── Bulk actions toolbar ──────────────────────────────────────────────
-// Always rendered, so users can see what's possible before they tick
-// anything. When count=0 the controls are disabled and the bar shows
-// a "tick a row below" prompt. As soon as a row is selected the bar
-// activates and the count updates.
-//
-// "Set group" was dropped in v4.8.5 — group is auto-derived from role
-// server-side, so exposing it as a separate action just gave users a
-// way to put a record in an inconsistent state. The role-derives-group
-// rule covers every practical case.
+// ─── Bulk actions bar ──────────────────────────────────────────────────
+// Always drawn, so what it can do is visible before anything is ticked.
+// Group is not offered: it follows from the role.
 function BulkActionsBar({ count, onClear, onSetRole, onSetStatus, onSetBuddyCover, onSetCanCover, onSetWhosIn }) {
   const active = count > 0;
+  const pair = (label, fn) => (
+    <span role="group" aria-label={label} className="sl-r" style={{ gap: 4 }}>
+      <span className="sl-d" style={{ fontSize: 13 }}>{label}</span>
+      <button type="button" className="sl-btn sl-btn-sm" disabled={!active} onClick={() => fn(true)} aria-label={`${label} on for the people ticked`}>On</button>
+      <button type="button" className="sl-btn sl-btn-sm" disabled={!active} onClick={() => fn(false)} aria-label={`${label} off for the people ticked`}>Off</button>
+    </span>
+  );
   return (
-    <div style={{
-      position: 'sticky', top: 0, zIndex: 10,
-      padding: '10px 14px', marginBottom: 12,
-      background: active ? 'rgba(34,211,238,0.10)' : 'var(--g-tile-2)',
-      border: `1px solid ${active ? 'rgba(34,211,238,0.25)' : 'var(--g-border-2)'}`,
-      borderRadius: 'var(--r-md)',
-      display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-      backdropFilter: 'blur(8px)',
-      transition: 'background 0.15s, border 0.15s',
-    }}>
-      {active ? (
-        <strong style={{ fontSize: 13, color: 'var(--c-cyan-2)' }}>{count} selected</strong>
-      ) : (
-        <span className="text-body-sm text-mid">
-          Bulk edit — <span className="text-mid">tick rows below to enable</span>
-        </span>
-      )}
-      <span className="text-faint">·</span>
-
+    <div role="toolbar" aria-label="Change the people ticked" className="sl-in qst-bulk" data-active={active}
+      style={{ padding: '8px 12px', marginBottom: 12, display: 'flex', alignItems: 'center', gap: '8px 14px', flexWrap: 'wrap', background: 'var(--g-tile)' }}>
+      <span aria-live="polite" style={{ fontSize: 14, fontWeight: active ? 600 : 400, color: active ? 'var(--g-text-max)' : 'var(--g-text-mid)', minWidth: 150 }}>
+        {active ? `${count} ticked` : 'Tick rows to change several at once'}
+      </span>
       <BulkSelect label="Set role" onChange={onSetRole} disabled={!active}>
         {ROLES.map(r => <option key={r} value={r}>{r}</option>)}
       </BulkSelect>
-
       <BulkSelect label="Set status" onChange={onSetStatus} disabled={!active}>
         {STATUSES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
       </BulkSelect>
-
-      <span className="text-faint">·</span>
-      <BulkButton onClick={() => onSetBuddyCover(true)} disabled={!active}>Buddy on</BulkButton>
-      <BulkButton onClick={() => onSetBuddyCover(false)} disabled={!active}>Buddy off</BulkButton>
-      <BulkButton onClick={() => onSetCanCover(true)} disabled={!active}>Can cover on</BulkButton>
-      <BulkButton onClick={() => onSetCanCover(false)} disabled={!active}>Can cover off</BulkButton>
-      <BulkButton onClick={() => onSetWhosIn(true)} disabled={!active}>Who's In on</BulkButton>
-      <BulkButton onClick={() => onSetWhosIn(false)} disabled={!active}>Who's In off</BulkButton>
-
-      {active && (
-        <span style={{ marginLeft: 'auto' }}>
-          <button onClick={onClear} style={{
-            padding: '5px 10px', fontSize: 11,
-            background: 'transparent',
-            border: '1px solid var(--g-line)',
-            borderRadius: 'var(--r-sm)', color: 'var(--g-text-mid)', cursor: 'pointer',
-          }}>Clear selection</button>
-        </span>
-      )}
+      {pair('Buddy cover', onSetBuddyCover)}
+      {pair('Can cover', onSetCanCover)}
+      {pair('Who is in', onSetWhosIn)}
+      {active && <button type="button" className="sl-link" style={{ marginLeft: 'auto' }} onClick={onClear}>Clear the ticks</button>}
     </div>
   );
 }
@@ -923,113 +749,17 @@ function BulkActionsBar({ count, onClear, onSetRole, onSetStatus, onSetBuddyCove
 function BulkSelect({ label, onChange, children, disabled }) {
   return (
     <select
-      defaultValue=""
-      disabled={disabled}
+      defaultValue="" disabled={disabled} aria-label={`${label} for the people ticked`}
       onChange={(e) => {
         if (!e.target.value) return;
         onChange(e.target.value);
-        // Reset to placeholder so the same action can be repeated. The
-        // user's intent is "do this NOW" not "lock this dropdown".
+        // Back to the prompt, so the same action can be used again.
         e.target.value = '';
       }}
-      style={{
-        padding: '5px 10px', fontSize: 12,
-        background: 'var(--g-field)',
-        border: '1px solid var(--g-line)',
-        borderRadius: 'var(--r-sm)',
-        color: disabled ? 'var(--g-text-faint)' : 'var(--g-text-hi)',
-        cursor: disabled ? 'not-allowed' : 'pointer',
-        fontFamily: 'inherit',
-        opacity: disabled ? 0.5 : 1,
-      }}
+      style={{ ...FIELD_SM, width: 'auto', minHeight: 34, opacity: disabled ? 0.45 : 1, cursor: disabled ? 'not-allowed' : 'pointer' }}
     >
-      <option value="">{label}…</option>
+      <option value="">{label}</option>
       {children}
     </select>
   );
-}
-function BulkButton({ onClick, children, disabled }) {
-  return (
-    <button onClick={onClick} disabled={disabled} style={{
-      padding: '5px 10px', fontSize: 11, fontWeight: 500,
-      background: 'var(--g-tile)',
-      border: '1px solid var(--g-line)',
-      borderRadius: 'var(--r-sm)',
-      color: disabled ? 'var(--g-text-faint)' : 'var(--g-text-hi)',
-      cursor: disabled ? 'not-allowed' : 'pointer',
-      fontFamily: 'inherit',
-      opacity: disabled ? 0.5 : 1,
-    }}>{children}</button>
-  );
-}
-
-// ─── Cell components ────────────────────────────────────────────────────
-function Th({ children, sticky, stickyLeft, width, style }) {
-  return (
-    <th style={{
-      padding: '10px 12px',
-      fontSize: 11, fontWeight: 600,
-      textAlign: 'left', textTransform: 'uppercase', letterSpacing: 0.6,
-      color: 'var(--g-text-mid)',
-      background: 'inherit',
-      borderBottom: '1px solid var(--g-border-2)',
-      width,
-      position: sticky ? 'sticky' : 'static',
-      left: sticky ? (stickyLeft || 0) : 'auto',
-      zIndex: sticky ? 2 : 1,
-      ...style,
-    }}>{children}</th>
-  );
-}
-function Td({ children, sticky, stickyLeft, bg, style }) {
-  return (
-    <td style={{
-      padding: '6px 8px',
-      fontSize: 13, color: 'var(--g-text-hi)',
-      verticalAlign: 'middle',
-      position: sticky ? 'sticky' : 'static',
-      left: sticky ? (stickyLeft || 0) : 'auto',
-      zIndex: sticky ? 1 : 0,
-      background: sticky ? bg : 'transparent',
-      ...style,
-    }}>{children}</td>
-  );
-}
-
-const inputStyle = {
-  width: '100%', padding: '6px 8px', fontSize: 13,
-  background: 'var(--g-tile)',
-  border: '1px solid var(--g-border)',
-  borderRadius: 'var(--r-sm)', color: 'var(--g-text-hi)', outline: 'none', fontFamily: 'inherit',
-};
-const selectStyle = { ...inputStyle, cursor: 'pointer' };
-
-function SaveIndicator({ state, errorMsg, onRetry }) {
-  if (state === 'idle') return <span className="text-caption text-mid">—</span>;
-  if (state === 'dirty' || state === 'saving') {
-    return <span className="text-caption text-mid flex items-center gap-1.5">
-      <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--g-text-mid)' }} />
-      {state === 'saving' ? 'Saving…' : 'Saving in a moment…'}
-    </span>;
-  }
-  if (state === 'saved') {
-    return <span className="text-caption text-emerald-400 flex items-center gap-1.5">
-      <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981' }} />
-      All changes saved
-    </span>;
-  }
-  if (state === 'error') {
-    return (
-      <span className="text-caption text-red-300 flex items-center gap-2">
-        <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#ef4444' }} />
-        {errorMsg || 'Save failed'}
-        <button onClick={onRetry} style={{
-          padding: '3px 8px', fontSize: 11, background: 'rgba(239,68,68,0.15)',
-          border: '1px solid rgba(239,68,68,0.3)', borderRadius: 'var(--r-sm)',
-          color: 'var(--c-red)', cursor: 'pointer',
-        }}>Retry</button>
-      </span>
-    );
-  }
-  return null;
 }

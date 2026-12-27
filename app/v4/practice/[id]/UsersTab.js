@@ -1,53 +1,31 @@
 'use client';
 
-// UsersTab — practice-level member management UI.
+// UsersTab — who is in the practice and what each person may do.
 //
-// Replaces the previous read-only list with:
-//   - Stats strip (total, owners, admins, users, pending invites)
-//   - Differentiated role badges (owner = amber, admin = cyan, user = slate)
-//   - "You" indicator on the current user's row
-//   - Linked clinician column with an Unlinked warning
-//   - Inline role dropdown + Remove button per row, with permission checks
+//   - A one-line count by role, with the people still to link to a
+//     clinician record called out
+//   - One row per member: name, email, whether they are linked to a
+//     clinician record, their role (a select when you may change it) and
+//     Remove; your own row carries Leave instead
+//   - Requests to join and pending invites, the invite form, transfer of
+//     ownership and the membership history, passed in by SettingsBody
 //
-// Permission rules (mirroring the RPCs):
-//   Owner: change/remove anyone except self
-//   Admin: change/remove anyone except owners and self
-//   User : no actions
-// Self-row never shows actions (use Leave Practice in Push C).
+// Who may act on whom (the database functions enforce the same):
+//   Owner, partner, practice manager: anyone but themselves
+//   Admin: anyone but the leadership roles and themselves
+//   User: nobody
 
 import { useMemo, useState } from 'react';
 import { confirmDialog } from '@/components/ui';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import LeavePracticeButton from './LeavePracticeButton';
+import { markSaved } from './settingsStore';
+import { DANGER_QUIET, FIELD, FieldError, PAD, PROSE } from './parts';
+import { ROLE_HELP, assignableRoles, roleLabel } from './roles';
 
-const ROLE_STYLES = {
-  owner: {
-    background: 'rgba(251,191,36,0.15)',
-    color: 'var(--c-amber)',
-    border: '1px solid rgba(251,191,36,0.35)',
-  },
-  partner: {
-    background: 'rgba(167,139,250,0.15)',
-    color: 'var(--duty-fg)',
-    border: '1px solid rgba(167,139,250,0.35)',
-  },
-  practice_manager: {
-    background: 'rgba(96,165,250,0.15)',
-    color: 'var(--c-blue)',
-    border: '1px solid rgba(96,165,250,0.35)',
-  },
-  admin: {
-    background: 'rgba(34,211,238,0.15)',
-    color: 'var(--c-cyan)',
-    border: '1px solid rgba(34,211,238,0.3)',
-  },
-  user: {
-    background: 'rgba(148,163,184,0.12)',
-    color: 'var(--g-text-hi)',
-    border: '1px solid rgba(148,163,184,0.25)',
-  },
-};
+const LEADERSHIP = ['owner', 'partner', 'practice_manager'];
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export default function UsersTab({
   members,
@@ -60,108 +38,108 @@ export default function UsersTab({
   isPlatformAdmin,
   InviteForm,           // injected so we don't duplicate the form
   bulkInviteButton,     // injected: <BulkInviteButton />
-  pendingInviteList,    // injected: <PendingInvitesCard />
+  pendingInviteList,    // injected: <JoinRequestsCard /> + <PendingInvitesCard />
   transferOwnershipButton, // injected: <TransferOwnershipButton /> (owner only)
   membershipChangesCard,   // injected: <MembershipChangesCard />
-  helpfulFooter,        // injected: the "link clinician" banner
+  helpfulFooter,        // injected: where to link your own account
 }) {
   const myRole = myMembership?.role || (isPlatformAdmin ? 'owner' : null);
 
-  // ─── Stats ──────────────────────────────────────────────────────────
+  // ─── Counts ─────────────────────────────────────────────────────────
   const stats = useMemo(() => {
-    let owners = 0, admins = 0, users = 0, unlinked = 0, nonClinical = 0;
+    const byRole = {};
+    let unlinked = 0, nonClinical = 0;
     for (const m of members) {
-      if (m.role === 'owner') owners++;
-      else if (m.role === 'admin') admins++;
-      else users++;
+      byRole[m.role] = (byRole[m.role] || 0) + 1;
       if (m.marked_non_clinical) nonClinical++;
-      // "Unlinked" only counts people who haven't said they're not a
-      // clinician AND aren't actually linked. Non-clinical staff aren't
-      // a problem to surface.
+      // "Not linked" counts only people who are neither linked nor marked
+      // as non-clinical. Non-clinical staff are not a problem to surface.
       else if (!m.linked_clinician_id) unlinked++;
     }
-    return { total: members.length, owners, admins, users, unlinked, nonClinical, invites: invites.length };
+    return { total: members.length, byRole, owners: byRole.owner || 0, unlinked, nonClinical, invites: invites.length };
   }, [members, invites]);
+  const roleOrder = ['owner', 'partner', 'practice_manager', 'admin', 'user', 'clinician', 'receptionist'];
 
   return (
-    <div className="flex flex-col gap-4">
-      <Card title="Team members">
-        {/* Stats strip */}
-        <div className="flex flex-wrap gap-2 mb-3.5">
-          <Stat label="Members" value={stats.total} />
-          <Stat label="Owners" value={stats.owners} colour="var(--c-amber)" />
-          <Stat label="Admins" value={stats.admins} colour="var(--c-cyan)" />
-          <Stat label="Users" value={stats.users} colour="var(--g-text-hi)" />
-          {stats.unlinked > 0 && <Stat label="Unlinked" value={stats.unlinked} colour="var(--c-amber-2)" tooltip="Clinicians who haven't linked themselves to their record yet — their personal rota will be empty until they do. Non-clinical staff (practice managers, reception, etc.) don't count toward this." />}
-          {stats.nonClinical > 0 && <Stat label="Non-clinical" value={stats.nonClinical} colour="var(--g-text-mid)" tooltip="Members who explicitly aren't clinicians at this practice (practice managers, reception, IT, finance, etc.)." />}
-          {stats.invites > 0 && <Stat label="Pending invites" value={stats.invites} colour="var(--accent-pale)" />}
+    <>
+      <section className="sl-panel">
+        <div className="sl-head">
+          <span style={{ lineHeight: 1.3 }}>
+            <h3 className="sl-title">Members</h3>
+            <span className="sl-d" style={{ fontSize: 13 }}>
+              {plural(stats.total, 'member')}
+              {stats.total > 0 && ': '}
+              {roleOrder.filter((r) => stats.byRole[r]).map((r) => plural(stats.byRole[r], roleLabel(r).toLowerCase())).join(', ')}
+            </span>
+          </span>
+          <span className="sl-r" style={{ flexWrap: 'wrap', gap: 6 }}>
+            {stats.unlinked > 0 && (
+              <span className="sl-chip sl-chip-tight" title="Members whose account is not linked to a clinician record and who have not been marked as non-clinical. A clinician's own rota is empty until they link it.">
+                {stats.unlinked} not linked
+              </span>
+            )}
+            {stats.nonClinical > 0 && (
+              <span className="sl-chip sl-chip-mute" title="Members who are not clinicians here: practice managers, reception, IT, finance and so on.">
+                {stats.nonClinical} non-clinical
+              </span>
+            )}
+            {stats.invites > 0 && <span className="sl-chip sl-chip-over">{plural(stats.invites, 'invite')} pending</span>}
+          </span>
         </div>
+        <div style={{ padding: '2px 20px 6px' }}>
+          {members.length === 0 ? (
+            <p className="sl-d" style={{ margin: 0, padding: '14px 0' }}>No members yet. Invite someone below.</p>
+          ) : (
+            members.map((m) => (
+              <MemberRow
+                key={m.user_id}
+                member={m}
+                practiceId={practiceId}
+                practiceName={practiceName}
+                myRole={myRole}
+                myUserId={myUserId}
+                isPlatformAdmin={isPlatformAdmin}
+                totalOwners={stats.owners}
+              />
+            ))
+          )}
+        </div>
+      </section>
 
-        {members.length === 0 ? (
-          <p className="text-body text-mid">No members yet.</p>
-        ) : (
-          members.map(m => (
-            <MemberRow
-              key={m.user_id}
-              member={m}
-              practiceId={practiceId}
-              practiceName={practiceName}
-              myRole={myRole}
-              myUserId={myUserId}
-              isPlatformAdmin={isPlatformAdmin}
-              totalOwners={stats.owners}
-            />
-          ))
-        )}
-      </Card>
-
-      {/* Pending invites list */}
+      {/* Requests to join and pending invites */}
       {pendingInviteList}
 
       {canManage && (
-        <Card title="Invite a member">
-          <div style={{ marginBottom: InviteForm ? 14 : 0 }}>{InviteForm}</div>
-          {/* Bulk invite — opens the paste-and-parse modal. Lives next to
-              the single-invite form because they're complementary: one
-              email at a time vs many at once. */}
-          {bulkInviteButton && (
-            <div style={{
-              paddingTop: 14,
-              borderTop: '1px solid var(--g-border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-              flexWrap: 'wrap',
-            }}>
-              <div style={{ fontSize: 12, color: 'var(--g-text-mid)', flex: '1 1 240px' }}>
-                Got a list? Paste a bunch at once — Outlook contacts, comma-separated, anything.
-              </div>
-              {bulkInviteButton}
-            </div>
-          )}
-        </Card>
+        <section className="sl-panel">
+          <div className="sl-head">
+            <h3 className="sl-title">Invite someone</h3>
+            {/* Many at once: the paste-a-list dialog */}
+            {bulkInviteButton}
+          </div>
+          <div style={{ ...PAD, paddingTop: 2 }}>{InviteForm}</div>
+        </section>
       )}
 
-      {/* Transfer ownership — owner-only. Distinct card so it stays
-          discoverable but doesn't clutter the main member list. */}
-      {transferOwnershipButton && (
-        <Card title="Transfer ownership">
-          <p className="text-body-sm text-mid leading-body mb-3.5">
-            Step down from owner and promote another member to owner in one action.
-            Useful when the practice changes hands or you're stepping back from administration.
-            Required if you (as the only owner) want to leave the practice.
-          </p>
-          {transferOwnershipButton}
-        </Card>
-      )}
-
-      {/* Membership change history — visible to all members, helps
-          answer "did I do that or did someone else?" questions. */}
+      {/* Membership history: answers "did I do that or did someone else?" */}
       {membershipChangesCard}
 
+      {/* Owner only, and apart from the rest because it gives control away */}
+      {transferOwnershipButton && (
+        <section className="sl-panel" style={{ borderColor: 'var(--sl-short)' }}>
+          <div className="sl-head" style={{ borderBottom: 0 }}>
+            <span style={{ lineHeight: 1.4, flex: '1 1 300px', minWidth: 0 }}>
+              <h3 className="sl-title">Transfer ownership</h3>
+              <span className="sl-d" style={{ fontSize: 13, display: 'block', maxWidth: '70ch' }}>
+                Make another member the owner and step down to admin in one go. For when the practice changes hands, and the only way for a sole owner to leave.
+              </span>
+            </span>
+            {transferOwnershipButton}
+          </div>
+        </section>
+      )}
+
       {helpfulFooter}
-    </div>
+    </>
   );
 }
 
@@ -174,28 +152,38 @@ function MemberRow({ member: m, practiceId, practiceName, myRole, myUserId, isPl
   const [pendingRole, setPendingRole] = useState(m.role);
 
   const isMe = m.user_id === myUserId;
+  const who = m.name || m.email || 'this member';
   // Permission to act on THIS row
   const canActOnTarget = useMemo(() => {
-    if (isMe) return false; // self uses Leave Practice (Push C)
+    if (isMe) return false; // your own row has Leave instead
     if (isPlatformAdmin) return true;
-    // Leadership (owner/partner/practice_manager) can act on anyone but themselves.
-    if (myRole === 'owner' || myRole === 'partner' || myRole === 'practice_manager') return true;
-    // Operational admin cannot touch the confidential leadership tier.
-    if (myRole === 'admin') return !['owner', 'partner', 'practice_manager'].includes(m.role);
+    // Leadership can act on anyone but themselves.
+    if (LEADERSHIP.includes(myRole)) return true;
+    // An admin cannot touch the leadership roles.
+    if (myRole === 'admin') return !LEADERSHIP.includes(m.role);
     return false;
   }, [isMe, isPlatformAdmin, myRole, m.role]);
 
-  // Promotion to owner allowed only if caller is an owner (or platform admin)
-  const canPromoteToOwner = isPlatformAdmin || myRole === 'owner';
-  // Only leadership can assign the confidential leadership tier (partner /
-  // practice manager). Operational admins cannot.
-  const canAssignLeadership = isPlatformAdmin || ['owner', 'partner', 'practice_manager'].includes(myRole);
+  // Only an owner (or platform admin) can make someone an owner; only
+  // leadership can hand out the leadership roles.
+  const canMakeOwner = isPlatformAdmin || myRole === 'owner';
+  const canAssignLeadership = isPlatformAdmin || LEADERSHIP.includes(myRole);
+  const options = assignableRoles({ canAssignLeadership, canMakeOwner });
+  // An older role still on the row stays choosable so the select shows it.
+  if (!options.includes(m.role)) options.unshift(m.role);
 
-  // Demoting last owner is blocked at DB level too, but show this in UI
+  // Demoting the last owner is refused by the database too.
   const wouldBeLastOwner = m.role === 'owner' && totalOwners === 1;
 
   const submitRoleChange = async (newRole) => {
     if (newRole === m.role) return;
+    const ok = await confirmDialog({
+      title: `Make ${who} ${/^[aeiou]/i.test(roleLabel(newRole)) ? 'an' : 'a'} ${roleLabel(newRole).toLowerCase()}?`,
+      message: `${who} is ${/^[aeiou]/i.test(roleLabel(m.role)) ? 'an' : 'a'} ${roleLabel(m.role).toLowerCase()} now.\n\n${roleLabel(newRole)}: ${ROLE_HELP[newRole] || ''}\n\nIt takes effect straight away.`,
+      confirmLabel: 'Change role',
+      danger: newRole === 'owner',
+    });
+    if (!ok) { setPendingRole(m.role); return; }
     setBusy('role');
     setError('');
     const { error: err } = await supabase.rpc('set_practice_member_role', {
@@ -205,16 +193,21 @@ function MemberRow({ member: m, practiceId, practiceName, myRole, myUserId, isPl
     });
     setBusy(null);
     if (err) {
-      setError(err.message);
-      setPendingRole(m.role); // revert
+      setError(`The role was not changed. ${err.message}`);
+      setPendingRole(m.role); // back to what is stored
       return;
     }
+    markSaved();
     router.refresh();
   };
 
   const remove = async () => {
-    const label = m.name || m.email;
-    if (!(await confirmDialog({ message: `Remove ${label} from the practice?\n\nTheir personal data (notes, rota links) is preserved on their account, but they'll lose access to this practice immediately.`, danger: true }))) return;
+    if (!(await confirmDialog({
+      title: `Remove ${who} from the practice?`,
+      message: 'They lose access to this practice straight away. Their own account and notes are kept, and they can be invited back later.',
+      confirmLabel: 'Remove',
+      danger: true,
+    }))) return;
     setBusy('remove');
     setError('');
     const { error: err } = await supabase.rpc('remove_practice_member', {
@@ -222,156 +215,83 @@ function MemberRow({ member: m, practiceId, practiceName, myRole, myUserId, isPl
       target_user_id: m.user_id,
     });
     setBusy(null);
-    if (err) { setError(err.message); return; }
+    if (err) { setError(`${who} was not removed. ${err.message}`); return; }
+    markSaved();
     router.refresh();
   };
 
   return (
-    <div style={{
-      padding: '14px 0',
-      borderBottom: '1px solid var(--g-tile)',
-      // Subtle highlight on the "you" row
-      background: isMe ? 'rgba(34,211,238,0.04)' : undefined,
-      marginLeft: isMe ? -16 : 0,
-      marginRight: isMe ? -16 : 0,
-      paddingLeft: isMe ? 16 : 0,
-      paddingRight: isMe ? 16 : 0,
-      borderRadius: isMe ? 6 : 0,
-    }}>
-      <div className="flex justify-between items-center gap-3 flex-wrap">
-        <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 14, color: 'var(--g-text-hi)', fontWeight: isMe ? 600 : 400 }}>
-              {m.email || '—'}
-            </span>
-            {isMe && <span style={{ fontSize:11, padding: '1px 7px', background: 'rgba(34,211,238,0.18)', color: 'var(--c-cyan)', borderRadius: 'var(--r-pill)', fontWeight: 600, letterSpacing: 0.4 }}>YOU</span>}
-          </div>
-          {m.name && <div className="text-meta text-mid mt-0.5">{m.name}</div>}
-          {/* Clinician-link status. Three states:
-               (a) Linked to a clinician record  → slate "Linked to X"
-               (b) Marked as non-clinical here   → slate "Non-clinical"
-                   (no warning — they shouldn't be guilt-tripped)
-               (c) Neither linked nor marked     → amber "Not linked"
-                   warning + an action depending on viewer:
-                     - self  : "I'm not a clinician" button
-                     - admin : "Mark non-clinical" button
-                     - other : just the warning
-          */}
-          <ClinicianLinkStatus
-            member={m}
-            practiceId={practiceId}
-            isMe={isMe}
-            canActOnTarget={canActOnTarget}
-          />
+    <div className="sl-row" style={{ flexWrap: 'wrap', gap: '8px 16px', alignItems: 'center' }}>
+      <div style={{ minWidth: 0, flex: '1 1 240px', lineHeight: 1.4 }}>
+        <div className="sl-r" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <span style={{ fontWeight: 500, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>{m.name || m.email || 'No name or email'}</span>
+          {isMe && <span className="sl-chip sl-chip-over">You</span>}
         </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-          {/* Role: dropdown if I can change it, badge otherwise */}
-          {canActOnTarget && !wouldBeLastOwner ? (
-            <select
-              value={pendingRole}
-              disabled={busy === 'role'}
-              onChange={(e) => { setPendingRole(e.target.value); submitRoleChange(e.target.value); }}
-              style={{
-                ...ROLE_STYLES[m.role],
-                fontSize: 12,
-                padding: '4px 8px',
-                borderRadius: 'var(--r-pill)',
-                fontWeight: 600,
-                cursor: busy === 'role' ? 'wait' : 'pointer',
-                opacity: busy === 'role' ? 0.6 : 1,
-                appearance: 'none',
-                paddingRight: 24,
-                backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'10\' height=\'10\' viewBox=\'0 0 10 10\'%3E%3Cpath fill=\'%2394a3b8\' d=\'M5 7L1 3h8z\'/%3E%3C/svg%3E")',
-                backgroundRepeat: 'no-repeat',
-                backgroundPosition: 'right 8px center',
-              }}
-            >
-              {canPromoteToOwner && <option value="owner">Owner</option>}
-              {canAssignLeadership && <option value="partner">Partner</option>}
-              {canAssignLeadership && <option value="practice_manager">Practice manager</option>}
-              <option value="admin">Admin</option>
-              <option value="user">User</option>
-            </select>
-          ) : (
-            <RoleBadge role={m.role} />
-          )}
-
-          {canActOnTarget && (
-            <button
-              onClick={remove}
-              disabled={busy === 'remove'}
-              title="Remove from practice"
-              aria-label="Remove member"
-              style={{
-                padding: '4px 8px',
-                fontSize: 11,
-                color: 'var(--c-red)',
-                background: 'rgba(239,68,68,0.08)',
-                border: '1px solid rgba(239,68,68,0.2)',
-                borderRadius: 'var(--r-sm)',
-                cursor: busy === 'remove' ? 'wait' : 'pointer',
-                opacity: busy === 'remove' ? 0.6 : 1,
-              }}
-            >
-              {busy === 'remove' ? '…' : 'Remove'}
-            </button>
-          )}
-
-          {/* Leave button on the self-row only. Owners can only leave
-              if they're not the last owner (button stays visible but
-              disabled with explanation). */}
-          {isMe && (
-            <LeavePracticeButton
-              practiceId={practiceId}
-              practiceName={practiceName}
-              myRole={m.role}
-              totalOwners={totalOwners}
-            />
-          )}
-        </div>
+        {m.name && m.email && <div className="sl-d" style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{m.email}</div>}
+        <ClinicianLinkStatus member={m} practiceId={practiceId} isMe={isMe} canActOnTarget={canActOnTarget} />
       </div>
 
-      {error && (
-        <div style={{ marginTop: 8, fontSize: 11, color: 'var(--c-red)', padding: '6px 10px', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 'var(--r-sm)' }}>
-          {error}
-        </div>
-      )}
+      <div className="sl-r" style={{ flexWrap: 'wrap', gap: 8, flex: 'none', maxWidth: '100%' }}>
+        {/* Role: a select if you may change it, a chip otherwise */}
+        {canActOnTarget && !wouldBeLastOwner ? (
+          <select
+            value={pendingRole}
+            disabled={busy === 'role'}
+            aria-label={`Role of ${who}`}
+            onChange={(e) => { setPendingRole(e.target.value); submitRoleChange(e.target.value); }}
+            style={{ ...FIELD, width: 190, cursor: busy === 'role' ? 'wait' : 'pointer' }}
+          >
+            {options.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
+          </select>
+        ) : (
+          <span className={`sl-chip ${m.role === 'owner' ? 'sl-chip-over' : 'sl-chip-mute'}`}
+            title={wouldBeLastOwner && canActOnTarget ? 'The only owner. Transfer ownership before changing this role.' : ROLE_HELP[m.role]}>
+            {roleLabel(m.role)}
+          </span>
+        )}
+
+        {canActOnTarget && (
+          <button type="button" className="sl-btn" style={DANGER_QUIET} onClick={remove} disabled={busy === 'remove'} aria-label={`Remove ${who}`}>
+            {busy === 'remove' ? 'Removing…' : 'Remove'}
+          </button>
+        )}
+
+        {/* Your own row: Leave. An only owner cannot (the button says why). */}
+        {isMe && (
+          <LeavePracticeButton
+            practiceId={practiceId}
+            practiceName={practiceName}
+            myRole={m.role}
+            totalOwners={totalOwners}
+          />
+        )}
+      </div>
+
+      {error && <div style={{ flex: '1 1 100%' }}><FieldError>{error}</FieldError></div>}
     </div>
   );
 }
 
-function RoleBadge({ role }) {
-  const s = ROLE_STYLES[role] || ROLE_STYLES.user;
-  const LABELS = { owner: 'Owner', partner: 'Partner', practice_manager: 'Practice manager', admin: 'Admin', user: 'User', clinician: 'Clinician', receptionist: 'Receptionist' };
-  return (
-    <span style={{
-      ...s,
-      fontSize: 12,
-      padding: '4px 12px',
-      borderRadius: 'var(--r-pill)',
-      fontWeight: 600,
-    }}>{LABELS[role] || role}</span>
-  );
-}
-
-// Clinician-link status row + inline actions. Three states (linked,
-// marked non-clinical, unlinked) with different actions per viewer.
+// Whether the member's account is linked to a clinician record. Three
+// states: linked; marked as non-clinical (no warning, can be undone by
+// them or by someone who may act on them); neither (a warning, with a
+// way to mark them non-clinical).
 function ClinicianLinkStatus({ member: m, practiceId, isMe, canActOnTarget }) {
   const router = useRouter();
   const supabase = createClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const who = m.name || m.email;
 
   const setNonClinical = async (marked) => {
-    if (marked && !(await confirmDialog({ message: isMe
-      ? "Mark yourself as non-clinical for this practice?\n\nThis hides the 'Not linked to a clinician' warning. You can switch back later from Account settings."
-      : `Mark ${m.name || m.email} as non-clinical?\n\nThis hides the 'Not linked' warning on their row. They can change it themselves from Account settings.`
-    , danger: false }))) return;
-    if (!marked && !(await confirmDialog({ message: isMe
-      ? "Unmark yourself as non-clinical?\n\nThe 'Not linked' warning will reappear until you link a clinician record."
-      : `Unmark ${m.name || m.email} as non-clinical?`
-    , danger: false }))) return;
+    const ask = marked
+      ? (isMe
+        ? { title: 'Mark yourself as non-clinical here?', message: 'The "not linked to a clinician" warning goes away. You can change it back from My account.' }
+        : { title: `Mark ${who} as non-clinical?`, message: 'The "not linked" warning on their row goes away. They can change it themselves from My account.' })
+      : (isMe
+        ? { title: 'Remove your non-clinical mark?', message: 'The "not linked" warning comes back until you link a clinician record.' }
+        : { title: `Remove the non-clinical mark from ${who}?`, message: 'The "not linked" warning comes back until they link a clinician record.' });
+    if (!(await confirmDialog({ ...ask, confirmLabel: marked ? 'Mark non-clinical' : 'Remove mark', danger: false }))) return;
     setBusy(true);
     setError('');
     const { error: err } = await supabase.rpc('set_member_non_clinical_flag', {
@@ -380,123 +300,45 @@ function ClinicianLinkStatus({ member: m, practiceId, isMe, canActOnTarget }) {
       marked,
     });
     setBusy(false);
-    if (err) { setError(err.message); return; }
+    if (err) { setError(`That was not saved. ${err.message}`); return; }
+    markSaved();
     router.refresh();
   };
 
-  // Linked → just show the link.
+  const line = { fontSize: 13, marginTop: 2, flexWrap: 'wrap', gap: '2px 10px', minHeight: 24 };
+
   if (m.linked_clinician_id) {
-    return (
-      <div className="text-caption text-mid mt-1">
-        <span className="text-mid">
-          Linked to <span className="text-hi">{m.linked_clinician_name}</span>
-        </span>
-      </div>
-    );
+    return <div className="sl-d" style={{ fontSize: 13, marginTop: 2 }}>Linked to {m.linked_clinician_name}</div>;
   }
 
-  // Marked non-clinical → slate badge, no warning. Self or admin can undo.
   if (m.marked_non_clinical) {
     return (
-      <div className="text-caption text-mid mt-1 flex items-center gap-2 flex-wrap">
-        <span className="text-mid">Non-clinical</span>
+      <div className="sl-d sl-r" style={line}>
+        <span>Non-clinical</span>
         {(isMe || canActOnTarget) && (
-          <button
-            onClick={() => setNonClinical(false)}
-            disabled={busy}
-            style={tinyLinkBtn}
-            title="They are clinical after all — remove the non-clinical flag"
-          >
-            {busy ? '…' : 'Undo'}
+          <button type="button" className="sl-link" onClick={() => setNonClinical(false)} disabled={busy}
+            title="They are a clinician after all: remove the non-clinical mark" style={{ minHeight: 24 }}>
+            {busy ? 'Saving…' : 'Undo'}
           </button>
         )}
-        {error && <span className="text-red-300">{error}</span>}
+        {error && <span role="alert" style={{ color: 'var(--sl-short-fg)' }}>{error}</span>}
       </div>
     );
   }
 
-  // Unlinked and not marked → amber warning + action by viewer
   return (
-    <div className="text-caption mt-1 flex items-center gap-2 flex-wrap">
-      <span style={{ color: 'var(--c-amber-2)', opacity: 0.9 }} title="This member's account isn't linked to any clinician record. If they're a clinician, their personal rota will be empty until they link via Account → 'Your clinician record'. If they're not clinical, click the button to suppress this warning.">
-        ⚠ Not linked to a clinician
+    <div className="sl-r" style={line}>
+      <span style={{ color: 'var(--sl-tight-fg)' }}
+        title="This account is not linked to a clinician record. A clinician's own rota is empty until they link it from My account. Someone who is not a clinician can be marked as non-clinical to clear this.">
+        Not linked to a clinician
       </span>
-      {isMe ? (
-        <button
-          onClick={() => setNonClinical(true)}
-          disabled={busy}
-          style={tinyActionBtn}
-          title="I'm not a clinician — I'm here as practice manager / reception / IT / etc."
-        >
-          {busy ? '…' : "I'm not a clinician"}
+      {(isMe || canActOnTarget) && (
+        <button type="button" className="sl-link" onClick={() => setNonClinical(true)} disabled={busy} style={{ minHeight: 24 }}
+          title={isMe ? 'You are here as a practice manager, reception, IT or similar' : 'For a practice manager, reception, IT or similar: clears this warning'}>
+          {busy ? 'Saving…' : isMe ? 'I am not a clinician' : 'Mark non-clinical'}
         </button>
-      ) : canActOnTarget ? (
-        <button
-          onClick={() => setNonClinical(true)}
-          disabled={busy}
-          style={tinyActionBtn}
-          title="Mark as non-clinical (e.g. practice manager, reception, IT) — suppresses this warning"
-        >
-          {busy ? '…' : 'Mark non-clinical'}
-        </button>
-      ) : null}
-      {error && <span className="text-red-300">{error}</span>}
-    </div>
-  );
-}
-
-const tinyActionBtn = {
-  padding: '2px 8px',
-  fontSize: 11,
-  color: 'var(--g-text-hi)',
-  background: 'var(--g-tile)',
-  border: '1px solid var(--g-line)',
-  borderRadius: 'var(--r-sm)',
-  cursor: 'pointer',
-  fontWeight: 500,
-};
-
-const tinyLinkBtn = {
-  padding: '0 4px',
-  fontSize: 11,
-  color: 'var(--g-text-mid)',
-  background: 'transparent',
-  border: 'none',
-  textDecoration: 'underline',
-  cursor: 'pointer',
-};
-
-
-function Stat({ label, value, colour, tooltip }) {
-  return (
-    <div
-      title={tooltip}
-      style={{
-        background: 'var(--g-tile-2)',
-        border: '1px solid var(--g-border)',
-        borderRadius: 'var(--r-md)',
-        padding: '6px 12px',
-        cursor: tooltip ? 'help' : 'default',
-      }}
-    >
-      <div style={{ fontSize:11, color: 'var(--g-text-mid)', textTransform: 'uppercase', letterSpacing: 0.5 }}>{label}</div>
-      <div style={{ fontSize: 16, fontWeight: 600, color: colour || 'var(--g-text-hi)', fontFamily: "var(--font-heading)", lineHeight: 1.2 }}>{value}</div>
-    </div>
-  );
-}
-
-// Tiny Card wrapper — duplicated from page.js because that one is server-rendered
-// and uses inline styles. Keeping the visual identical.
-function Card({ title, children }) {
-  return (
-    <div style={{
-      background: 'var(--g-tile-2)',
-      border: '1px solid var(--g-border-2)',
-      borderRadius: 'var(--r-lg)',
-      padding: 20,
-    }}>
-      {title && <h3 style={{ fontFamily: "var(--font-heading)", fontSize: 14, fontWeight: 600, color: 'var(--g-text-hi)', marginBottom: 14 }}>{title}</h3>}
-      {children}
+      )}
+      {error && <span role="alert" style={{ color: 'var(--sl-short-fg)' }}>{error}</span>}
     </div>
   );
 }

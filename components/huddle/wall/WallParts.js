@@ -3,37 +3,59 @@
 // room, so nothing here has a fixed size: every length is a multiple of
 // one unit (--wu, set on the board from its own width and
 // height) and so the whole board grows and shrinks with the screen.
-import { useState, useEffect, useRef, memo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, memo } from 'react';
 
 // A length from the design (drawn at 1440 x 900, where one unit is 14.4px),
 // scaled to this screen, never below `min` px.
 export const u = (px, min = 11) => `max(${min}px, calc(var(--wu) * ${(px / 14.4).toFixed(3)}))`;
 
+// The same, for the contents of a box that useFit shrinks to fit.
+export const fu = (px, min = 11) => `max(${min}px, calc(var(--wu) * var(--fit, 1) * ${(px / 14.4).toFixed(3)}))`;
+
 // A wall cannot be scrolled. useFit watches one box and, while what is in
-// it is taller than the box, hands back a smaller factor (1 down to 0.45)
-// for the caller to draw its contents by. It starts again from 1 when
-// the contents (`signature`) or the screen change.
-export function useFit(signature) {
+// it is taller than the box, draws its contents smaller: lengths written
+// with fu() follow the --fit it sets on the box (1 down to 0.45), and
+// anything marked .wb-extra (a second line the board can live without) is
+// dropped first. It measures and sets in one pass before the screen is
+// painted, so nothing is ever seen at the wrong size, and it measures again
+// whenever the board redraws, the box changes size or a font arrives.
+function fitBox(el) {
+  el.style.setProperty('--fit', '1');
+  el.removeAttribute('data-tight');
+  const over = () => el.scrollHeight > el.clientHeight + 1;
+  if (!over()) return;
+  el.setAttribute('data-tight', '');
+  // Halve the gap between the largest size known to fit and the smallest
+  // known not to, seven times: to within half a percent.
+  let fits = 0.45, tooBig = 1;
+  for (let i = 0; i < 7; i++) {
+    const k = (fits + tooBig) / 2;
+    el.style.setProperty('--fit', k.toFixed(3));
+    if (over()) tooBig = k; else fits = k;
+  }
+  el.style.setProperty('--fit', fits.toFixed(3));
+}
+const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
+export function useFit() {
   const ref = useRef(null);
-  const [fit, setFit] = useState({ k: 1, sig: signature });
-  const k = fit.sig === signature ? fit.k : 1;
+  // No dependency list on purpose: measuring is cheap and what is in the
+  // box can change on any redraw.
+  useIsoLayoutEffect(() => { if (ref.current) fitBox(ref.current); });
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (el.scrollHeight > el.clientHeight + 1 && k > 0.45) setFit({ k: Math.max(0.45, +(k - 0.05).toFixed(2)), sig: signature });
-    else if (fit.sig !== signature) setFit({ k, sig: signature });
-  }, [k, signature, fit.sig]);
-  useEffect(() => {
-    const again = () => setFit((f) => ({ k: 1, sig: f.sig }));
+    const again = () => { if (ref.current) fitBox(ref.current); };
+    // The box itself only: its own size never depends on --fit, so
+    // refitting inside the callback cannot loop.
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(again) : null;
+    if (ro && ref.current) ro.observe(ref.current);
     window.addEventListener('resize', again);
-    return () => window.removeEventListener('resize', again);
+    document.fonts?.addEventListener?.('loadingdone', again);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', again); document.fonts?.removeEventListener?.('loadingdone', again); };
   }, []);
-  return [ref, k];
+  return ref;
 }
 
 // Written out in full so the stylesheet build can see them.
 export const STATE_FILL = { ok: 'var(--sl-ok)', tight: 'var(--sl-tight)', short: 'var(--sl-short)', over: 'var(--sl-over)', none: 'var(--g-text-faint)' };
-export const STATE_INK = { ok: 'var(--sl-ok-fg)', tight: 'var(--sl-tight-fg)', short: 'var(--sl-short-fg)', over: 'var(--sl-over-fg)', none: 'var(--g-text-mid)' };
 export const BAND_STATE = { Short: 'short', Tight: 'tight', Good: 'ok', Over: 'over' };
 
 export const initialsOf = (name) => String(name || '').split(' ').map((w) => w[0]).join('').toUpperCase().slice(0, 2);
@@ -51,12 +73,14 @@ export function SolidChip({ state = 'none', children, size = 18 }) {
   );
 }
 
-// An initials square tinted by site, at board scale.
-export function WallSq({ children, colour = null, size = 44, min = 22, title }) {
+// An initials square tinted by site, at board scale. `fit` for one inside
+// a box that useFit shrinks.
+export function WallSq({ children, colour = null, size = 44, min = 22, fit = false }) {
+  const len = fit ? fu : u;
   const style = colour
     ? { background: `color-mix(in srgb, ${colour} 22%, var(--g-tile))`, border: `1px solid color-mix(in srgb, ${colour} 55%, transparent)`, color: `color-mix(in srgb, ${colour} 70%, var(--g-text-max))` }
     : { background: 'var(--sl-mute-soft)', border: '1px solid var(--sl-line)', color: 'var(--g-text-soft)' };
-  return <span aria-hidden="true" title={title} className="sl-sq" style={{ width: u(size, min), height: u(size, min), fontSize: u(size * 0.3, 10), borderRadius: u(size * 0.22, 5), ...style }}>{children}</span>;
+  return <span aria-hidden="true" className="sl-sq" style={{ width: len(size, min), height: len(size, min), fontSize: len(size * 0.3, 10), borderRadius: len(size * 0.22, 5), ...style }}>{children}</span>;
 }
 
 // ── The clock, on its own so its tick redraws nothing else ──────
@@ -90,22 +114,28 @@ export const WallRing = memo(function WallRing({ pct, state, label }) {
   const r = 50, c = 2 * Math.PI * r;
   return (
     <div style={{ textAlign: 'center', minWidth: 0 }}>
-      <svg viewBox="0 0 130 130" role="img" aria-label={`${label}: ${pct}% available`} style={{ width: 'clamp(70px, calc(var(--wh) * 15), 220px)', height: 'clamp(70px, calc(var(--wh) * 15), 220px)', maxWidth: '100%' }}>
+      <svg viewBox="0 0 130 130" role="img" aria-label={`${label}: ${pct}% available`} style={{ width: 'clamp(64px, calc(var(--wh) * var(--fit, 1) * 15), 220px)', height: 'clamp(64px, calc(var(--wh) * var(--fit, 1) * 15), 220px)', maxWidth: '100%' }}>
         <circle cx="65" cy="65" r={r} fill="none" stroke="var(--sl-track)" strokeWidth="10" />
         {pct > 0 && <circle cx="65" cy="65" r={r} fill="none" stroke={STATE_FILL[state]} strokeWidth="10" strokeLinecap="round" strokeDasharray={`${(pct / 100) * c} ${c}`} transform="rotate(-90 65 65)" />}
         <text x="65" y="66" textAnchor="middle" fill="var(--g-text-max)" style={{ fontFamily: 'var(--font-heading)', fontSize: 28, fontWeight: 500 }}>{pct}%</text>
-        <text x="65" y="84" textAnchor="middle" fill="var(--g-text-mid)" style={{ fontSize: 12 }}>available</text>
+        <text x="65" y="85" textAnchor="middle" fill="var(--g-text-mid)" style={{ fontSize: 14 }}>available</text>
       </svg>
-      <div className="sl-d" style={{ fontSize: u(16, 11), marginTop: 2, whiteSpace: 'nowrap' }}>{label}</div>
+      <div className="sl-d" style={{ fontSize: fu(16, 11), marginTop: 2, whiteSpace: 'nowrap' }}>{label}</div>
     </div>
   );
 });
 
 // ── Notices ─────────────────────────────────────────────────────
 // A wall cannot be scrolled, so when there are more notices than fit the
-// panel shows them a page at a time and turns the page every minute.
+// panel shows them a page at a time and turns the page every minute. The
+// panel may take so much of the column and no more (.wb-notices); if a
+// page of long notices is taller than that, fewer go on each page.
 export const WallNotices = memo(function WallNotices({ messages, perPage = 3 }) {
-  const pages = Math.max(1, Math.ceil(messages.length / perPage));
+  const ref = useRef(null);
+  const sig = `${perPage}:${messages.length}:${messages.map((m) => String(m.text || '').length).join(',')}`;
+  const [cap, setCap] = useState({ n: perPage, sig });
+  const per = Math.max(1, cap.sig === sig ? cap.n : perPage);
+  const pages = Math.max(1, Math.ceil(messages.length / per));
   const [page, setPage] = useState(0);
   useEffect(() => {
     if (pages <= 1) return;
@@ -113,16 +143,29 @@ export const WallNotices = memo(function WallNotices({ messages, perPage = 3 }) 
     return () => clearInterval(t);
   }, [pages]);
   const at = page % pages;
-  const shown = messages.slice(at * perPage, at * perPage + perPage);
+  useIsoLayoutEffect(() => {
+    const el = ref.current;
+    if (el && per > 1 && el.scrollHeight > el.clientHeight + 1) setCap({ n: per - 1, sig });
+  }, [per, sig, at]);
+  // When the board changes size there may be room for more: start again
+  // from the full page.
+  useEffect(() => {
+    const board = ref.current?.closest('.wb-root');
+    if (!board || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => setCap((c) => (c.n === perPage ? c : { n: perPage, sig: c.sig })));
+    ro.observe(board);
+    return () => ro.disconnect();
+  }, [perPage]);
+  const shown = messages.slice(at * per, at * per + per);
   return (
-    <section className="sl-panel" style={{ padding: `${u(22, 12)} ${u(24, 14)}`, display: 'flex', flexDirection: 'column', gap: u(12, 6), flex: 'none' }}>
+    <section ref={ref} aria-label="Notices" className="sl-panel wb-notices wb-scroll" style={{ padding: `${u(18, 12)} ${u(24, 14)}`, display: 'flex', flexDirection: 'column', gap: u(10, 6), flex: 'none' }}>
       <span className="sl-sb">
         <span className="sl-h" style={{ fontSize: u(26, 16), fontWeight: 500, color: 'var(--g-text-max)' }}>Notices</span>
-        {pages > 1 && <span className="sl-d" style={{ fontSize: u(18, 12) }}>{at + 1} of {pages}</span>}
+        {pages > 1 && <span className="sl-d" style={{ fontSize: u(18, 12) }}>Page {at + 1} of {pages}</span>}
       </span>
       {messages.length === 0 && <span className="sl-d" style={{ fontSize: u(20, 13) }}>No notices today.</span>}
       {shown.map((m, i) => (
-        <span key={`${at}-${i}`} style={{ fontSize: u(22, 14), lineHeight: 1.4, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>
+        <span key={`${at}-${i}`} style={{ fontSize: u(21, 14), lineHeight: 1.35, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>
           {m.text}
           {(m.author || m.time) && <span className="sl-d" style={{ fontSize: u(15, 11), whiteSpace: 'nowrap' }}> · {[m.author, m.time].filter(Boolean).join(' ')}</span>}
         </span>
@@ -136,26 +179,31 @@ export const WallNotices = memo(function WallNotices({ messages, perPage = 3 }) 
 // slots, and a bar of free against booked. Drawn smaller when there are
 // more people than the card has room for.
 export function WallClinicians({ clinicians, state, siteCol }) {
-  const [ref, k] = useFit(clinicians.length);
-  if (clinicians.length === 0) return null;
+  return clinicians.length === 0 ? null : <ClinicianGrid clinicians={clinicians} state={state} siteCol={siteCol} />;
+}
+function ClinicianGrid({ clinicians, state, siteCol }) {
+  const ref = useFit();
   const most = Math.max(1, ...clinicians.map((c) => c.total));
   return (
-    <div ref={ref} className="wb-scroll" style={{ flex: 1, marginTop: u(8, 4), paddingTop: u(8, 4), borderTop: '1px solid var(--sl-line)', display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${u(160 * k, 120)}, 1fr))`, gap: `${u(6 * k, 3)} ${u(16 * k, 8)}`, alignContent: 'start' }}>
-      {clinicians.map((c, i) => (
-        <div key={i} title={[c.role, c.location].filter(Boolean).join(' · ') || undefined} style={{ minWidth: 0 }}>
-          <div className="sl-sb" style={{ gap: u(8 * k, 4) }}>
-            <span className="sl-r" style={{ gap: u(8 * k, 4), minWidth: 0 }}>
-              <WallSq colour={c.location ? siteCol(c.location) : null} size={26 * k} min={18}>{initialsOf(c.displayName)}</WallSq>
-              <span style={{ fontSize: u(15 * k, 11), color: 'var(--g-text-hi)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title ? `${c.title} ` : ''}{c.displayName}</span>
-            </span>
-            <span className="sl-h" style={{ fontSize: u(16 * k, 11), fontWeight: 600, color: 'var(--g-text-max)' }}>{c.total}</span>
+    <div ref={ref} className="wb-scroll" style={{ flex: 1, marginTop: u(8, 4), paddingTop: u(8, 4), borderTop: '1px solid var(--sl-line)', display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${fu(170, 130)}, 1fr))`, gap: `${fu(8, 3)} ${fu(18, 8)}`, alignContent: 'start' }}>
+      {clinicians.map((c, i) => {
+        const name = `${c.title ? `${c.title} ` : ''}${c.displayName}`;
+        return (
+          <div key={i} title={[name, c.role, c.location].filter(Boolean).join(' · ')} style={{ minWidth: 0 }}>
+            <div className="sl-sb" style={{ gap: fu(8, 4) }}>
+              <span className="sl-r" style={{ gap: fu(8, 4), minWidth: 0 }}>
+                <WallSq fit colour={c.location ? siteCol(c.location) : null} size={28} min={18}>{initialsOf(c.displayName)}</WallSq>
+                <span style={{ fontSize: fu(17, 12), lineHeight: 1.15, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>{name}</span>
+              </span>
+              <span className="sl-h" style={{ fontSize: fu(18, 12), fontWeight: 600, color: 'var(--g-text-max)', fontVariantNumeric: 'tabular-nums' }}>{c.total}</span>
+            </div>
+            <div aria-hidden="true" style={{ height: u(4, 3), borderRadius: 99, marginTop: fu(3, 1), overflow: 'hidden', display: 'flex', width: `${Math.max(8, (c.total / most) * 100)}%` }}>
+              {c.avail > 0 && <span style={{ flex: c.avail, background: STATE_FILL[state === 'none' ? 'ok' : state] }} />}
+              {c.booked > 0 && <span style={{ flex: c.booked, background: 'var(--sl-track)' }} />}
+            </div>
           </div>
-          <div aria-hidden="true" style={{ height: u(4, 3), borderRadius: 99, marginTop: u(3 * k, 1), overflow: 'hidden', display: 'flex', width: `${Math.max(8, (c.total / most) * 100)}%` }}>
-            {c.avail > 0 && <span style={{ flex: c.avail, background: STATE_FILL[state === 'none' ? 'ok' : state] }} />}
-            {c.booked > 0 && <span style={{ flex: c.booked, background: 'var(--sl-track)' }} />}
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

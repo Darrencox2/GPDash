@@ -283,7 +283,9 @@
 }
 
 @layer components {
-  .card { @apply bg-white rounded-xl shadow-sm border border-slate-200/80; }
+  /* Older surface and button classes, kept as names but drawn as the Slate
+     kit so anything still using them matches the rest of the site. */
+  .card { background: var(--g-panel); border: 1px solid var(--sl-edge); border-radius: 16px; box-shadow: var(--sl-shadow); }
   /* Glass design system — Option B (radial highlight + brighter top edge)
    *
    * Goal: feel like an actual glass pane, not a flat dark block. Layers
@@ -297,21 +299,26 @@
    * adding `position: relative` and `overflow: hidden` to every consumer.
    */
   .glass {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    box-shadow: var(--card-shadow);
+    background: var(--g-panel);
+    border: 1px solid var(--sl-edge);
+    box-shadow: var(--sl-shadow);
   }
   .glass-header {
-    background: var(--header-bg);
-    border-bottom: 1px solid var(--border);
+    background: transparent;
+    border-bottom: 1px solid var(--sl-line);
   }
   .glass-inner {
-    background: var(--surface-2);
-    border: 1px solid var(--border);
+    background: var(--g-tile);
+    border: 1px solid var(--sl-line);
   }
-  .btn-primary { @apply bg-slate-900 text-white font-medium py-2 px-4 rounded-lg text-sm hover:bg-slate-800 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-slate-500 focus:ring-offset-1 disabled:opacity-40 disabled:cursor-not-allowed; }
-  .btn-secondary { @apply bg-white text-slate-700 border border-slate-200 font-medium py-1.5 px-3 rounded-lg text-sm hover:bg-slate-50 hover:border-slate-300 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-1; }
-  .btn-success { @apply bg-emerald-600 text-white font-medium py-1.5 px-3 rounded-lg text-sm hover:bg-emerald-700 transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:ring-offset-1; }
+  .btn-primary { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border-radius: 10px; border: 1px solid #6366f1; background: #6366f1; color: #ffffff; font-weight: 600; font-size: 14px; cursor: pointer; transition: filter 0.12s; }
+  .btn-primary:hover { filter: brightness(1.1); }
+  .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
+  .btn-secondary { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--sl-btn-bd); background: var(--sl-btn-bg); color: var(--g-text-hi); font-weight: 500; font-size: 14px; cursor: pointer; transition: filter 0.12s; }
+  .btn-secondary:hover { filter: brightness(1.12); }
+  .btn-secondary:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
+  .btn-success { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--sl-ok); background: var(--sl-ok); color: var(--sl-tile-ink); font-weight: 600; font-size: 14px; cursor: pointer; transition: filter 0.12s; }
+  .btn-success:hover { filter: brightness(1.08); }
   .day-pill { @apply px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-medium text-slate-600 text-sm transition-all duration-150 hover:border-slate-400 hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-1; }
   .day-pill.active { @apply bg-slate-900 text-white border-slate-900 shadow-sm; }
   .toggle-btn { @apply w-10 h-5 rounded-full relative transition-colors duration-150 cursor-pointer; }
@@ -382,14 +389,13 @@
    * above for use without @apply. Same look, different selector context.
    * Option B (radial highlight + brighter top edge). */
   .glass-dark {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    box-shadow: var(--card-shadow);
+    background: var(--g-panel);
+    border: 1px solid var(--sl-edge);
+    box-shadow: var(--sl-shadow);
   }
   .glass-panel {
-    background: var(--surface-2);
-    border: 1px solid var(--border-2);
-    box-shadow: var(--card-shadow);
+    background: var(--g-tile);
+    border: 1px solid var(--sl-line);
   }
 
   /* Setting cog icon — used throughout for tucked-away, secondary-action
@@ -417,7 +423,7 @@
   .font-mono-data { font-family: 'DM Sans', system-ui, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
   /* Small structural labels (WK 1, DUTY DOCTOR, AM/PM): the body face in
      small caps, not mono. */
-  .label-caps { font-family: 'DM Sans', system-ui, sans-serif; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  .label-caps { font-family: 'DM Sans', system-ui, sans-serif; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
   .font-heading { font-family: 'Outfit', sans-serif; }
   /* Brightest ink. text-white is correct on a saturated fill in either theme,
      but as a heading colour it was pure white on a white card in light. This
@@ -611,6 +617,8 @@
   .sl-row:last-child { border-bottom: 0; }
   .sl-seg { display: inline-flex; flex-wrap: nowrap; gap: 2px; padding: 4px; border-radius: 12px; background: var(--g-tile); border: 1px solid var(--sl-edge); max-width: 100%; overflow-x: auto; }
   .sl-seg > button { min-height: 40px; padding: 0 14px; border-radius: 9px; font-size: 14px; font-weight: 500; color: var(--g-text-soft); white-space: nowrap; flex: none; background: transparent; border: 0; cursor: pointer; }
+  @media (pointer: coarse) { .sl-seg > button, .sl-btn-sm { min-height: 44px; } .sl-link { min-height: 44px; display: inline-flex; align-items: center; } }
+  @media (pointer: coarse) { footer a, footer button, footer select { min-height: 44px; display: inline-flex; align-items: center; padding-left: 4px; padding-right: 4px; } }
   .sl-seg > button[aria-selected="true"], .sl-seg > button[aria-pressed="true"] { background: var(--sl-seg-on-bg); color: var(--sl-seg-on-fg); font-weight: 600; }
   .sl-grid { display: grid; gap: 14px; }
   @media (max-width: 1023px) { .sl-stack-lg { grid-template-columns: minmax(0, 1fr) !important; } }

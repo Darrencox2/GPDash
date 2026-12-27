@@ -22,21 +22,6 @@ export default function SignOutButton() {
   };
 
   return (
-    <button
-      onClick={handleSignOut}
-      style={{
-        padding: '8px 14px',
-        fontSize: 12,
-        fontWeight: 500,
-        color: 'var(--g-text-mid)',
-        background: 'rgba(255,255,255,0.05)',
-        border: '1px solid rgba(255,255,255,0.08)',
-        borderRadius: 'var(--r-md)',
-        cursor: 'pointer',
-        fontFamily: 'inherit',
-      }}
-    >
-      Sign out
-    </button>
+    <button type="button" onClick={handleSignOut} className="sl-btn">Sign out</button>
   );
 }

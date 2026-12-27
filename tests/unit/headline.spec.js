@@ -52,21 +52,21 @@ test.describe('buddyHeadline', () => {
   test('nobody away', () => {
     expect(buddyHeadline({}).title).toBe('Everyone is in.');
   });
-  test('all covered, absent and day off counted separately', () => {
+  test('all covered, away and day off counted separately', () => {
     const h = buddyHeadline({ absentIds: ['a', 'b'], dayOffIds: ['c'], allocations: { a: 'x', b: 'y' }, dayOffAllocations: { c: 'x' } });
     expect(h.state).toBe('ok');
-    expect(h.title).toBe('3 away, all covered.');
-    expect(h.detail).toBe('2 absent · 1 on a day off');
+    expect(h.title).toBe('3 not in, all covered.');
+    expect(h.detail).toBe('2 away · 1 on a day off');
   });
   test('someone without cover is the headline', () => {
     const h = buddyHeadline({ absentIds: ['a', 'b'], allocations: { a: 'x' } });
     expect(h.state).toBe('short');
-    expect(h.title).toBe('2 away, 1 without cover.');
+    expect(h.title).toBe('2 not in, 1 without cover.');
   });
   test('cover not generated is not reported as uncovered', () => {
     const h = buddyHeadline({ absentIds: ['a'], generated: false });
     expect(h.state).toBe('tight');
-    expect(h.title).toBe('1 away. Cover not worked out yet.');
+    expect(h.title).toBe('1 not in. Cover not worked out yet.');
   });
   test('closed day', () => {
     expect(buddyHeadline({ absentIds: ['a'], closed: true }).title).toBe('Closed.');

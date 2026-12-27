@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 
-export default function AcceptInviteButton({ inviteId }) {
+export default function AcceptInviteButton({ inviteId, practiceName }) {
   const router = useRouter();
   const supabase = createClient();
   const [loading, setLoading] = useState(false);
@@ -12,7 +12,7 @@ export default function AcceptInviteButton({ inviteId }) {
   const handleAccept = async () => {
     setError('');
     if (!supabase) {
-      setError('Supabase not configured.');
+      setError('The invite could not be accepted: the site is missing its database settings.');
       return;
     }
     setLoading(true);
@@ -22,7 +22,7 @@ export default function AcceptInviteButton({ inviteId }) {
     setLoading(false);
 
     if (err) {
-      setError(err.message);
+      setError(`The invite could not be accepted: ${err.message}`);
       return;
     }
 
@@ -30,26 +30,14 @@ export default function AcceptInviteButton({ inviteId }) {
   };
 
   return (
-    <div className="flex flex-col gap-1 items-end">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end', maxWidth: '100%' }}>
       <button
-        onClick={handleAccept}
-        disabled={loading}
-        style={{
-          padding: '6px 14px',
-          fontSize: 12,
-          fontWeight: 600,
-          color: 'var(--g-text-max)',
-          background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-          border: 'none',
-          borderRadius: 'var(--r-sm)',
-          cursor: loading ? 'not-allowed' : 'pointer',
-          opacity: loading ? 0.5 : 1,
-          fontFamily: 'inherit',
-        }}
+        type="button" onClick={handleAccept} disabled={loading} aria-busy={loading || undefined}
+        className="sl-btn sl-btn-primary" aria-label={practiceName ? `Accept invite to ${practiceName}` : undefined}
       >
-        {loading ? 'Accepting...' : 'Accept'}
+        {loading ? 'Accepting…' : 'Accept'}
       </button>
-      {error && <span style={{ fontSize:11, color: 'var(--c-red)' }}>{error}</span>}
+      {error && <span role="alert" style={{ fontSize: 13, color: 'var(--sl-short-fg)', textAlign: 'right' }}>{error}</span>}
     </div>
   );
 }

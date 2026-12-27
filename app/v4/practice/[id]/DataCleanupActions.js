@@ -1,13 +1,20 @@
 'use client';
 
-// DataCleanupActions — targeted clear-data buttons. Used to live at the
-// bottom of the legacy Settings page; moved into the Practice → Danger zone
-// tab where destructive actions belong.
+// DataCleanupActions — clears one kind of stored data at a time, without
+// deleting the practice. Lives in the Danger zone. Each action asks first
+// and says what will be lost.
+//
+// The database only lets an admin member of the practice change these
+// rows and answers a refused change with "nothing updated", so each write
+// asks for the changed row back and an empty answer is reported as a
+// failure instead of as "cleared".
 
 import { useState } from 'react';
 import { confirmDialog } from '@/components/ui';
 import { createClient } from '@/utils/supabase/client';
 import { useRouter } from 'next/navigation';
+import { markSaved, NOT_ALLOWED } from './settingsStore';
+import { DANGER_QUIET, Note } from './parts';
 
 const supabase = createClient();
 
@@ -17,136 +24,109 @@ export default function DataCleanupActions({ practiceId }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
 
-  async function clearRoomHistory() {
-    if (!(await confirmDialog({ message: 'Clear all room allocation history? This removes saved room assignments for past dates. Cannot be undone.', danger: true }))) return;
-    setBusy('rooms');
-    setError('');
-    setResult(null);
-    // Read current room_allocation, wipe history fields, write back
+  const start = (key) => { setBusy(key); setError(''); setResult(null); };
+  const fail = (what, message) => { setBusy(null); setError(`${what} was not cleared. ${message}`); };
+  const done = (message) => { setBusy(null); markSaved(); setResult(message); router.refresh(); };
+
+  // Read one JSON column of practice_settings, change it, write it back.
+  async function rewriteColumn(column, what, change) {
     const { data, error: readErr } = await supabase
       .from('practice_settings')
-      .select('room_allocation')
+      .select(column)
       .eq('practice_id', practiceId)
       .maybeSingle();
-    if (readErr) { setError(readErr.message); setBusy(null); return; }
-    const ra = { ...(data?.room_allocation || {}), allocationHistory: {}, dailyOverrides: {} };
-    const { error: writeErr } = await supabase
+    if (readErr) { fail(what, readErr.message); return false; }
+    if (!data) { fail(what, NOT_ALLOWED); return false; }
+    const { data: rows, error: writeErr } = await supabase
       .from('practice_settings')
-      .update({ room_allocation: ra })
-      .eq('practice_id', practiceId);
-    setBusy(null);
-    if (writeErr) { setError(writeErr.message); return; }
-    setResult('✓ Room allocation history cleared.');
-    router.refresh();
+      .update({ [column]: change(data[column] || {}) })
+      .eq('practice_id', practiceId)
+      .select('practice_id');
+    if (writeErr) { fail(what, writeErr.message); return false; }
+    if (!rows || rows.length === 0) { fail(what, NOT_ALLOWED); return false; }
+    return true;
+  }
+
+  async function clearRoomHistory() {
+    if (!(await confirmDialog({
+      title: 'Clear the room allocation history?',
+      message: 'Every saved room allocation for past dates, and every one-day change to a room, is removed. The rooms themselves and who prefers which are kept. This cannot be undone.',
+      confirmLabel: 'Clear room history',
+      danger: true,
+    }))) return;
+    start('rooms');
+    if (await rewriteColumn('room_allocation', 'The room allocation history', (ra) => ({ ...ra, allocationHistory: {}, dailyOverrides: {} }))) {
+      done('The room allocation history has been cleared.');
+    }
   }
 
   async function clearHuddleCsv() {
-    if (!(await confirmDialog({ message: 'Clear the parsed huddle CSV data? Today and Capacity Planning will be empty until you re-upload. Cannot be undone.', danger: true }))) return;
-    setBusy('csv');
-    setError('');
-    setResult(null);
-    const { error: err } = await supabase
+    if (!(await confirmDialog({
+      title: 'Clear the EMIS appointment data?',
+      message: 'Today, Capacity planning and Week review will be empty until a new EMIS report is uploaded on Today. This cannot be undone.',
+      confirmLabel: 'Clear appointment data',
+      danger: true,
+    }))) return;
+    start('csv');
+    const { data, error: err } = await supabase
       .from('huddle_csv_data')
       .delete()
-      .eq('practice_id', practiceId);
-    setBusy(null);
-    if (err) { setError(err.message); return; }
-    setResult('✓ Huddle CSV data cleared. Re-upload on the Today page.');
-    router.refresh();
+      .eq('practice_id', practiceId)
+      .select('practice_id');
+    if (err) { fail('The appointment data', err.message); return; }
+    done(data && data.length > 0
+      ? 'The EMIS appointment data has been cleared. Upload a new report on Today.'
+      : 'Nothing was removed: either there was no appointment data, or the database did not allow it (only an admin member of the practice can clear it).');
   }
 
   async function clearBuddyHistory() {
-    if (!(await confirmDialog({ message: 'Clear all buddy allocation history? Past buddy cover assignments will be removed. Cannot be undone.', danger: true }))) return;
-    setBusy('buddy');
-    setError('');
-    setResult(null);
-    const { data, error: readErr } = await supabase
-      .from('practice_settings')
-      .select('extras')
-      .eq('practice_id', practiceId)
-      .maybeSingle();
-    if (readErr) { setError(readErr.message); setBusy(null); return; }
-    const extras = { ...(data?.extras || {}), allocationHistory: {} };
-    const { error: writeErr } = await supabase
-      .from('practice_settings')
-      .update({ extras })
-      .eq('practice_id', practiceId);
-    setBusy(null);
-    if (writeErr) { setError(writeErr.message); return; }
-    setResult('✓ Buddy allocation history cleared.');
-    router.refresh();
+    if (!(await confirmDialog({
+      title: 'Clear the buddy cover history?',
+      message: 'Every past day of buddy cover is removed, so Buddy cover and its reports start again from today. Buddy pairings and rules are kept. This cannot be undone.',
+      confirmLabel: 'Clear buddy history',
+      danger: true,
+    }))) return;
+    start('buddy');
+    if (await rewriteColumn('extras', 'The buddy cover history', (extras) => ({ ...extras, allocationHistory: {} }))) {
+      done('The buddy cover history has been cleared.');
+    }
   }
 
   return (
     <div>
-      <p className="text-body text-hi leading-body mb-4">
-        Clear specific datasets without deleting the whole practice. Each action is permanent.
-      </p>
-      {error && (
-        <div style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--c-red)', padding: 10, borderRadius: 'var(--r-md)', fontSize: 14, marginBottom: 12 }}>
-          {error}
-        </div>
-      )}
-      {result && (
-        <div style={{ background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)', color: 'var(--c-green-2)', padding: 10, borderRadius: 'var(--r-md)', fontSize: 14, marginBottom: 12 }}>
-          {result}
-        </div>
-      )}
+      {error && <Note tone="short" style={{ margin: '12px 0 4px' }}>{error}</Note>}
+      {result && <Note tone="ok" style={{ margin: '12px 0 4px' }}>{result}</Note>}
 
       <CleanupRow
         title="Room allocation history"
-        description="Saved room assignments for past dates"
-        busy={busy === 'rooms'}
+        description="Saved room allocations for past dates and one-day room changes."
+        busy={busy === 'rooms'} disabled={!!busy}
         onClick={clearRoomHistory}
       />
       <CleanupRow
-        title="Huddle CSV data"
-        description="Parsed appointment data — Today and Capacity Planning will need a fresh upload"
-        busy={busy === 'csv'}
+        title="EMIS appointment data"
+        description="The uploaded appointment report. Today and Capacity planning need a fresh upload afterwards."
+        busy={busy === 'csv'} disabled={!!busy}
         onClick={clearHuddleCsv}
       />
       <CleanupRow
-        title="Buddy allocation history"
-        description="Past buddy cover assignments"
-        busy={busy === 'buddy'}
+        title="Buddy cover history"
+        description="Who covered whom on past days."
+        busy={busy === 'buddy'} disabled={!!busy}
         onClick={clearBuddyHistory}
       />
     </div>
   );
 }
 
-function CleanupRow({ title, description, busy, onClick }) {
+function CleanupRow({ title, description, busy, disabled, onClick }) {
   return (
-    <div style={{
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      padding: 12,
-      marginBottom: 8,
-      background: 'var(--g-field)',
-      border: '1px solid var(--g-border)',
-      borderRadius: 'var(--r-md)',
-      gap: 12,
-    }}>
-      <div className="flex-1 min-w-0">
-        <div className="text-body text-hi font-medium">{title}</div>
-        <div className="text-body-sm text-mid mt-0.5">{description}</div>
+    <div className="sl-row" style={{ flexWrap: 'wrap', gap: '8px 16px' }}>
+      <div style={{ flex: '1 1 240px', minWidth: 0, lineHeight: 1.4 }}>
+        <div style={{ fontWeight: 500, color: 'var(--g-text-hi)' }}>{title}</div>
+        <div className="sl-d" style={{ fontSize: 13 }}>{description}</div>
       </div>
-      <button
-        type="button"
-        onClick={onClick}
-        disabled={busy}
-        style={{
-          padding: '8px 14px',
-          background: 'rgba(245,158,11,0.1)',
-          border: '1px solid rgba(245,158,11,0.3)',
-          color: 'var(--c-amber-2)',
-          borderRadius: 'var(--r-sm)',
-          fontSize: 13,
-          fontWeight: 500,
-          cursor: busy ? 'wait' : 'pointer',
-          flexShrink: 0,
-        }}>
+      <button type="button" className="sl-btn" style={DANGER_QUIET} onClick={onClick} disabled={disabled} aria-label={`Clear: ${title}`}>
         {busy ? 'Clearing…' : 'Clear'}
       </button>
     </div>

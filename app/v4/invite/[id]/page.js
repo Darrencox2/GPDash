@@ -23,26 +23,43 @@ import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/server';
 import AcceptInviteButton from './AcceptInviteButton';
-import BrandHeader from '../../_lib/BrandHeader';
+import { CentredPage, Notice, fmtLongDate, roleName } from '@/app/_lib/public-ui';
 
 export const dynamic = 'force-dynamic';
+export const metadata = { title: 'Practice invite', robots: { index: false, follow: false } };
 
 export default async function InviteAcceptPage({ params }) {
   const { id: inviteId } = await params;
 
   const cookieStore = await cookies();
   const supabase = createClient(cookieStore);
-  if (!supabase) return <Shell><Message kind="error">Supabase not configured.</Message></Shell>;
+  if (!supabase) {
+    return (
+      <Shell title="This invite cannot be opened">
+        <Notice tone="short">The site is missing its database settings, so the invite could not be looked up. Tell the person who runs GPDash.</Notice>
+      </Shell>
+    );
+  }
 
   // Look up summary — anonymously OK, server has the grant.
   const { data: summary, error } = await supabase.rpc('public_get_invite_summary', {
     invite_id: inviteId,
   });
   if (error) {
-    return <Shell><Message kind="error">Couldn't load invite: {error.message}</Message></Shell>;
+    return (
+      <Shell title="This invite could not be loaded">
+        <Notice tone="short">{error.message}</Notice>
+        <p className="sl-d" style={para}>Try the link again in a moment. If it keeps failing, ask the person who invited you to send a new one.</p>
+      </Shell>
+    );
   }
   if (!summary) {
-    return <Shell><Message kind="error">Invite not found. Check the link is correct, or ask the person who sent it to send a new one.</Message></Shell>;
+    return (
+      <Shell title="Invite not found">
+        <Notice tone="short">This link does not match an invite. Check you copied the whole link, or ask the person who sent it to send a new one.</Notice>
+        <BackToSignIn />
+      </Shell>
+    );
   }
 
   // Pull the signed-in user too (may be null)
@@ -53,35 +70,42 @@ export default async function InviteAcceptPage({ params }) {
 
   // ─── State branches ─────────────────────────────────────────────────
   if (summary.revoked_at) {
-    return <Shell title="Invite revoked">
-      <Message kind="warning">
-        This invite was revoked by the person who sent it. Ask them to send a new one if you still want to join.
-      </Message>
-    </Shell>;
+    return (
+      <Shell title="This invite was withdrawn">
+        <Notice tone="tight">
+          The person who sent this invite to {summary.practice_name} has withdrawn it. Ask them to send a new one if you still want to join.
+        </Notice>
+        <BackToSignIn />
+      </Shell>
+    );
   }
   if (summary.accepted_at) {
-    return <Shell title="Invite already used">
-      <Message kind="info">
-        This invite has already been accepted. If you were already added to {summary.practice_name}, just{' '}
-        <Link href="/v4/login" className="text-cyan-400">sign in</Link>.
-      </Message>
-    </Shell>;
+    return (
+      <Shell title="This invite has already been used">
+        <Notice tone="over">
+          The invite to {summary.practice_name} was accepted{summary.accepted_at ? ` on ${fmtLongDate(summary.accepted_at)}` : ''}. If that was you, sign in and the practice will be there.
+        </Notice>
+        <Link href="/v4/login" className="sl-btn sl-btn-primary w-full" style={{ marginTop: 16 }}>Sign in</Link>
+      </Shell>
+    );
   }
   if (summary.is_expired) {
-    return <Shell title="Invite expired">
-      <Message kind="warning">
-        This invite expired on {new Date(summary.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.
-        Ask the person who sent it to send a new one.
-      </Message>
-    </Shell>;
+    return (
+      <Shell title="This invite has expired">
+        <Notice tone="tight">
+          The invite to {summary.practice_name} expired on {fmtLongDate(summary.expires_at)}. Ask the person who sent it to send a new one.
+        </Notice>
+        <BackToSignIn />
+      </Shell>
+    );
   }
 
   return (
     <Shell title={`Join ${summary.practice_name}`}>
-      <p className="text-body text-slate-300 leading-body mb-4">
-        <strong className="text-ink-max">{summary.inviter_name}</strong> has invited you to join{' '}
-        <strong className="text-ink-max">{summary.practice_name}</strong>{' '}
-        as <strong className="text-cyan-300">{summary.role}</strong>.
+      <p style={{ fontSize: 15, color: 'var(--g-text-soft)', lineHeight: 1.55, margin: '0 0 16px' }}>
+        <strong style={strong}>{summary.inviter_name}</strong> has invited you to join{' '}
+        <strong style={strong}>{summary.practice_name}</strong> as{' '}
+        <strong style={strong}>{roleName(summary.role)}</strong>.
       </p>
 
       {!user ? (
@@ -92,7 +116,7 @@ export default async function InviteAcceptPage({ params }) {
           accountConfirmed={!!summary.account_confirmed}
         />
       ) : !emailsMatch ? (
-        <WrongAccountMessage callerEmail={callerEmail} invitedEmail={invitedEmail} />
+        <WrongAccountMessage callerEmail={callerEmail} invitedEmail={invitedEmail} inviteId={inviteId} />
       ) : (
         <AcceptInviteButton
           inviteId={inviteId}
@@ -100,9 +124,9 @@ export default async function InviteAcceptPage({ params }) {
         />
       )}
 
-      <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid rgba(255,255,255,0.06)', fontSize: 11, color: 'var(--meta)' }}>
-        Invite expires {new Date(summary.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}.
-      </div>
+      <p className="sl-d" style={{ fontSize: 13, margin: '16px 0 0', paddingTop: 14, borderTop: '1px solid var(--sl-line)' }}>
+        This invite expires on {fmtLongDate(summary.expires_at)}.
+      </p>
     </Shell>
   );
 }
@@ -121,22 +145,17 @@ function SignInPrompt({ invitedEmail, inviteId, hasAccount, accountConfirmed }) 
   // three password resets for an account that did not exist yet, none of
   // which could produce an email. The summary now says whether an
   // account exists for this address, so the page can be definite.
-  const primary = { ...btn, background: '#0891b2', color: 'white' };
-  const secondary = { ...btn, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--g-text-soft)' };
-
   if (!hasAccount) {
     return (
       <div>
-        <p className="text-body-sm text-slate-400 mb-4 leading-body">
-          There is no GPDash account yet for <strong className="text-slate-300">{invitedEmail}</strong>.
+        <p className="sl-d" style={para}>
+          There is no GPDash account yet for <strong style={strong}>{invitedEmail}</strong>.
           Create one with that address and you will be brought straight back here to accept.
         </p>
-        <div className="flex gap-2 flex-wrap items-center">
-          <Link href={signupHref} style={primary}>Create an account</Link>
-          <span className="text-caption text-slate-500">
-            Already have one? <Link href={loginHref} className="text-cyan-400">Sign in</Link>
-          </span>
-        </div>
+        <Link href={signupHref} className="sl-btn sl-btn-primary w-full">Create an account</Link>
+        <p className="sl-d" style={{ fontSize: 14, textAlign: 'center', margin: '8px 0 0' }}>
+          Already have one? <Link href={loginHref} className="sl-link" style={linkRow}>Sign in</Link>
+        </p>
       </div>
     );
   }
@@ -144,93 +163,63 @@ function SignInPrompt({ invitedEmail, inviteId, hasAccount, accountConfirmed }) 
   if (!accountConfirmed) {
     return (
       <div>
-        <p className="text-body-sm text-slate-400 mb-4 leading-body">
-          An account for <strong className="text-slate-300">{invitedEmail}</strong> was started but the
-          email address was never confirmed. Sign in and the login page will offer to send a fresh
+        <p className="sl-d" style={para}>
+          An account for <strong style={strong}>{invitedEmail}</strong> was started but the
+          email address was never confirmed. Sign in and the sign-in page will offer to send a fresh
           confirmation code.
         </p>
-        <div className="flex gap-2 flex-wrap items-center">
-          <Link href={loginHref} style={primary}>Sign in</Link>
-          <Link href={resetHref} style={secondary}>Forgot password</Link>
-        </div>
+        <Link href={loginHref} className="sl-btn sl-btn-primary w-full">Sign in</Link>
+        <Link href={resetHref} className="sl-btn w-full" style={{ marginTop: 10 }}>Reset my password</Link>
       </div>
     );
   }
 
   return (
     <div>
-      <p className="text-body-sm text-slate-400 mb-4 leading-body">
-        To accept, sign in with the email this invite was sent to:
-        {' '}<strong className="text-slate-300">{invitedEmail}</strong>
+      <p className="sl-d" style={para}>
+        To accept, sign in with the email this invite was sent to:{' '}
+        <strong style={strong}>{invitedEmail}</strong>
       </p>
-      <div className="flex gap-2 flex-wrap items-center">
-        <Link href={loginHref} style={primary}>Sign in</Link>
-        <Link href={resetHref} style={secondary}>Forgot password</Link>
-      </div>
+      <Link href={loginHref} className="sl-btn sl-btn-primary w-full">Sign in</Link>
+      <Link href={resetHref} className="sl-btn w-full" style={{ marginTop: 10 }}>Reset my password</Link>
     </div>
   );
 }
-function WrongAccountMessage({ callerEmail, invitedEmail }) {
+
+function WrongAccountMessage({ callerEmail, invitedEmail, inviteId }) {
   return (
-    <div style={{
-      padding: '12px 14px',
-      background: 'rgba(245,158,11,0.1)',
-      border: '1px solid rgba(245,158,11,0.25)',
-      borderRadius: 'var(--r-md)',
-      fontSize: 13,
-      color: 'var(--c-sand)',
-      lineHeight: 1.5,
-    }}>
-      You're signed in as <strong>{callerEmail}</strong>, but this invite was sent to{' '}
-      <strong>{invitedEmail}</strong>. Sign out and sign back in with the right email to accept,
-      or ask the person who sent it to issue a new invite to <strong>{callerEmail}</strong>.
-      <div className="mt-2.5">
-        <Link href="/v4/login" className="text-cyan-400 text-meta">Switch accounts →</Link>
-      </div>
+    <div>
+      <Notice tone="tight" title="You are signed in with a different email">
+        You are signed in as <strong>{callerEmail}</strong>, but this invite was sent to{' '}
+        <strong>{invitedEmail}</strong>. Sign in with that address to accept, or ask the
+        person who sent it to invite <strong>{callerEmail}</strong> instead.
+      </Notice>
+      {/* Same link the signed-out prompt uses, so signing in with the
+          invited address comes straight back here to accept. */}
+      <Link href={`/v4/login?email=${encodeURIComponent(invitedEmail || '')}&next=${encodeURIComponent(`/v4/invite/${inviteId}`)}`} className="sl-btn sl-btn-primary w-full" style={{ marginTop: 16 }}>Sign in with the invited email</Link>
+    </div>
+  );
+}
+
+function BackToSignIn() {
+  return (
+    <div style={{ textAlign: 'center', marginTop: 8 }}>
+      <Link href="/v4/login" className="sl-link" style={linkRow}>Go to sign in</Link>
     </div>
   );
 }
 
 function Shell({ title, children }) {
   return (
-    <div style={{
-      minHeight: '100vh',
-      background: 'linear-gradient(135deg, #0f172a, #1e293b, #0f172a)',
-      color: 'var(--g-text-hi)',
-      padding: 32,
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 20,
-    }}>
-      <BrandHeader />
-      <div style={{
-        maxWidth: 480,
-        width: '100%',
-        background: 'rgba(255,255,255,0.03)',
-        border: '1px solid rgba(255,255,255,0.08)',
-        borderRadius: 'var(--r-lg)',
-        padding: 28,
-      }}>
-        {title && <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 600, color: 'var(--g-text-max)', marginBottom: 16 }}>{title}</h1>}
+    <CentredPage width={480}>
+      <section className="sl-panel" style={{ padding: '26px 24px 24px' }}>
+        {title && <h1 className="sl-h" style={{ fontSize: 24, fontWeight: 500, lineHeight: 1.2, color: 'var(--g-text-max)', margin: '0 0 16px', overflowWrap: 'anywhere' }}>{title}</h1>}
         {children}
-      </div>
-    </div>
+      </section>
+    </CentredPage>
   );
 }
 
-function Message({ kind, children }) {
-  const colours = {
-    error:   { bg: 'rgba(239,68,68,0.1)',  border: 'rgba(239,68,68,0.3)',  text: '#fca5a5' },
-    warning: { bg: 'rgba(245,158,11,0.1)', border: 'rgba(245,158,11,0.3)', text: '#fde68a' },
-    info:    { bg: 'rgba(34,211,238,0.1)', border: 'rgba(34,211,238,0.25)', text: '#a5f3fc' },
-  }[kind] || { bg: 'rgba(148,163,184,0.06)', border: 'rgba(148,163,184,0.15)', text: '#cbd5e1' };
-  return (
-    <div style={{ padding: 14, background: colours.bg, border: `1px solid ${colours.border}`, borderRadius: 'var(--r-md)', fontSize: 13, color: colours.text, lineHeight: 1.5 }}>
-      {children}
-    </div>
-  );
-}
-
-const btn = { padding: '8px 16px', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500, textDecoration: 'none', display: 'inline-block' };
+const strong = { color: 'var(--g-text-max)', fontWeight: 600, overflowWrap: 'anywhere' };
+const para = { fontSize: 14, lineHeight: 1.55, margin: '0 0 16px' };
+const linkRow = { display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 14 };

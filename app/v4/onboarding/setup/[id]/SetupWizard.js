@@ -1,56 +1,27 @@
 'use client';
 
-// SetupWizard — guided one-step-at-a-time practice configuration with
-// horizontal sliding cards. This is the user's first proper experience
-// of GPDash after creating their practice, so the visual design has to
-// land: clear hierarchy, generous spacing, smooth transitions, and a
-// progress indicator that makes "where am I" obvious at a glance.
+// SetupWizard — first-time setup of a practice, one step at a time. A new
+// owner lands here straight after creating the practice, and it can be
+// opened again later from Practice settings, Details.
 //
-// Architecture:
+// How it is built:
+//   - The step being shown lives in this component. On a wide screen the
+//     steps are listed by name down the left; on a narrow one they are a
+//     row of bars. Either way any step can be opened at any time.
+//   - Each step saves as it is changed. Moving between steps never waits
+//     for a save; the top row says Saving, Saved, or names the error.
+//   - Two steps are needed (the practice details and the appointment
+//     report). Continue is held on a needed step until it is done, and
+//     says what is missing. The rest can be skipped.
+//   - Setup is marked complete by itself the moment the needed steps have
+//     data; the last step only reviews what is set and leaves for Today.
+//   - Nothing records which step someone was on: it opens at step 1 with
+//     everything already saved filled in.
 //
-//   - Step state lives in this component. Each step renders its own
-//     content; navigation is wizard-controlled.
-//   - Step transitions use a CSS keyframe animation keyed on currentStep,
-//     so the new step content remounts and slides in. No animation library.
-//   - Each step persists its data immediately as the user types/clicks
-//     (debounced auto-save). Navigation never blocks on a save.
-//   - Required steps gate the final "Complete setup" button only —
-//     forward navigation is always allowed so the user can preview
-//     what's coming. The Continue button on a required-but-incomplete
-//     step is disabled to nudge action.
-//   - Resume: there's no explicit "you're on step 3" tracking. We just
-//     start at step 0 and let the user navigate. Already-saved data is
-//     pre-filled.
-//
-// Steps:
-//
-//   0. Practice details — postcode (REQUIRED), list size, region.
-//      Postcode lookup auto-fills region from postcodes.io.
-//
-//   1. TeamNet calendar sync — URL + how-to-find-it instructions.
-//      Fully optional; can skip with one click.
-//
-//   2. EMIS appointment data — XML download + first CSV upload.
-//      CSV upload extracts clinicians; this is the gate for completing
-//      setup, since without it the dashboard has nothing to show.
-//
-//   3. Slot types — categorise routine / urgent / duty doctor slots.
-//
-//   4. Clinicians — review role for each person + generate working
-//      patterns from CSV. Opens the WorkingDaysGrid for review/edit.
-//
-//   5. Practice sites — colours per location.
-//
-//   6. Demand data — optional CSV upload to calibrate the model.
-//
-//   7. Invite your team — optional, paste comma-separated emails.
-//
-// On final completion: setup_completed_at gets set and the user is
-// redirected to /p/<slug>.
+// The steps are in STEPS below, in order.
 
 import { useState, useRef, useEffect, useCallback, useMemo, createContext, useContext } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
 import BrandHeader from '../../../_lib/BrandHeader';
 import EmisReportCard from '@/components/EmisReportCard';
@@ -58,23 +29,24 @@ import DemandUpload from '@/app/v4/practice/[id]/DemandUpload';
 import QuickSetupTable from '@/app/v4/practice/[id]/QuickSetupTable';
 import { parseHuddleCSV } from '@/lib/huddle';
 import { guessGroupFromRole, buddyDefaultsForRole, canonicaliseRole } from '@/lib/data';
+import { FIELD, FIELD_MONO, FIELD_NUM, Note, PROSE, Row, SaveState, Switch } from '@/app/v4/practice/[id]/parts';
 import { suggestSlotCategoryWithConfidence, suggestSlotCategory, suggestDuty, computeExpectedUrgentFromCsv, isCliniciansReviewed } from '@/lib/setup-suggestions';
 
 // Steps are declared up here so the progress indicator can render them
 // before the content. `optional: true` means Continue can advance even
 // without action; `required: true` means setup can't complete without it.
 const STEPS = [
-  { id: 'details',    title: 'Your practice',          subtitle: 'A few key details', required: true },
-  { id: 'emis',       title: 'Appointment data',       subtitle: 'EMIS report · build your team', required: true },
-  { id: 'slots',      title: 'Slot types',             subtitle: 'Routine, urgent, duty doctor', optional: true },
-  { id: 'capacity',   title: 'Urgent capacity',        subtitle: 'Optional · expected urgent slots', optional: true },
-  { id: 'clinicians', title: 'Your clinicians',        subtitle: 'Confirm roles + working pattern', optional: true },
-  { id: 'teamnet',    title: 'TeamNet calendar',       subtitle: 'Optional · sync absences', optional: true },
-  { id: 'sites',      title: 'Practice sites',         subtitle: 'Optional · assign colours', optional: true },
-  { id: 'demand',     title: 'Demand history',         subtitle: 'Optional · calibrate the model', optional: true },
-  { id: 'invites',    title: 'Invite your team',       subtitle: 'Optional · do later if you prefer', optional: true },
-  { id: 'publicbuddy',title: 'Buddy cover EMIS link',  subtitle: 'Optional · public URL for EMIS paste', optional: true },
-  { id: 'review',     title: 'Review & finish',         subtitle: 'Check what is set up, then finish' },
+  { id: 'details',    title: 'Your practice',            subtitle: 'Postcode and list size', required: true },
+  { id: 'emis',       title: 'Appointment data',         subtitle: 'The EMIS report that builds your team', required: true },
+  { id: 'slots',      title: 'Slot types',               subtitle: 'Which are routine, urgent and duty doctor', optional: true },
+  { id: 'capacity',   title: 'Urgent capacity',          subtitle: 'The urgent slots you expect each session', optional: true },
+  { id: 'clinicians', title: 'Your clinicians',          subtitle: 'Confirm roles and working days', optional: true },
+  { id: 'teamnet',    title: 'TeamNet calendar',         subtitle: 'Read planned leave from TeamNet', optional: true },
+  { id: 'sites',      title: 'Practice sites',           subtitle: 'A colour for each site', optional: true },
+  { id: 'demand',     title: 'Demand history',           subtitle: 'Calibrate the demand prediction', optional: true },
+  { id: 'invites',    title: 'Invite your team',         subtitle: 'Give colleagues access', optional: true },
+  { id: 'publicbuddy',title: 'Buddy cover link for EMIS', subtitle: 'A link staff can open without signing in', optional: true },
+  { id: 'review',     title: 'Review and finish',        subtitle: 'Check what is set up, then finish' },
 ];
 
 // Default colours for sites — picked from the standard practice palette
@@ -239,13 +211,13 @@ export default function SetupWizard({
       // Treat both {error} responses (Supabase) and thrown errors as
       // failures; we want a single error UI regardless of which shape.
       if (result && typeof result === 'object' && result.error) {
-        setSaveError(result.error.message || 'Save failed');
+        setSaveError(result.error.message || 'The database gave no reason.');
       } else {
         setLastSavedAt(new Date());
       }
       return result;
     } catch (e) {
-      setSaveError(e?.message || 'Save failed');
+      setSaveError(e?.message || 'The database gave no reason.');
       throw e;
     } finally {
       setSaveInFlightCount(c => c - 1);
@@ -311,8 +283,10 @@ export default function SetupWizard({
     (slotFilters.dutyDoctorSlot || []).length > 0
   );
   const sitesConfigured = (sites?.length || 0) > 0;
+  // Details count as done only with a real postcode and a list size above zero.
+  const detailsOk = /^[A-Za-z]{1,2}\d[A-Za-z\d]?\s*\d[A-Za-z]{2}$/.test(String(postcode || '').trim()) && parseInt(listSize, 10) > 0;
   const stepDone = [
-    !!postcode && !!listSize,                           // 0: details
+    detailsOk,                           // 0: details
     hasClinicians,                                      // 1: emis
     slotsConfigured,                                    // 2: slots (optional)
     expectedCapacitySet,                                // 3: urgent capacity (optional)
@@ -325,7 +299,7 @@ export default function SetupWizard({
     // 10: review — "done" once the required steps (details + emis) are in,
     // i.e. the practice is genuinely ready to finish. Mirrors canComplete,
     // computed inline because canComplete is derived further down.
-    (!!postcode && !!listSize) && hasClinicians,
+    detailsOk && hasClinicians,
   ];
 
   // ─── Live subtitle per step ──────────────────────────────────────────
@@ -342,32 +316,32 @@ export default function SetupWizard({
   const dutyCount = (slotFilters.dutyDoctorSlot || []).length;
   const liveSubtitles = [
     // 0: details
-    (postcode && listSize)
-      ? `${postcode} · ${Number(listSize).toLocaleString()} patients${region ? ` · ${region}` : ''}`
+    detailsOk
+      ? `${postcode}, ${Number(listSize).toLocaleString('en-GB')} patients${region ? `, ${region}` : ''}`
       : STEPS[0].subtitle,
     // 1: emis (count not easily available client-side — use a generic done line)
-    hasClinicians ? '✓ Team imported from CSV' : STEPS[1].subtitle,
+    hasClinicians ? 'Team built from the appointment report' : STEPS[1].subtitle,
     // 2: slots
     slotsConfigured
-      ? `${slotCount} slot type${slotCount === 1 ? '' : 's'} categorised${dutyCount > 0 ? ` · duty doctor set` : ''}`
+      ? `${slotCount} slot ${slotCount === 1 ? 'type' : 'types'} counted${dutyCount > 0 ? ', duty doctor set' : ''}`
       : STEPS[2].subtitle,
     // 3: urgent capacity
-    expectedCapacitySet ? '✓ Urgent capacity set' : STEPS[3].subtitle,
+    expectedCapacitySet ? 'Expected urgent slots set' : STEPS[3].subtitle,
     // 4: clinicians (the actual count needs a fetch the step does
     //    internally; just show "✓ Reviewed" when sorted)
-    cliniciansSorted ? '✓ Roles + patterns reviewed' : STEPS[4].subtitle,
+    cliniciansSorted ? 'Roles and working days checked' : STEPS[4].subtitle,
     // 5: teamnet
-    teamnetUrl ? '✓ Calendar URL saved' : STEPS[5].subtitle,
+    teamnetUrl ? 'Calendar address saved' : STEPS[5].subtitle,
     // 6: sites
     sitesConfigured
-      ? `${sites.length} site${sites.length === 1 ? '' : 's'} configured`
+      ? `${sites.length} ${sites.length === 1 ? 'site' : 'sites'} set up`
       : STEPS[6].subtitle,
     // 7: demand
-    hasDemandData ? '✓ Demand model calibrated' : STEPS[7].subtitle,
+    hasDemandData ? 'Demand history uploaded' : STEPS[7].subtitle,
     // 8: invites
-    hasInvites ? '✓ Team invited' : STEPS[8].subtitle,
+    hasInvites ? 'Invites sent' : STEPS[8].subtitle,
     // 9: public buddy URL — surfaces the practice's choice
-    buddyCoverPublic ? '✓ Public URL enabled' : STEPS[9].subtitle,
+    buddyCoverPublic ? 'Viewable without signing in' : STEPS[9].subtitle,
     // 10: review
     STEPS[10].subtitle,
   ];
@@ -396,7 +370,7 @@ export default function SetupWizard({
       if (cancelled) return;
       setAutoMarkInFlight(false);
       if (error) {
-        setGlobalError(error.message || 'Could not mark setup complete — your changes are saved, but the dashboard may still redirect you back here. Try again or refresh.');
+        setGlobalError(`Setup could not be marked complete, so the dashboard may send you back here. Your changes are saved. Reload the page to try again. ${error.message || ''}`.trim());
         return;
       }
       setAutoMarkedAt(new Date());
@@ -424,471 +398,329 @@ export default function SetupWizard({
     setAnimKey(k => k + 1);
   }, []);
 
+  // Moving between steps puts the keyboard and screen reader at the new
+  // step's heading instead of leaving them on the button just pressed.
+  const firstStepShown = useRef(true);
+  useEffect(() => {
+    if (firstStepShown.current) { firstStepShown.current = false; return; }
+    document.getElementById('wz-step-title')?.focus();
+  }, [animKey]);
+
   // ─── Render ──────────────────────────────────────────────────────────
+  const step = STEPS[currentStep];
+  const isLast = currentStep === STEPS.length - 1;
+  const blocked = !!step.required && !stepDone[currentStep];
+  const stateOf = (i) => (stepDone[i] ? 'done' : STEPS[i].required ? 'todo' : i === STEPS.length - 1 ? 'last' : 'optional');
+  const stateWord = { done: 'done', todo: 'needed', optional: 'optional', last: '' };
+
   return (
     <SaveContext.Provider value={saveCtxValue}>
-    <div style={pageStyle}>
-      {/* Subtle radial highlight behind the card to lift it off the
-          gradient background. Using a fixed-position pseudo via a div
-          rather than ::before so it doesn't capture clicks. */}
-      <div style={glowStyle} aria-hidden />
+    <main className="sl-page" style={{ minHeight: '100vh', background: 'var(--app-bg)', padding: '20px 16px 48px', boxSizing: 'border-box' }}>
+      <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
 
-      {/* ─── Welcome overlay ──────────────────────────────────────────
-          Shown for fresh practices only (no postcode, no list size,
-          no clinicians yet). Sets expectations before the user hits
-          the form. Single "Let's go" button dismisses it. */}
-      {showWelcome && (
-        <div style={{
-          position: 'fixed', inset: 0, zIndex: 900,
-          background: 'radial-gradient(ellipse at center, rgba(8,145,178,0.16) 0%, rgba(8,12,22,0.97) 70%)',
-          backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          padding: '24px',
-          animation: 'wizardCelebrateFade 0.4s ease-out',
-          overflowY: 'auto',
-        }}>
-          <div style={{
-            maxWidth: 560,
-            background: 'rgba(15,23,42,0.85)',
-            border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: 'var(--r-lg)',
-            padding: '36px 40px',
-            backdropFilter: 'blur(8px)',
-            boxShadow: '0 30px 80px -20px rgba(0,0,0,0.6)',
-            animation: 'wizardCelebratePop 0.5s cubic-bezier(0.34, 1.4, 0.6, 1)',
-          }}>
-            <div style={{
-              fontSize: 11, color: '#0891b2', letterSpacing: 2,
-              textTransform: 'uppercase', fontWeight: 600, marginBottom: 14,
-            }}>
-              Welcome to GPDash
-            </div>
-            <h1 style={{
-              fontFamily: "var(--font-heading)",
-              fontSize: 30, fontWeight: 600, color: 'var(--g-text-max)',
-              lineHeight: 1.2, marginBottom: 14,
-            }}>
-              Let's set up <strong className="text-cyan-300">{practice.name || 'your practice'}</strong>
-            </h1>
-            <p className="text-body text-slate-300 leading-body mb-5">
-              Eight short steps, about ten minutes. You can leave at any time —
-              everything saves as you go. Required steps unlock the dashboard;
-              optional steps add forecasting, team invites, and richer detail you
-              can also configure later.
-            </p>
-            <div style={{
-              display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 24,
-              padding: '14px 16px',
-              background: 'rgba(255,255,255,0.02)',
-              border: '1px solid rgba(255,255,255,0.06)',
-              borderRadius: 'var(--r-md)',
-            }}>
-              <div>
-                <div style={{ fontSize:11, color: 'var(--c-amber-2)', letterSpacing: 1, fontWeight: 600, marginBottom: 4 }}>
-                  REQUIRED
+        {/* Top row: the brand, where you are, and whether it is saved */}
+        <header className="sl-r" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px 16px' }}>
+          <BrandHeader />
+          <div className="sl-r" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <GlobalSaveIndicator inFlight={saveInFlightCount > 0} lastSavedAt={lastSavedAt} error={saveError} />
+            {canComplete && (
+              <button type="button" className="sl-btn" onClick={goToDashboard} disabled={navigating}>
+                {navigating ? 'Opening…' : 'Leave setup'}
+              </button>
+            )}
+          </div>
+        </header>
+
+        {showWelcome ? (
+          /* First visit to a new practice: what setup involves, before step 1 */
+          <section className="sl-panel" style={{ maxWidth: 720, width: '100%', margin: '24px auto 0' }}>
+            <div style={{ padding: '24px 24px 22px' }}>
+              <div className="sl-k" style={{ marginBottom: 8 }}>Welcome to GPDash</div>
+              <h1 className="sl-h" style={{ fontSize: 26, fontWeight: 500, color: 'var(--g-text-max)', lineHeight: 1.2, margin: '0 0 10px', overflowWrap: 'anywhere' }}>
+                Set up {practice.name || 'your practice'}
+              </h1>
+              <p style={{ ...PROSE, marginBottom: 16 }}>
+                {STEPS.length} short steps, about ten minutes. Two are needed before the dashboard opens; the rest add detail
+                and can be done later from Practice settings. Everything saves as you go, so you can leave and come back.
+              </p>
+              <div className="sl-grid sl-stack-md" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', marginBottom: 20 }}>
+                <div className="sl-in" style={{ padding: '12px 16px' }}>
+                  <div className="sl-k" style={{ marginBottom: 6 }}>Needed</div>
+                  <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.7 }}>
+                    {STEPS.filter((s) => s.required).map((s) => <li key={s.id}>{s.title}</li>)}
+                  </ul>
                 </div>
-                <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: 'var(--g-text-soft)', lineHeight: 1.7 }}>
-                  <li>Practice details</li>
-                  <li>EMIS appointment CSV</li>
-                </ul>
+                <div className="sl-in" style={{ padding: '12px 16px' }}>
+                  <div className="sl-k" style={{ marginBottom: 6 }}>Optional</div>
+                  <ul className="sl-d" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.7 }}>
+                    {STEPS.filter((s) => s.optional).map((s) => <li key={s.id}>{s.title}</li>)}
+                  </ul>
+                </div>
               </div>
-              <div>
-                <div style={{ fontSize:11, color: 'var(--meta)', letterSpacing: 1, fontWeight: 600, marginBottom: 4 }}>
-                  OPTIONAL (DO LATER IF YOU PREFER)
-                </div>
-                <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: 'var(--g-text-mid)', lineHeight: 1.7 }}>
-                  <li>TeamNet sync · slot types · clinicians</li>
-                  <li>Sites · demand history · team invites</li>
-                </ul>
+              <div className="flex justify-end">
+                <button type="button" className="sl-btn sl-btn-primary" autoFocus onClick={() => setShowWelcome(false)}>Start setup</button>
               </div>
             </div>
-            <div className="flex gap-2.5 justify-end">
-              <button
-                onClick={() => setShowWelcome(false)}
-                style={{
-                  ...btnPrimary,
-                  padding: '12px 24px',
-                  fontSize: 14,
-                  background: '#0891b2',
-                }}
-              >
-                Let's go →
-              </button>
+          </section>
+        ) : (
+          <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: '248px minmax(0, 1fr)', alignItems: 'start' }}>
+
+            {/* Progress on a wide screen: every step by name */}
+            <nav aria-label="Setup steps" className="sl-panel hidden lg:block" style={{ padding: '10px 8px' }}>
+              <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column' }}>
+                {STEPS.map((s, i) => {
+                  const on = i === currentStep;
+                  const st = stateOf(i);
+                  return (
+                    <li key={s.id}>
+                      <button type="button" onClick={() => goToStep(i)} aria-current={on ? 'step' : undefined} className={on ? '' : 'wz-item'}
+                        style={{ width: '100%', minHeight: 44, display: 'flex', alignItems: 'center', gap: 10, padding: '6px 10px', borderRadius: 9, border: 0, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', fontSize: 14, lineHeight: 1.3,
+                          background: on ? 'var(--sl-mute-soft)' : 'transparent', boxShadow: on ? 'inset 3px 0 0 var(--accent-2)' : 'none',
+                          color: on ? 'var(--g-text-max)' : 'var(--g-text-soft)', fontWeight: on ? 500 : 400 }}>
+                        <StepMark n={i + 1} state={st} />
+                        <span style={{ flex: 1, minWidth: 0 }}>{s.title}</span>
+                        {st === 'todo' && <span className="sl-chip sl-chip-tight" style={{ fontSize: 12 }}>Needed</span>}
+                        <span className="sr-only">{st === 'done' ? ', done' : st === 'optional' ? ', optional' : ''}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </nav>
+
+            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {/* Progress on a narrow screen: one bar per step */}
+              <nav aria-label="Setup steps" className="sl-panel flex lg:hidden" style={{ padding: '4px 12px', alignItems: 'center', gap: 12 }}>
+                <span className="sl-d" style={{ flex: 'none', fontSize: 13 }}>Step {currentStep + 1} of {STEPS.length}</span>
+                <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', gap: 3, flex: 1, minWidth: 0 }}>
+                  {STEPS.map((s, i) => {
+                    const st = stateOf(i);
+                    return (
+                      <li key={s.id} style={{ flex: 1, minWidth: 0 }}>
+                        <button type="button" onClick={() => goToStep(i)} aria-current={i === currentStep ? 'step' : undefined}
+                          aria-label={`Step ${i + 1}: ${s.title}${stateWord[st] ? `, ${stateWord[st]}` : ''}`}
+                          style={{ width: '100%', minHeight: 44, padding: 0, border: 0, background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                          <span style={{ display: 'block', width: '100%', height: i === currentStep ? 10 : 6, borderRadius: 5,
+                            background: st === 'done' ? 'var(--sl-ok)' : st === 'todo' ? 'var(--sl-tight)' : 'var(--sl-track)',
+                            boxShadow: i === currentStep ? '0 0 0 2px var(--accent-2)' : 'none' }} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </nav>
+
+              {/* The step itself */}
+              <section key={animKey} className="sl-panel wz-step" aria-labelledby="wz-step-title">
+                <div className="sl-head">
+                  <span style={{ lineHeight: 1.35, minWidth: 0, flex: '1 1 260px' }}>
+                    <span className="sl-k" style={{ display: 'block', marginBottom: 2 }}>Step {currentStep + 1} of {STEPS.length}</span>
+                    <h1 id="wz-step-title" className="sl-h" tabIndex={-1} style={{ fontSize: 22, fontWeight: 500, color: 'var(--g-text-max)', margin: 0, lineHeight: 1.25 }}>{step.title}</h1>
+                    <span className="sl-d" style={{ display: 'block' }}>{liveSubtitles[currentStep] || step.subtitle}</span>
+                  </span>
+                  {stepDone[currentStep] && !isLast
+                    ? <span className="sl-chip sl-chip-ok">Done</span>
+                    : step.required ? <span className="sl-chip sl-chip-tight">Needed to finish</span>
+                      : step.optional ? <span className="sl-chip sl-chip-mute">Optional</span> : null}
+                </div>
+
+                <div style={{ padding: '16px 20px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  {currentStep === 0 && (
+                    <DetailsStep
+                      practiceId={practice.id}
+                      practiceOdsCode={practice.ods_code}
+                      postcode={postcode}
+                      setPostcode={setPostcode}
+                      listSize={listSize}
+                      setListSize={setListSize}
+                      region={region}
+                      setRegion={setRegion}
+                    />
+                  )}
+                  {currentStep === 1 && (
+                    <EmisStep
+                      practiceId={practice.id}
+                      hasClinicians={hasClinicians}
+                      setHasClinicians={setHasClinicians}
+                      setClinicianCountAdded={setClinicianCountAdded}
+                      clinicianCountAdded={clinicianCountAdded}
+                      setParsedCsv={setParsedCsv}
+                    />
+                  )}
+                  {currentStep === 2 && (
+                    <SlotTypesStep
+                      practiceId={practice.id}
+                      parsedCsv={parsedCsv}
+                      slotFilters={slotFilters}
+                      setSlotFilters={setSlotFilters}
+                    />
+                  )}
+                  {currentStep === 3 && (
+                    <CapacityStep
+                      practiceId={practice.id}
+                      parsedCsv={parsedCsv}
+                      slotFilters={slotFilters}
+                      onSetChange={setExpectedCapacitySet}
+                    />
+                  )}
+                  {currentStep === 4 && (
+                    <ClinicianRolesStep
+                      practiceId={practice.id}
+                      onSortedChange={setCliniciansSorted}
+                    />
+                  )}
+                  {currentStep === 5 && (
+                    <TeamNetStep
+                      practiceId={practice.id}
+                      teamnetUrl={teamnetUrl}
+                      setTeamnetUrl={setTeamnetUrl}
+                    />
+                  )}
+                  {currentStep === 6 && (
+                    <SitesStep
+                      practiceId={practice.id}
+                      parsedCsv={parsedCsv}
+                      sites={sites}
+                      setSites={setSites}
+                    />
+                  )}
+                  {currentStep === 7 && (
+                    <DemandStep
+                      practiceId={practice.id}
+                      hasDemandData={hasDemandData}
+                      setHasDemandData={setHasDemandData}
+                    />
+                  )}
+                  {currentStep === 8 && (
+                    <InvitesStep
+                      practiceId={practice.id}
+                      hasInvites={hasInvites}
+                      setHasInvites={setHasInvites}
+                      setDirty={setDirty}
+                    />
+                  )}
+                  {currentStep === 9 && (
+                    <PublicBuddyStep
+                      practiceId={practice.id}
+                      practiceSlug={practice.slug}
+                      buddyCoverPublic={buddyCoverPublic}
+                      setBuddyCoverPublic={setBuddyCoverPublic}
+                    />
+                  )}
+                  {currentStep === 10 && (
+                    <ReviewStep
+                      steps={STEPS}
+                      stepDone={stepDone}
+                      canComplete={canComplete}
+                      requiredIncomplete={requiredIncomplete}
+                      goToStep={goToStep}
+                    />
+                  )}
+
+                  {globalError && <Note tone="short">{globalError}</Note>}
+                </div>
+
+                {/* Back and next */}
+                <div className="sl-r" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px 12px', padding: '12px 20px', borderTop: '1px solid var(--sl-line)' }}>
+                  <button type="button" className="sl-btn" onClick={goBack} disabled={currentStep === 0}>Back</button>
+                  <div className="sl-r" style={{ flexWrap: 'wrap', gap: 10, justifyContent: 'flex-end', flex: '1 1 200px' }}>
+                    {blocked && !isLast && (
+                      <span id="wz-blocked" className="sl-d" style={{ fontSize: 13 }}>{NEEDS[step.id] || 'Finish this step to continue.'}</span>
+                    )}
+                    {!isLast ? (
+                      <>
+                        {step.optional && !stepDone[currentStep] && (
+                          <button type="button" className="sl-btn" onClick={goNext}>Skip for now</button>
+                        )}
+                        <button type="button" className="sl-btn sl-btn-primary" onClick={goNext} disabled={blocked} aria-describedby={blocked ? 'wz-blocked' : undefined}>
+                          Continue
+                        </button>
+                      </>
+                    ) : (
+                      // The last step. Setup is marked complete by itself the
+                      // moment the needed steps have data; this only leaves.
+                      <button type="button" className="sl-btn sl-btn-primary" onClick={goToDashboard} disabled={!canComplete || navigating}>
+                        {navigating ? 'Opening…' : 'Finish and open Today'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <p className="sl-d" style={{ margin: 0, fontSize: 13, textAlign: 'center' }}>
+                {canComplete
+                  ? 'The needed steps are done, so you can leave setup at any point. Changes save as you make them.'
+                  : 'Changes save as you make them. You can leave and come back at any time.'}
+              </p>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Top strip: brand left, step counter + save indicator right */}
-      <div style={topStripStyle}>
-        <BrandHeader />
-        <div className="flex items-center gap-3.5">
-          <GlobalSaveIndicator
-            inFlight={saveInFlightCount > 0}
-            lastSavedAt={lastSavedAt}
-            error={saveError}
-          />
-          <div style={{ fontSize: 12, color: 'var(--meta)', letterSpacing: 1, textTransform: 'uppercase' }}>
-            Step {currentStep + 1} of {STEPS.length}
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* Progress indicator: connected dots */}
-      <ProgressDots
-        steps={STEPS}
-        currentStep={currentStep}
-        stepDone={stepDone}
-        onStepClick={goToStep}
-      />
-
-      {/* "Setup is saved — leave anytime" banner.
-          Once setup_completed_at has been auto-marked (canComplete
-          first became true), the user can leave to the dashboard
-          without losing anything. The "Go to dashboard" button only
-          appears on the final step, so without this hint the user
-          might think they need to finish every step. Banner appears
-          on every step except the final one (which has the dashboard
-          button right there). */}
-      {canComplete && currentStep < STEPS.length - 1 && (
-        <div style={{
-          maxWidth: 860, margin: '0 auto 16px',
-          padding: '10px 16px',
-          background: 'rgba(16,185,129,0.08)',
-          border: '1px solid rgba(16,185,129,0.25)',
-          borderRadius: 'var(--r-md)',
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          gap: 12, flexWrap: 'wrap',
-        }}>
-          <div style={{ fontSize: 13, color: '#a7f3d0', lineHeight: 1.4 }}>
-            <strong className="text-emerald-300">✓ Setup saved.</strong> You can leave
-            to the dashboard anytime — the optional steps below are nice-to-haves
-            you can come back to later.
-          </div>
-          <button
-            onClick={goToDashboard}
-            disabled={navigating}
-            style={{
-              padding: '7px 14px',
-              borderRadius: 'var(--r-sm)',
-              background: 'rgba(16,185,129,0.2)',
-              border: '1px solid rgba(16,185,129,0.4)',
-              color: 'var(--c-mint)',
-              fontSize: 12, fontWeight: 600,
-              cursor: navigating ? 'wait' : 'pointer',
-              fontFamily: 'inherit',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {navigating ? 'Loading…' : 'Go to dashboard →'}
-          </button>
-        </div>
-      )}
-
-      {/* Step card with animation. Top border is colour-coded:
-            green  → step has data, complete
-            amber  → step is REQUIRED but not yet complete (action needed)
-            none   → step is optional and not yet complete (no pressure)
-          Gives an at-a-glance read of where attention is needed,
-          reinforcing the progress dots above. */}
-      <div style={cardWrapperStyle}>
-        <div key={animKey} style={cardAnimWrapperStyle}>
-          <div style={{
-            ...cardStyle,
-            borderTopWidth: 4,
-            borderTopStyle: 'solid',
-            borderTopColor:
-              stepDone[currentStep] ? '#10b981' :
-              STEPS[currentStep].required ? '#f59e0b' :
-              'rgba(255,255,255,0.08)',
-          }}>
-            <StepHeader step={STEPS[currentStep]} index={currentStep} done={stepDone[currentStep]} liveSubtitle={liveSubtitles[currentStep]} />
-            <div className="mt-7">
-              {currentStep === 0 && (
-                <DetailsStep
-                  practiceId={practice.id}
-                  practiceOdsCode={practice.ods_code}
-                  postcode={postcode}
-                  setPostcode={setPostcode}
-                  listSize={listSize}
-                  setListSize={setListSize}
-                  region={region}
-                  setRegion={setRegion}
-                />
-              )}
-              {currentStep === 1 && (
-                <EmisStep
-                  practiceId={practice.id}
-                  hasClinicians={hasClinicians}
-                  setHasClinicians={setHasClinicians}
-                  setClinicianCountAdded={setClinicianCountAdded}
-                  clinicianCountAdded={clinicianCountAdded}
-                  setParsedCsv={setParsedCsv}
-                />
-              )}
-              {currentStep === 2 && (
-                <SlotTypesStep
-                  practiceId={practice.id}
-                  parsedCsv={parsedCsv}
-                  slotFilters={slotFilters}
-                  setSlotFilters={setSlotFilters}
-                />
-              )}
-              {currentStep === 3 && (
-                <CapacityStep
-                  practiceId={practice.id}
-                  parsedCsv={parsedCsv}
-                  slotFilters={slotFilters}
-                  onSetChange={setExpectedCapacitySet}
-                  onContinue={goNext}
-                />
-              )}
-              {currentStep === 4 && (
-                <ClinicianRolesStep
-                  practiceId={practice.id}
-                  onSortedChange={setCliniciansSorted}
-                />
-              )}
-              {currentStep === 5 && (
-                <TeamNetStep
-                  practiceId={practice.id}
-                  teamnetUrl={teamnetUrl}
-                  setTeamnetUrl={setTeamnetUrl}
-                />
-              )}
-              {currentStep === 6 && (
-                <SitesStep
-                  practiceId={practice.id}
-                  parsedCsv={parsedCsv}
-                  sites={sites}
-                  setSites={setSites}
-                />
-              )}
-              {currentStep === 7 && (
-                <DemandStep
-                  practiceId={practice.id}
-                  practiceSlug={practice.slug}
-                  hasDemandData={hasDemandData}
-                  setHasDemandData={setHasDemandData}
-                  onContinue={goNext}
-                />
-              )}
-              {currentStep === 8 && (
-                <InvitesStep
-                  practiceId={practice.id}
-                  hasInvites={hasInvites}
-                  setHasInvites={setHasInvites}
-                  setDirty={setDirty}
-                />
-              )}
-              {currentStep === 9 && (
-                <PublicBuddyStep
-                  practiceId={practice.id}
-                  practiceSlug={practice.slug}
-                  buddyCoverPublic={buddyCoverPublic}
-                  setBuddyCoverPublic={setBuddyCoverPublic}
-                />
-              )}
-              {currentStep === 10 && (
-                <ReviewStep
-                  steps={STEPS}
-                  stepDone={stepDone}
-                  canComplete={canComplete}
-                  requiredIncomplete={requiredIncomplete}
-                  goToStep={goToStep}
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Footer navigation */}
-      <div style={footerStyle}>
-        <button
-          onClick={goBack}
-          disabled={currentStep === 0}
-          style={{ ...btnSubtle, opacity: currentStep === 0 ? 0.3 : 1, cursor: currentStep === 0 ? 'default' : 'pointer' }}
-        >
-          ← Back
-        </button>
-
-        <div className="flex gap-2.5 items-center">
-          {currentStep < STEPS.length - 1 ? (
-            <>
-              {STEPS[currentStep].optional && !stepDone[currentStep] && (
-                <button onClick={goNext} style={btnGhost}>Skip for now</button>
-              )}
-              <button
-                onClick={goNext}
-                disabled={STEPS[currentStep].required && !stepDone[currentStep]}
-                style={{
-                  ...btnPrimary,
-                  opacity: (STEPS[currentStep].required && !stepDone[currentStep]) ? 0.4 : 1,
-                  cursor: (STEPS[currentStep].required && !stepDone[currentStep]) ? 'not-allowed' : 'pointer',
-                }}
-                title={STEPS[currentStep].required && !stepDone[currentStep] ? 'Complete this step before continuing' : ''}
-              >
-                Continue →
-              </button>
-            </>
-          ) : (
-            // Last step. The "complete" state is automatic — setup_completed_at
-            // gets written the moment all required steps have data (see the
-            // useEffect that watches canComplete). This button is purely
-            // navigation: take the user to their dashboard once they're done
-            // exploring optional steps.
-            <button
-              onClick={goToDashboard}
-              disabled={!canComplete || navigating}
-              style={{
-                ...btnPrimary,
-                background: canComplete ? '#10b981' : '#0891b2',
-                opacity: canComplete ? 1 : 0.4,
-                cursor: canComplete && !navigating ? 'pointer' : 'not-allowed',
-                paddingLeft: 22, paddingRight: 22,
-              }}
-            >
-              {navigating ? 'Loading…' : (canComplete ? '✓ Go to dashboard' : 'Complete required steps first')}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* When the system has auto-marked setup complete, give the user
-          a clear acknowledgement they can act on regardless of which
-          step they're currently looking at. The dashboard is now
-          accessible — they don't have to march to the final step. */}
-      {autoMarkedAt && currentStep < STEPS.length - 1 && (
-        <div style={{
-          maxWidth: 720, margin: '14px auto 0',
-          padding: '10px 16px',
-          background: 'rgba(16,185,129,0.1)',
-          border: '1px solid rgba(16,185,129,0.3)',
-          borderRadius: 'var(--r-md)',
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
-          fontSize: 13,
-        }}>
-          <span className="text-emerald-300">
-            ✓ All set — you can head to your dashboard whenever you're ready.
-          </span>
-          <button
-            onClick={goToDashboard}
-            disabled={navigating}
-            style={{ ...btnPrimary, background: '#10b981', padding: '6px 14px', fontSize: 12 }}
-          >
-            {navigating ? 'Loading…' : 'Go to dashboard'}
-          </button>
-        </div>
-      )}
-
-      {/* Surface what's still required when the user is on the last step */}
-      {currentStep === STEPS.length - 1 && !canComplete && (
-        <div style={{ maxWidth: 720, margin: '12px auto 0', textAlign: 'center', fontSize: 12, color: 'var(--c-amber-2)' }}>
-          Still to do:{' '}
-          {requiredIncomplete.map((s, i) => (
-            <span key={s.id}>
-              {i > 0 && ', '}
-              <button
-                onClick={() => goToStep(STEPS.findIndex(x => x.id === s.id))}
-                style={{ background: 'transparent', border: 'none', color: 'var(--c-amber-2)', cursor: 'pointer', textDecoration: 'underline', padding: 0, font: 'inherit' }}
-              >
-                {s.title}
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {globalError && (
-        <div style={{ maxWidth: 720, margin: '12px auto 0', padding: '10px 14px', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 'var(--r-sm)', color: 'var(--c-red)', fontSize: 13, textAlign: 'center' }}>
-          {globalError}
-        </div>
-      )}
-
-      <div style={{ maxWidth: 720, margin: '32px auto 0', textAlign: 'center', fontSize: 11, color: 'var(--meta)' }}>
-        Your changes save automatically. You can leave and come back any time.
-      </div>
-
-      {/* ─── Completion celebration overlay ─────────────────────────
-          Fires when goToDashboard is clicked. Sits above everything
-          and fades in over the page. The checkmark pops in, then the
-          message lifts up, then we navigate. ~1.8s total to feel
-          deliberate without being slow. */}
+      {/* The moment between finishing and Today opening */}
       {celebrating && (
-        <div style={{
-          position: 'fixed', inset: 0, zIndex: 1000,
-          background: 'radial-gradient(ellipse at center, rgba(16,185,129,0.18) 0%, rgba(8,12,22,0.97) 60%)',
-          backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)',
-          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-          animation: 'wizardCelebrateFade 0.35s ease-out',
-        }}>
-          <div style={{
-            width: 96, height: 96, borderRadius: '50%',
-            background: '#10b981',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            marginBottom: 24,
-            boxShadow: '0 0 0 8px rgba(16,185,129,0.15), 0 12px 40px -8px rgba(16,185,129,0.5)',
-            animation: 'wizardCelebratePop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1)',
-          }}>
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="4 12 10 18 20 6" />
-            </svg>
-          </div>
-          <div style={{
-            fontSize: 32, fontWeight: 600, color: 'var(--g-text-max)',
-            fontFamily: "var(--font-heading)", marginBottom: 8,
-            animation: 'wizardCelebrateLift 0.5s ease-out 0.25s both',
-            textAlign: 'center', padding: '0 24px',
-          }}>
-            You're all set up!
-          </div>
-          <div style={{
-            fontSize: 14, color: 'var(--g-text-mid)',
-            animation: 'wizardCelebrateLift 0.5s ease-out 0.4s both',
-            textAlign: 'center', padding: '0 24px',
-          }}>
-            Taking you to your dashboard…
-          </div>
+        <div role="status" className="wz-done" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'var(--app-bg)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24, textAlign: 'center' }}>
+          <span style={{ width: 72, height: 72, borderRadius: '50%', background: 'var(--sl-ok-soft)', color: 'var(--sl-ok-fg)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 8 }}>
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 12l6 6L20 6" /></svg>
+          </span>
+          <div className="sl-h" style={{ fontSize: 26, fontWeight: 500, color: 'var(--g-text-max)' }}>Setup is complete</div>
+          <div className="sl-d">Opening Today…</div>
         </div>
       )}
 
-      <style jsx global>{`
-        @keyframes wizardSlideIn {
-          from { transform: translateX(28px); opacity: 0; }
-          to   { transform: translateX(0);    opacity: 1; }
-        }
-        @keyframes wizardPulse {
-          0%, 100% { box-shadow: 0 0 0 0 rgba(8,145,178,0.5); }
-          50%      { box-shadow: 0 0 0 8px rgba(8,145,178,0); }
-        }
-        @keyframes wizardCelebrateFade {
-          from { opacity: 0; }
-          to   { opacity: 1; }
-        }
-        @keyframes wizardCelebratePop {
-          0%   { transform: scale(0.5); opacity: 0; }
-          60%  { transform: scale(1.1); opacity: 1; }
-          100% { transform: scale(1);   opacity: 1; }
-        }
-        @keyframes wizardCelebrateLift {
-          from { transform: translateY(12px); opacity: 0; }
-          to   { transform: translateY(0);    opacity: 1; }
-        }
+      <style>{`
+        .wz-item:hover { background: var(--sl-mute-soft) !important; color: var(--g-text-hi) !important; }
+        @keyframes wzIn { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+        @keyframes wzFade { from { opacity: 0; } to { opacity: 1; } }
+        .wz-step { animation: wzIn 220ms ease-out; }
+        .wz-done { animation: wzFade 250ms ease-out; }
+        @media (prefers-reduced-motion: reduce) { .wz-step, .wz-done { animation: none; } }
       `}</style>
-    </div>
+    </main>
     </SaveContext.Provider>
   );
 }
 
-// Global save indicator that lives in the top strip. Three visual
-// states driven by props from the wizard's shared save tracker:
-//   - inFlight: at least one save promise pending → "Saving…" with
-//     a small pulsing dot
-//   - error: most recent save errored → red "Save error" with the
-//     specific message in a title tooltip
-//   - lastSavedAt within last 4s: brief "✓ Saved" confirmation
-//   - otherwise: nothing (no chatter when there's nothing to report)
+// What a needed step is still waiting for, said beside its Continue button.
+const NEEDS = {
+  details: 'Add a postcode and a list size to continue.',
+  emis: 'Upload the appointment report to continue.',
+};
+
+// The number of a step in the list, or a tick once it is done.
+function StepMark({ n, state }) {
+  const done = state === 'done';
+  return (
+    <span aria-hidden="true" style={{ flex: 'none', width: 24, height: 24, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600,
+      background: done ? 'var(--sl-ok-soft)' : 'transparent', color: done ? 'var(--sl-ok-fg)' : 'var(--g-text-mid)', border: done ? '1px solid transparent' : '1px solid var(--sl-btn-bd)' }}>
+      {done ? <Tick size={12} /> : n}
+    </span>
+  );
+}
+
+function Tick({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 12l6 6L20 6" /></svg>
+  );
+}
+
+// A disclosure: a button that opens the help beneath it.
+function Disclosure({ title, open, onClick, id, children }) {
+  return (
+    <div>
+      <button type="button" className="sl-link" onClick={onClick} aria-expanded={open} aria-controls={id}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 44, fontSize: 14 }}>
+        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none', transform: open ? 'rotate(90deg)' : undefined }}><path d="M9 18l6-6-6-6" /></svg>
+        {title}
+      </button>
+      {open && <div id={id} className="sl-in" style={{ marginTop: 4, padding: '12px 16px', lineHeight: 1.55 }}>{children}</div>}
+    </div>
+  );
+}
+const STEP_LIST = { margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, listStyle: 'decimal' };
+
+// Saving state in the top row, fed by every step's saves: saving, the
+// error by name if the last save failed, or "Saved" for a few seconds.
 function GlobalSaveIndicator({ inFlight, lastSavedAt, error }) {
   const [showRecent, setShowRecent] = useState(false);
   useEffect(() => {
@@ -898,236 +730,15 @@ function GlobalSaveIndicator({ inFlight, lastSavedAt, error }) {
     return () => clearTimeout(t);
   }, [lastSavedAt]);
 
-  // Don't show "✓ Saved" while a new save is in flight — the saving
-  // indicator wins; otherwise the UI flickers between Saved/Saving on
-  // rapid edits.
+  // While a new save is in flight "Saving" wins, so quick edits do not
+  // flicker between the two.
   const showSaved = showRecent && !inFlight && !error;
-
   if (!inFlight && !showSaved && !error) return null;
-
-  let bg, border, color, text;
-  if (inFlight) {
-    bg = 'rgba(8,145,178,0.12)';
-    border = 'rgba(8,145,178,0.35)';
-    color = 'var(--c-cyan)';
-    text = 'Saving…';
-  } else if (error) {
-    bg = 'rgba(239,68,68,0.10)';
-    border = 'rgba(239,68,68,0.35)';
-    color = 'var(--c-red)';
-    text = 'Save error';
-  } else {
-    bg = 'rgba(16,185,129,0.10)';
-    border = 'rgba(16,185,129,0.35)';
-    color = 'var(--c-mint)';
-    text = '✓ Saved';
+  if (error && !inFlight) {
+    return <span role="alert" className="sl-chip sl-chip-short" style={{ whiteSpace: 'normal' }}>Not saved. {error}</span>;
   }
-
   return (
-    <div
-      title={error || (inFlight ? 'A save is in progress' : 'All changes saved')}
-      style={{
-        display: 'inline-flex', alignItems: 'center', gap: 6,
-        padding: '4px 10px',
-        background: bg,
-        border: `1px solid ${border}`,
-        borderRadius: 'var(--r-pill)',
-        fontSize: 11,
-        fontWeight: 600,
-        color,
-        letterSpacing: 0.3,
-        transition: 'all 0.15s',
-      }}
-    >
-      {inFlight && (
-        <span style={{
-          width: 6, height: 6, borderRadius: '50%',
-          background: color,
-          animation: 'wizardPulse 1.4s infinite',
-        }} />
-      )}
-      {text}
-    </div>
-  );
-}
-
-// ─── Top-level styles ──────────────────────────────────────────────────
-const pageStyle = {
-  minHeight: '100vh',
-  background: 'linear-gradient(135deg, #0f172a, #1e293b, #0f172a)',
-  color: 'var(--g-text-hi)',
-  padding: '32px 24px 64px',
-  fontFamily: 'inherit',
-  position: 'relative',
-  overflow: 'hidden',
-};
-const glowStyle = {
-  position: 'absolute',
-  top: '20%', left: '50%',
-  width: 1000, height: 600,
-  transform: 'translate(-50%, -50%)',
-  background: 'radial-gradient(circle, rgba(8,145,178,0.08) 0%, transparent 60%)',
-  pointerEvents: 'none',
-};
-const topStripStyle = {
-  maxWidth: 900, margin: '0 auto 40px',
-  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-  position: 'relative', zIndex: 1,
-};
-const cardWrapperStyle = {
-  maxWidth: 860, margin: '0 auto',
-  position: 'relative', zIndex: 1,
-};
-const cardAnimWrapperStyle = {
-  animation: 'wizardSlideIn 320ms cubic-bezier(0.2, 0.8, 0.2, 1)',
-};
-const cardStyle = {
-  background: 'rgba(15,23,42,0.7)',
-  border: '1px solid rgba(255,255,255,0.08)',
-  borderRadius: 'var(--r-lg)',
-  padding: '36px 40px',
-  boxShadow: '0 30px 80px -20px rgba(0,0,0,0.5)',
-  backdropFilter: 'blur(8px)',
-};
-const footerStyle = {
-  maxWidth: 860, margin: '24px auto 0',
-  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-  position: 'relative', zIndex: 1,
-};
-const btnPrimary = { padding: '11px 20px', background: '#0891b2', color: 'white', border: 'none', borderRadius: 'var(--r-md)', fontSize: 14, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', transition: 'background 0.15s' };
-const btnSubtle = { padding: '11px 16px', background: 'rgba(255,255,255,0.05)', color: 'var(--g-text-soft)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500, fontFamily: 'inherit' };
-const btnGhost = { padding: '11px 16px', background: 'transparent', color: 'var(--g-text-mid)', border: 'none', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' };
-
-// Step icons — one SVG per step id. Replaces the bare step number on
-// the progress dots so the 8 dots are visually distinguishable at a
-// glance. Lucide-style strokes for visual consistency with the rest
-// of the app's icon usage. Each is sized to fit the 32×32 dot button.
-function StepIcon({ stepId }) {
-  const props = { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' };
-  switch (stepId) {
-    case 'details':    // building / home
-      return <svg {...props}><path d="M3 21h18" /><path d="M5 21V7l7-4 7 4v14" /><path d="M9 9h1" /><path d="M14 9h1" /><path d="M9 13h1" /><path d="M14 13h1" /><path d="M9 21v-4h6v4" /></svg>;
-    case 'teamnet':    // calendar
-      return <svg {...props}><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4" /><path d="M8 2v4" /><path d="M3 10h18" /></svg>;
-    case 'emis':       // upload
-      return <svg {...props}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>;
-    case 'slots':      // clock
-      return <svg {...props}><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>;
-    case 'clinicians': // users
-      return <svg {...props}><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>;
-    case 'sites':      // map pin
-      return <svg {...props}><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>;
-    case 'demand':     // chart line
-      return <svg {...props}><polyline points="3 17 9 11 13 15 21 7" /><polyline points="14 7 21 7 21 14" /></svg>;
-    case 'invites':    // mail
-      return <svg {...props}><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" /><polyline points="22,6 12,13 2,6" /></svg>;
-    default:
-      return null;
-  }
-}
-
-// ─── Progress dots ─────────────────────────────────────────────────────
-function ProgressDots({ steps, currentStep, stepDone, onStepClick }) {
-  return (
-    <div style={{
-      maxWidth: 600, margin: '0 auto 40px',
-      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-      position: 'relative', zIndex: 1,
-    }}>
-      {steps.map((step, i) => {
-        const isCurrent = i === currentStep;
-        const isDone = stepDone[i];
-        const isPast = i < currentStep;
-        const fill = isDone ? '#10b981' : (isCurrent ? 'transparent' : 'transparent');
-        const border = isDone ? '#10b981' : (isCurrent ? '#0891b2' : 'rgba(255,255,255,0.15)');
-        const textColor = isDone || isCurrent ? 'var(--g-text-hi)' : 'var(--g-text-faint)';
-        return (
-          <div key={step.id} style={{ display: 'flex', alignItems: 'center', flex: i < steps.length - 1 ? 1 : 'none' }}>
-            <button
-              type="button"
-              onClick={() => onStepClick(i)}
-              aria-label={`Go to step ${i + 1}: ${step.title}`}
-              title={`${step.title}${step.optional ? ' (optional)' : step.required ? ' (required)' : ''}${isDone ? ' · ✓ Done' : ''}`}
-              style={{
-                width: 32, height: 32,
-                background: fill,
-                border: `2px solid ${border}`,
-                borderRadius: '50%',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                cursor: 'pointer', flexShrink: 0,
-                fontSize: 13, fontWeight: 600, fontFamily: 'inherit',
-                color: textColor,
-                transition: 'all 0.2s',
-                animation: isCurrent ? 'wizardPulse 2s infinite' : 'none',
-              }}
-            >
-              {isDone ? <CheckIcon /> : <StepIcon stepId={step.id} />}
-            </button>
-            {i < steps.length - 1 && (
-              <div style={{
-                flex: 1, height: 2,
-                background: (isPast || isDone) ? '#10b981' : 'rgba(255,255,255,0.08)',
-                margin: '0 8px',
-                transition: 'background 0.3s',
-              }} />
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-      <path d="M2.5 7.5L5.5 10.5L11.5 3.5" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-    </svg>
-  );
-}
-
-// ─── Step header (number + title + subtitle) ───────────────────────────
-function StepHeader({ step, index, done, liveSubtitle }) {
-  // Eyebrow colour matches the card's top-border treatment so the
-  // status reads consistently — emerald when done, cyan otherwise.
-  const eyebrowColor = done ? 'var(--state-ok)' : '#0891b2';
-  return (
-    <div>
-      <div style={{ fontSize: 11, fontWeight: 600, color: eyebrowColor, letterSpacing: 2, textTransform: 'uppercase', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span>Step {index + 1}</span>
-        {step.optional && <span style={{ color: 'var(--meta)', letterSpacing: 1 }}>· optional</span>}
-        {done && (
-          <span style={{
-            display: 'inline-flex', alignItems: 'center', gap: 4,
-            padding: '2px 8px',
-            background: 'rgba(16,185,129,0.15)',
-            border: '1px solid rgba(16,185,129,0.35)',
-            borderRadius: 'var(--r-sm)',
-            color: 'var(--c-mint)', fontSize:11, letterSpacing: 1,
-          }}>
-            ✓ Done
-          </span>
-        )}
-        {!done && step.required && (
-          <span style={{
-            display: 'inline-flex', alignItems: 'center', gap: 4,
-            padding: '2px 8px',
-            background: 'rgba(245,158,11,0.12)',
-            border: '1px solid rgba(245,158,11,0.35)',
-            borderRadius: 'var(--r-sm)',
-            color: 'var(--c-amber-2)', fontSize:11, letterSpacing: 1,
-          }}>
-            ! Required
-          </span>
-        )}
-      </div>
-      <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 32, fontWeight: 600, color: 'var(--g-text-max)', lineHeight: 1.15, marginBottom: 8 }}>
-        {step.title}
-      </h1>
-      <p style={{ fontSize: 15, color: 'var(--g-text-mid)', lineHeight: 1.5 }}>
-        {liveSubtitle || step.subtitle}
-      </p>
-    </div>
+    <span role="status" className={`sl-chip ${inFlight ? 'sl-chip-mute' : 'sl-chip-ok'}`}>{inFlight ? 'Saving…' : 'Saved'}</span>
   );
 }
 
@@ -1138,6 +749,7 @@ function DetailsStep({ practiceId, practiceOdsCode, postcode, setPostcode, listS
   const [savingField, setSavingField] = useState('');
   const [error, setError] = useState('');
   const lookupTimer = useRef(null);
+  const [pcTouched, setPcTouched] = useState(false);
 
   // Save a field with optimistic UI. Errors revert by surfacing the
   // error message; we don't try to undo the local state change since
@@ -1183,53 +795,41 @@ function DetailsStep({ practiceId, practiceOdsCode, postcode, setPostcode, listS
     }, 600);
   };
 
-  return (
-    <div className="flex flex-col gap-[18px]">
-      <p style={fieldHelp}>
-        These help us forecast your demand more accurately. The postcode tells us your
-        region (which affects school holidays and weather data) and the list size scales
-        the model.
-      </p>
+  const pcClean = (postcode || '').replace(/\s+/g, '');
+  const pcWrong = pcTouched && pcClean.length > 0 && !/^[A-Za-z]{1,2}\d[A-Za-z\d]?\d[A-Za-z]{2}$/.test(pcClean);
+  const listWrong = listSize !== '' && listSize != null && !(parseInt(listSize, 10) > 0);
 
+  return (
+    <>
+      <p style={PROSE}>
+        The postcode sets the school holiday calendar and the local weather that the demand prediction uses.
+        The list size scales the prediction to your practice.
+      </p>
       <div>
-        <Label>Postcode</Label>
-        <input
-          type="text" value={postcode}
-          onChange={e => onPostcodeChange(e.target.value)}
-          placeholder="BS25 1AB"
-          maxLength={10}
-          style={inputStyle}
-        />
-        {region && (
-          <div className="text-meta text-emerald-500 mt-1.5">
-            ✓ {region}
-          </div>
+        <Row label="Postcode" htmlFor="wz-postcode" top
+          help={region ? `NHS region: ${region}` : 'The postcode of the main surgery.'}
+          error={pcWrong ? 'That does not look like a UK postcode.' : null}>
+          <input id="wz-postcode" type="text" value={postcode} maxLength={10} autoComplete="postal-code"
+            onChange={(e) => onPostcodeChange(e.target.value)} onBlur={() => setPcTouched(true)}
+            placeholder="e.g. BS25 1AB" aria-invalid={pcWrong} style={{ ...FIELD_MONO, width: 170 }} />
+        </Row>
+        <Row label="Patient list size" htmlFor="wz-list" top
+          help="The number of patients registered at the practice."
+          error={listWrong ? 'Enter a whole number above zero.' : null}>
+          <input id="wz-list" type="number" inputMode="numeric" min="1" value={listSize}
+            onChange={(e) => setListSize(e.target.value)}
+            onBlur={() => { if (!listWrong) saveField('list_size', listSize ? parseInt(listSize, 10) : null); }}
+            placeholder="e.g. 11000" aria-invalid={listWrong} style={{ ...FIELD, width: 170, fontVariantNumeric: 'tabular-nums' }} />
+        </Row>
+        {practiceOdsCode && (
+          <Row label="ODS code" help="From the practice you chose when creating it.">
+            <span className="sl-m">{practiceOdsCode}</span>
+          </Row>
         )}
       </div>
-
-      <div>
-        <Label>List size</Label>
-        <input
-          type="number" min="0" value={listSize}
-          onChange={e => setListSize(e.target.value)}
-          onBlur={() => saveField('list_size', listSize ? parseInt(listSize, 10) : null)}
-          placeholder="e.g. 11000"
-          style={inputStyle}
-        />
-        <div className="text-caption text-slate-400 mt-1.5">
-          The number of registered patients at your practice.
-        </div>
-      </div>
-
-      {practiceOdsCode && (
-        <div style={{ padding: '10px 14px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: 'var(--r-md)', fontSize: 12, color: 'var(--g-text-mid)' }}>
-          ODS code: <span style={{ color: 'var(--g-text-soft)', fontFamily: "var(--font-mono)" }}>{practiceOdsCode}</span>
-        </div>
-      )}
-
-      {savingField && <div className="text-caption text-slate-400">Saving {savingField}…</div>}
-      {error && <div style={errorText}>{error}</div>}
-    </div>
+      {savingField && <div className="sl-d" role="status" style={{ fontSize: 13 }}>Saving…</div>}
+      {error && <Note tone="short">That was not saved. {error}</Note>}
+    </>
   );
 }
 
@@ -1290,9 +890,9 @@ function TeamNetStep({ practiceId, teamnetUrl, setTeamnetUrl }) {
   const urlState = useMemo(() => {
     const v = (teamnetUrl || '').trim();
     if (!v) return null;
-    if (!/^https:\/\//i.test(v)) return { kind: 'bad-protocol', text: 'URL should start with https://' };
+    if (!/^https:\/\//i.test(v)) return { kind: 'bad-protocol', text: 'The address should start with https://' };
     if (!/teamnet|clarity\.co\.uk|diary|ics|webcal/i.test(v)) {
-      return { kind: 'unusual-host', text: "Doesn't look like a TeamNet URL — double check?" };
+      return { kind: 'unusual-host', text: 'This does not look like a TeamNet calendar address. Check it was copied in full.' };
     }
     return { kind: 'looks-good' };
   }, [teamnetUrl]);
@@ -1351,157 +951,77 @@ function TeamNetStep({ practiceId, teamnetUrl, setTeamnetUrl }) {
         const ev = json.eventsParsed ?? null;
         const cl = json.cliniciansConsidered ?? null;
         let why = '';
-        if (ev === 0) why = ' The calendar feed returned no events — the URL may be wrong or expired.';
-        else if (cl === 0) why = ' No clinicians are loaded yet — import your team first.';
-        else why = ` ${ev} calendar event${ev === 1 ? '' : 's'} found but none matched a clinician name.`;
-        setSyncStatus({ ok: false, text: `Synced, but imported 0 absences.${why}` });
+        if (ev === 0) why = ' The calendar had no events in it: the address may be wrong or out of date.';
+        else if (cl === 0) why = ' There are no clinicians yet: upload the appointment report first.';
+        else why = ` ${ev} calendar ${ev === 1 ? 'event was' : 'events were'} found but none matched a clinician by name.`;
+        setSyncStatus({ ok: false, text: `The calendar was read, but no leave was imported.${why}` });
       } else {
         setSyncStatus({
           ok: true,
-          text: `Synced — imported ${json.imported} absence${json.imported === 1 ? '' : 's'}`,
+          text: `It works. ${json.imported} ${json.imported === 1 ? 'absence' : 'absences'} imported.`,
         });
       }
     } catch (err) {
-      setSyncStatus({ ok: false, text: `Sync failed: ${err.message}` });
+      setSyncStatus({ ok: false, text: `The calendar could not be read. ${err.message}` });
     } finally {
       setSyncing(false);
     }
   };
 
+  const urlTone = urlState?.kind === 'bad-protocol' ? 'short' : urlState?.kind === 'unusual-host' ? 'tight' : null;
+
   return (
-    <div className="flex flex-col gap-[18px]">
-      <p style={fieldHelp}>
-        If you use TeamNet for your practice diary, paste the calendar sync URL below
-        and GPDash will pull planned absences automatically. You can skip this step and
-        configure it later — closed days will still be detected from your CSVs.
+    <>
+      <p style={PROSE}>
+        If the practice keeps its diary in TeamNet, paste the calendar address here and GPDash reads planned leave from it.
+        You can skip this and add it later; closed days are still worked out from the appointment report.
       </p>
 
       <div>
-        <Label>TeamNet calendar sync URL</Label>
-        <input
-          type="url"
-          value={teamnetUrl}
-          onChange={e => onChange(e.target.value)}
-          onBlur={() => {
-            // Persist immediately on blur (e.g. clicking Continue) so the
-            // URL is never lost to the debounce window if the user moves on
-            // within 600ms of pasting it.
-            if (saveTimer.current) clearTimeout(saveTimer.current);
-            if (teamnetUrl && teamnetUrl !== savedUrlRef.current) save(teamnetUrl);
-          }}
-          placeholder="https://teamnet.clarity.co.uk/Diary/Sync/..."
-          style={{
-            ...inputStyle,
-            borderColor: urlState?.kind === 'bad-protocol' ? 'rgba(239,68,68,0.4)'
-              : urlState?.kind === 'unusual-host' ? 'rgba(251,191,36,0.4)'
-              : urlState?.kind === 'looks-good' ? 'rgba(16,185,129,0.4)'
-              : inputStyle.border,
-          }}
-        />
-        <div style={{
-          marginTop: 6,
-          fontSize: 11,
-          display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-          color: 'var(--meta)',
-        }}>
-          {/* Format check — shown as soon as the user types anything */}
-          {urlState && (
-            <span style={{
-              color: urlState.kind === 'looks-good' ? 'var(--state-ok)'
-                : urlState.kind === 'unusual-host' ? '#fbbf24'
-                : '#fca5a5',
-            }}>
-              {urlState.kind === 'looks-good' ? '✓ Format looks right'
-                : urlState.kind === 'unusual-host' ? `⚠ ${urlState.text}`
-                : `✗ ${urlState.text}`}
-            </span>
+        <Row label="TeamNet calendar address" htmlFor="wz-teamnet" top
+          help={urlTone ? null : (saving ? 'Saving…' : savedAt ? 'Saved.' : 'Saves as you type.')}
+          error={urlTone === 'short' ? urlState.text : null}>
+          <input
+            id="wz-teamnet"
+            type="url"
+            value={teamnetUrl}
+            onChange={(e) => onChange(e.target.value)}
+            onBlur={() => {
+              // Save at once on leaving the box (for example by choosing
+              // Continue) so the address is never lost to the short wait.
+              if (saveTimer.current) clearTimeout(saveTimer.current);
+              if (teamnetUrl && teamnetUrl !== savedUrlRef.current) save(teamnetUrl);
+            }}
+            placeholder="https://teamnet.clarity.co.uk/Diary/Sync/..."
+            aria-invalid={urlTone === 'short'}
+            style={FIELD}
+          />
+          {urlTone === 'tight' && (
+            <div role="status" style={{ fontSize: 13, lineHeight: 1.45, marginTop: 6, color: 'var(--sl-tight-fg)' }}>{urlState.text}</div>
           )}
-          {/* Save state — separate from format check so the user sees both */}
-          <span style={{
-            color: saving ? 'var(--g-text-mid)' : (savedAt ? 'var(--state-ok)' : 'var(--meta)'),
-          }}>
-            {saving ? 'Saving…' : (savedAt ? '· ✓ Saved' : (urlState ? '· Auto-saves' : 'Auto-saves as you type'))}
-          </span>
-          {/* Sync state — shown after the auto-sync fires post-save */}
-          {syncing && (
-            <span className="text-slate-400">· Testing URL…</span>
-          )}
-        </div>
+        </Row>
+        <Row label="Check it works" top help="Reads the calendar now. After that it is read once a day.">
+          <button type="button" className="sl-btn" onClick={syncNow} disabled={!teamnetUrl || syncing}>
+            {syncing ? 'Reading the calendar…' : 'Sync now'}
+          </button>
+        </Row>
       </div>
 
-      {/* Sync now: confirms the URL works and pulls the first batch of
-          absences immediately rather than waiting for the daily cron.
-          Disabled until the URL has been saved (avoids hitting the API
-          with stale or empty input). */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <button
-          type="button"
-          onClick={syncNow}
-          disabled={!teamnetUrl || syncing}
-          style={{
-            padding: '8px 14px',
-            background: (teamnetUrl && !syncing) ? 'rgba(34,211,238,0.15)' : 'rgba(255,255,255,0.04)',
-            border: `1px solid ${(teamnetUrl && !syncing) ? 'rgba(34,211,238,0.4)' : 'rgba(255,255,255,0.1)'}`,
-            color: (teamnetUrl && !syncing) ? 'var(--c-cyan)' : 'var(--meta)',
-            borderRadius: 'var(--r-md)',
-            fontSize: 13, fontWeight: 500,
-            cursor: (teamnetUrl && !syncing) ? 'pointer' : 'not-allowed',
-            fontFamily: 'inherit',
-          }}
-        >
-          {syncing ? 'Syncing…' : 'Sync now'}
-        </button>
-        <span className="text-meta text-slate-400">
-          Otherwise we sync once a day automatically.
-        </span>
-      </div>
-      {syncStatus && (
-        <div style={{
-          padding: 10,
-          background: syncStatus.ok ? 'rgba(16,185,129,0.10)' : 'rgba(239,68,68,0.10)',
-          border: `1px solid ${syncStatus.ok ? 'rgba(16,185,129,0.30)' : 'rgba(239,68,68,0.30)'}`,
-          color: syncStatus.ok ? 'var(--c-green-2)' : 'var(--c-red)',
-          borderRadius: 'var(--r-md)',
-          fontSize: 13,
-        }}>
-          {syncStatus.text}
-        </div>
-      )}
+      {syncStatus && <Note tone={syncStatus.ok ? 'ok' : 'tight'}>{syncStatus.text}</Note>}
+      {error && <Note tone="short">The address was not saved. {error}</Note>}
 
-      <button
-        type="button"
-        onClick={() => setShowHowTo(s => !s)}
-        style={{
-          background: 'transparent', border: 'none',
-          color: '#0891b2', fontSize: 13, cursor: 'pointer',
-          padding: 0, textAlign: 'left', fontFamily: 'inherit',
-        }}
-      >
-        {showHowTo ? '▼' : '▶'} How to find this URL in TeamNet
-      </button>
-
-      {showHowTo && (
-        <div style={{
-          padding: 16,
-          background: 'rgba(8,145,178,0.06)',
-          border: '1px solid rgba(8,145,178,0.15)',
-          borderRadius: 'var(--r-md)',
-          fontSize: 13, color: 'var(--g-text-soft)', lineHeight: 1.7,
-        }}>
-          <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <li>Open <strong>TeamNet</strong> and go to <strong>Diary</strong>.</li>
-            <li>Make sure <strong>"My items only"</strong> is <strong>unticked</strong> — you want the whole practice diary, not just yours.</li>
-            <li>Click <strong>Add to external calendar</strong>.</li>
-            <li>Copy the link TeamNet provides and paste it into the field above.</li>
-          </ol>
-          <p className="mt-3 mb-0 text-slate-400 text-meta">
-            We sync once a day. After this is set up, planned absences from TeamNet will appear automatically in your buddy roster.
-          </p>
-        </div>
-      )}
-
-      {error && <div style={errorText}>{error}</div>}
-    </div>
+      <Disclosure title="Where to find the address in TeamNet" open={showHowTo} onClick={() => setShowHowTo((s) => !s)} id="wz-teamnet-how">
+        <ol style={STEP_LIST}>
+          <li>Open <strong>TeamNet</strong> and go to <strong>Diary</strong>.</li>
+          <li>Make sure <strong>My items only</strong> is <strong>unticked</strong>: you want the whole practice diary, not only yours.</li>
+          <li>Choose <strong>Add to external calendar</strong>.</li>
+          <li>Copy the link TeamNet gives you and paste it into the box above.</li>
+        </ol>
+        <p className="sl-d" style={{ margin: '10px 0 0', fontSize: 13 }}>
+          Planned leave from TeamNet then appears in Buddy cover and on Today by itself.
+        </p>
+      </Disclosure>
+    </>
   );
 }
 
@@ -1516,6 +1036,8 @@ function EmisStep({ practiceId, hasClinicians, setHasClinicians, setClinicianCou
   // Shape: { clinicians, locations, dates, patternsGenerated,
   //          patternsAlreadyExisted, totalClinicians }
   const [summary, setSummary] = useState(null);
+  const [dragOver, setDragOver] = useState(false);
+  const fileRef = useRef(null);
 
   // Clinician extraction logic — same TITLE_LIKE rule we use elsewhere
   // so a CSV name like "Smith, Jane (Mrs)" doesn't store "Mrs" as the
@@ -1532,7 +1054,7 @@ function EmisStep({ practiceId, hasClinicians, setHasClinicians, setClinicianCou
       const parsed = parseHuddleCSV(text);
       const csvNames = parsed.clinicians || [];
       if (csvNames.length === 0) {
-        throw new Error("Couldn't find any clinicians in that CSV. Is it the EMIS appointment-data export?");
+        throw new Error('No clinicians were found in that file. Check it is the CSV exported from the EMIS appointment report.');
       }
 
       // Count unique site/location names across the parsed data. The
@@ -1763,195 +1285,101 @@ function EmisStep({ practiceId, hasClinicians, setHasClinicians, setClinicianCou
         // Non-fatal — user can fill the grid manually
       }
     } catch (e) {
-      setError(e.message || 'Something went wrong reading that CSV.');
+      setError(e.message || 'The file could not be read as a CSV.');
     } finally {
       setUploading(false);
     }
   };
 
+  const pick = (files) => { if (files?.[0] && !uploading) handleFile(files[0]); };
+
   return (
-    <div className="flex flex-col gap-[18px]">
-      <p style={fieldHelp}>
-        GPDash needs your appointment data from EMIS. Download the report definition
-        below, import it into EMIS, and run it. Then upload the resulting CSV here
-        — we'll detect your team from the appointments and create your clinician list.
+    <>
+      <p style={PROSE}>
+        GPDash reads appointments from an EMIS report. Download the report file, import it into EMIS and run it,
+        then upload the CSV it produces. Your team is built from the clinicians in it.
       </p>
 
-      <div style={{
-        padding: 12,
-        background: 'rgba(34,211,238,0.05)',
-        border: '1px solid rgba(34,211,238,0.15)',
-        borderRadius: 'var(--r-md)',
-        fontSize: 12, color: 'var(--g-text-soft)', lineHeight: 1.5,
-      }}>
-        <strong className="text-cyan-300">One report does it all.</strong> This is the
-        same CSV you'll upload every day going forward — saved as a report definition in
-        EMIS, it takes about 30 seconds to run and re-upload. Each daily upload refreshes
-        the dashboard with that day's appointments + any new clinicians.
-      </div>
+      <Note tone="mute" title="One report does it all.">
+        This is the same CSV you upload each day from now on. Saved in EMIS, it takes about 30 seconds to run,
+        and each upload refreshes the dashboard and adds any new clinicians.
+      </Note>
 
-      {/* Step 3a: Download */}
-      <div style={{
-        background: 'rgba(255,255,255,0.03)',
-        border: '1px solid rgba(255,255,255,0.06)',
-        borderRadius: 'var(--r-md)',
-        padding: 16,
-      }}>
+      <div className="sl-in" style={{ padding: '14px 16px' }}>
+        <div className="sl-k" style={{ marginBottom: 8 }}>1. Get the report into EMIS</div>
         <EmisReportCard variant="inline" />
       </div>
 
-      {/* Step 3b: Upload */}
-      <div>
-        <Label>Then upload the resulting CSV</Label>
+      <div className="sl-in" style={{ padding: '14px 16px' }}>
+        <div className="sl-k" style={{ marginBottom: 8 }}>2. Upload the CSV it produces</div>
+        <input ref={fileRef} id="wz-emis-file" type="file" accept=".csv,text/csv" className="sr-only" tabIndex={-1} aria-hidden="true"
+          disabled={uploading} onChange={(e) => { pick(e.target.files); e.target.value = ''; }} />
         {hasClinicians ? (
-          <div style={{
-            padding: 16,
-            background: 'rgba(16,185,129,0.08)',
-            border: '1px solid rgba(16,185,129,0.25)',
-            borderRadius: 'var(--r-md)',
-            display: 'flex', alignItems: 'center', gap: 12,
-          }}>
-            <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#10b981', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <CheckIcon />
-            </div>
-            <div className="flex-1">
-              <div className="text-body text-emerald-300 font-medium">
-                Your team is ready
-                {clinicianCountAdded > 0 && (
-                  <span className="text-slate-400 font-normal"> · {clinicianCountAdded} clinician{clinicianCountAdded === 1 ? '' : 's'} found</span>
-                )}
-              </div>
-              <div className="text-meta text-slate-400 mt-0.5">
-                Review roles and initials under Team → People once setup is done.
-              </div>
-            </div>
-            <label style={{ ...btnSubtle, cursor: 'pointer', padding: '7px 12px', fontSize: 12 }}>
-              Re-upload
-              <input type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])} />
-            </label>
+          <div className="sl-r" style={{ flexWrap: 'wrap', gap: '8px 14px' }}>
+            <span className="sl-chip sl-chip-ok">Team ready</span>
+            <span style={{ flex: '1 1 220px', minWidth: 0, lineHeight: 1.4 }}>
+              {clinicianCountAdded > 0
+                ? `${clinicianCountAdded} ${clinicianCountAdded === 1 ? 'clinician' : 'clinicians'} found in the report.`
+                : 'Your team has been built from the report.'}
+              <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>Roles and initials can be checked in the Your clinicians step, and later under Team, People.</span>
+            </span>
+            <button type="button" className="sl-btn" onClick={() => fileRef.current?.click()} disabled={uploading}>
+              {uploading ? 'Reading the CSV…' : 'Upload again'}
+            </button>
           </div>
         ) : (
-          <label style={{
-            display: 'block',
-            padding: 28,
-            background: 'rgba(255,255,255,0.03)',
-            border: '2px dashed rgba(255,255,255,0.12)',
-            borderRadius: 'var(--r-md)',
-            textAlign: 'center',
-            cursor: 'pointer',
-            transition: 'border 0.15s, background 0.15s',
-          }}
-          onMouseEnter={e => { e.currentTarget.style.borderColor = 'rgba(8,145,178,0.4)'; e.currentTarget.style.background = 'rgba(8,145,178,0.04)'; }}
-          onMouseLeave={e => { e.currentTarget.style.borderColor = 'rgba(255,255,255,0.12)'; e.currentTarget.style.background = 'rgba(255,255,255,0.03)'; }}
-          >
-            <div className="text-body text-slate-300 mb-1">
-              {uploading ? 'Reading CSV…' : 'Drop your CSV here or click to browse'}
-            </div>
-            <div className="text-caption text-slate-400">
-              The file should end in .csv and come from the EMIS report you just imported.
-            </div>
-            <input
-              type="file" accept=".csv,text/csv"
-              className="hidden"
-              disabled={uploading}
-              onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])}
-            />
-          </label>
+          <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}
+            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => { e.preventDefault(); setDragOver(false); pick(e.dataTransfer.files); }}
+            style={{ display: 'block', width: '100%', padding: '26px 16px', textAlign: 'center', cursor: uploading ? 'wait' : 'pointer', fontFamily: 'inherit', fontSize: 14, lineHeight: 1.5,
+              borderRadius: 12, border: `2px dashed ${dragOver ? 'var(--accent-2)' : 'var(--sl-btn-bd)'}`, background: dragOver ? 'var(--sl-mute-soft)' : 'var(--g-field)', color: 'var(--g-text-hi)' }}>
+            <span style={{ display: 'block', fontWeight: 500 }}>{uploading ? 'Reading the CSV…' : 'Drop the CSV here, or choose a file'}</span>
+            <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>The file ends in .csv and comes from the EMIS report above.</span>
+          </button>
         )}
+
         {summary && (
-          <div style={{
-            marginTop: 14,
-            padding: 14,
-            background: 'rgba(16,185,129,0.08)',
-            border: '1px solid rgba(16,185,129,0.25)',
-            borderRadius: 'var(--r-md)',
-          }}>
-            <div style={{
-              fontSize: 12, color: 'var(--state-ok)', fontWeight: 700,
-              letterSpacing: 1, marginBottom: 10,
-            }}>
-              ✓ IMPORT COMPLETE
-            </div>
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-              gap: 12,
-              marginBottom: summary.patternsGenerated > 0 || summary.patternsAlreadyExisted > 0 ? 10 : 0,
-            }}>
-              <SummaryStat label="Clinicians" value={summary.clinicians} />
-              <SummaryStat label={summary.locations === 1 ? 'Site detected' : 'Sites detected'} value={summary.locations} />
-              {summary.dates > 0 && <SummaryStat label="Dates covered" value={summary.dates} />}
+          <div role="status" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--sl-line)' }}>
+            <div className="sl-r" style={{ flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+              <span className="sl-chip sl-chip-ok">Imported</span>
+              <span className="sl-chip sl-chip-mute">{summary.clinicians} {summary.clinicians === 1 ? 'clinician' : 'clinicians'}</span>
+              <span className="sl-chip sl-chip-mute">{summary.locations} {summary.locations === 1 ? 'site' : 'sites'}</span>
+              {summary.dates > 0 && <span className="sl-chip sl-chip-mute">{summary.dates} {summary.dates === 1 ? 'day' : 'days'} of appointments</span>}
             </div>
             {(summary.patternsGenerated > 0 || summary.patternsAlreadyExisted > 0) && (
-              <div style={{ fontSize: 12, color: '#a7f3d0', lineHeight: 1.5 }}>
+              <p className="sl-d" style={{ ...PROSE, fontSize: 13 }}>
                 {summary.patternsGenerated > 0 && (
-                  <>Working patterns generated for <strong>{summary.patternsGenerated}</strong> of <strong>{summary.totalClinicians}</strong>{summary.patternsAlreadyExisted > 0 && <> ({summary.patternsAlreadyExisted} already had one)</>}. Review them in step 5.</>
+                  <>Working days were worked out for {summary.patternsGenerated} of {summary.totalClinicians} clinicians{summary.patternsAlreadyExisted > 0 && <> ({summary.patternsAlreadyExisted} already had them)</>}. Check them in the Your clinicians step.</>
                 )}
                 {summary.patternsGenerated === 0 && summary.patternsAlreadyExisted > 0 && (
-                  <>All <strong>{summary.patternsAlreadyExisted}</strong> existing patterns kept — review or edit in step 5.</>
+                  <>All {summary.patternsAlreadyExisted} existing working patterns were kept. Check or change them in the Your clinicians step.</>
                 )}
-              </div>
+              </p>
             )}
             {summary.locations > 1 && (
-              <div className="text-caption text-slate-300 mt-2">
-                Multiple sites detected — step 6 lets you pick a colour for each.
-              </div>
+              <p className="sl-d" style={{ ...PROSE, fontSize: 13, marginTop: 4 }}>
+                More than one site was found. The Practice sites step lets you choose a colour for each.
+              </p>
             )}
           </div>
         )}
-        {error && <div style={errorText}>{error}</div>}
+        {error && <Note tone="short" style={{ marginTop: 12 }}>The report was not imported. {error}</Note>}
       </div>
-    </div>
+    </>
   );
 }
 
-// ─── Step 3 (slots) + Step 5 (sites) — shared helpers ─────────────────
-// Both steps need the parsed CSV in hand. If the user lands here without
-// uploading first, render an "upload-first" placeholder rather than an
-// empty grid that looks broken.
+// ─── Slot types and sites: shared ─────────────────────────────────────
+// Both steps need the uploaded report. Arriving without one, say so
+// instead of showing an empty list that looks broken.
 function UploadFirstPrompt({ message }) {
   return (
-    <div style={{
-      padding: 24,
-      background: 'rgba(245,158,11,0.06)',
-      border: '1px solid rgba(245,158,11,0.2)',
-      borderRadius: 'var(--r-md)',
-      color: 'var(--g-text-soft)',
-      fontSize: 13, lineHeight: 1.6,
-      display: 'flex', flexDirection: 'column', gap: 6,
-    }}>
-      <div className="text-amber-300 font-semibold">Upload your appointment CSV first</div>
-      <div>{message}</div>
-      <div className="mt-2 text-meta text-slate-400">
-        Use the back button to return to the Appointment data step.
-      </div>
-    </div>
+    <Note tone="tight" title="Upload the appointment report first.">
+      {message} Go back to the Appointment data step to upload it.
+    </Note>
   );
 }
-
-// Heuristic suggestion for a slot-type name. Returns the suggested
-// CATEGORY (routine / urgent / null) and whether it might be a DUTY
-// DOCTOR slot — these are independent so a slot can be both
-// "urgent" AND "duty doctor". Null category means we don't have a
-// confident suggestion and the slot stays in "Other (not included)"
-// until the user reviews it explicitly.
-//
-// Hits on suggestions:
-//   - routine: "book", "routine", "pre-book", "appt", "appointment",
-//     "f2f", "face to face"
-//   - urgent: "urgent", "same day", "OTD", "on the day", "acute",
-//     "emergency", "triage", "call back", "callback"
-//   - duty: "duty"
-// Everything else: no suggestion (user must review).
-// Heuristic categorisation for a slot name. Two layers:
-//   - suggestSlotCategory returns the raw 'routine' | 'urgent' | null
-//     for places that just need a category guess.
-//   - suggestSlotCategoryWithConfidence returns { category, confidence }
-//     where confidence is 'high' | 'medium', driven by HOW unambiguous
-//     the match is. "Urgent" is high-confidence urgent; "Book" is
-//     medium-confidence routine (could be either depending on practice
-//     conventions). Used in v4.22.3 to drive visual confidence badges
-//     in the wizard so users know which auto-fills to double-check.
 
 // ─── Step 3: Slot types ────────────────────────────────────────────────
 // Classify each slot type from the uploaded CSV.
@@ -1987,13 +1415,11 @@ function UploadFirstPrompt({ message }) {
 // their appointment data, entered by hand, or skipped.
 function CapacityStep({ practiceId, parsedCsv, slotFilters, onSetChange }) {
   return (
-    <div className="flex flex-col gap-4">
-      <p style={fieldHelp}>
-        Set your <strong style={{ color: '#fdba74' }}>expected urgent capacity</strong> — the number of
-        urgent (same-day) slots you aim to offer each morning and afternoon. The Today gauge and
-        Capacity Planning use this to show whether a given day is over or under target. You can
-        autofill a starting point from your appointment data, enter it by hand, or skip and set it
-        later from Practice settings → Demand.
+    <>
+      <p style={PROSE}>
+        How many urgent, same-day slots you expect to offer each morning and afternoon. Capacity planning holds each
+        session against its number, and Today falls back to it when there is no demand prediction. Fill it in from
+        your appointment report, enter it by hand, or skip it and set it later under Practice settings, Targets and demand model.
       </p>
       <UrgentCapacitySection
         practiceId={practiceId}
@@ -2001,7 +1427,7 @@ function CapacityStep({ practiceId, parsedCsv, slotFilters, onSetChange }) {
         slotFilters={slotFilters}
         onSet={onSetChange}
       />
-    </div>
+    </>
   );
 }
 
@@ -2015,6 +1441,7 @@ function UrgentCapacitySection({ practiceId, parsedCsv, slotFilters, onSet }) {
   const [mode, setMode] = useState('closed');
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState(null);
+  const [error, setError] = useState('');
   const loadedRef = useRef(false);
 
   useEffect(() => {
@@ -2031,8 +1458,10 @@ function UrgentCapacitySection({ practiceId, parsedCsv, slotFilters, onSet }) {
     setSaving(true);
     const { data: existing } = await supabase.from('practice_settings').select('huddle_settings').eq('practice_id', practiceId).maybeSingle();
     const merged = { ...(existing?.huddle_settings || {}), expectedCapacity: ec };
-    await supabase.from('practice_settings').upsert({ practice_id: practiceId, huddle_settings: merged }, { onConflict: 'practice_id' });
+    setError('');
+    const { error: err } = await supabase.from('practice_settings').upsert({ practice_id: practiceId, huddle_settings: merged }, { onConflict: 'practice_id' });
     setSaving(false);
+    if (err) { setError(`The numbers were not saved. ${err.message}`); return; }
     setSavedAt(new Date());
     onSet?.(true);
   };
@@ -2069,65 +1498,72 @@ function UrgentCapacitySection({ practiceId, parsedCsv, slotFilters, onSet }) {
   const hasUrgent = slotFilters?.urgent && Object.values(slotFilters.urgent).some(Boolean);
 
   return (
-    <div style={{ padding: 16, background: 'rgba(249,115,22,0.05)', border: '1px solid rgba(249,115,22,0.2)', borderRadius: 'var(--r-md)' }}>
-      <div style={{ fontSize: 14, fontWeight: 600, color: '#fdba74', marginBottom: 4 }}>Expected urgent capacity (optional)</div>
-      <p style={{ fontSize: 13, color: 'var(--g-text-mid)', lineHeight: 1.55, margin: '0 0 12px' }}>
-        How many urgent slots you aim to offer per session. Used by Capacity Planning and as a
-        fallback for the Today gauge. You can autofill a starting point from your appointment data,
-        set it by hand, or skip and do it later from the Demand tab.
-      </p>
-
+    <>
       {mode === 'closed' && (
-        <div className="flex gap-2.5 flex-wrap">
-          <button type="button" onClick={autofill} disabled={!hasUrgent} title={hasUrgent ? '' : 'Mark at least one slot type as Urgent above first'} style={{ ...pillButton('#f97316'), opacity: hasUrgent ? 1 : 0.4, cursor: hasUrgent ? 'pointer' : 'not-allowed' }}>
-            ✨ Autofill from my data
-          </button>
-          <button type="button" onClick={startManual} style={pillButton('#6366f1')}>Enter manually</button>
-          <span style={{ fontSize: 12, color: 'var(--meta)', alignSelf: 'center' }}>or skip — it is optional</span>
+        <div>
+          <div className="sl-r" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <button type="button" className="sl-btn" onClick={autofill} disabled={!hasUrgent} aria-describedby={hasUrgent ? undefined : 'wz-cap-why'}>
+              Fill in from my appointment report
+            </button>
+            <button type="button" className="sl-btn" onClick={startManual}>Enter by hand</button>
+          </div>
+          {!hasUrgent && (
+            <p id="wz-cap-why" className="sl-d" style={{ margin: '8px 0 0', fontSize: 13 }}>
+              Filling in from the report needs at least one slot type marked as urgent in the Slot types step.
+            </p>
+          )}
         </div>
       )}
 
       {(mode === 'manual' || mode === 'set') && expected && (
         <div>
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-body-sm">
+          <div style={{ overflowX: 'auto' }}>
+            <table className="sl-table" style={{ width: '100%', minWidth: 420 }}>
+              <caption className="sr-only">Urgent slots expected each session</caption>
               <thead>
                 <tr>
-                  <th style={{ width: 90 }} />
-                  {DAYS.map(d => <th key={d} className="text-center px-1 py-1.5 text-slate-400 text-meta font-semibold">{d.slice(0, 3)}</th>)}
+                  <th scope="col"><span className="sr-only">Session</span></th>
+                  {DAYS.map((d) => <th key={d} scope="col" style={{ textAlign: 'center' }}><abbr title={d} style={{ textDecoration: 'none' }}>{d.slice(0, 3)}</abbr></th>)}
                 </tr>
               </thead>
               <tbody>
-                {['am', 'pm'].map(session => (
-                  <tr key={session} style={{ borderTop: '1px solid rgba(255,255,255,0.04)' }}>
-                    <td style={{ padding: '8px 4px', fontSize: 13, fontWeight: 500, color: session === 'am' ? 'var(--c-amber-2)' : 'var(--c-blue-2)' }}>{session === 'am' ? 'Morning' : 'Afternoon'}</td>
-                    {DAYS.map(d => (
-                      <td key={d} style={{ textAlign: 'center', padding: '4px' }}>
-                        {mode === 'manual' ? (
-                          <input type="number" min={0} max={999} value={expected[d]?.[session] ?? ''} onChange={e => updateCell(d, session, e.target.value)} placeholder="–"
-                            style={{ width: 56, padding: '6px 4px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 'var(--r-sm)', color: 'var(--g-text-hi)', fontSize: 13, textAlign: 'center', fontFamily: "var(--font-mono)" }} />
-                        ) : (
-                          <span style={{ fontFamily: "var(--font-mono)", color: 'var(--g-text-hi)' }}>{expected[d]?.[session] ?? 0}</span>
-                        )}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {['am', 'pm'].map((session) => {
+                  const word = session === 'am' ? 'Morning' : 'Afternoon';
+                  return (
+                    <tr key={session}>
+                      <th scope="row" style={{ textAlign: 'left', fontWeight: 500 }}>{word}</th>
+                      {DAYS.map((d) => (
+                        <td key={d} style={{ textAlign: 'center' }}>
+                          {mode === 'manual' ? (
+                            <input type="number" inputMode="numeric" min={0} max={999} value={expected[d]?.[session] ?? ''}
+                              onChange={(e) => updateCell(d, session, e.target.value)} aria-label={`${d} ${word.toLowerCase()}`}
+                              style={{ ...FIELD_NUM, width: 68 }} />
+                          ) : (
+                            <span className="sl-m">{expected[d]?.[session] ?? 0}</span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
-          <div className="flex gap-2.5 mt-3 items-center flex-wrap">
+          <div className="sl-r" style={{ flexWrap: 'wrap', gap: 10, marginTop: 12 }}>
             {mode === 'manual'
-              ? <button type="button" onClick={saveManual} style={{ ...pillButton('#10b981'), background: '#10b981', color: '#06281e', borderColor: '#10b981' }}>{saving ? 'Saving…' : 'Save targets'}</button>
-              : <>
-                  <button type="button" onClick={startManual} style={pillButton('#6366f1')}>Edit</button>
-                  <button type="button" onClick={autofill} disabled={!hasUrgent} style={{ ...pillButton('#f97316'), opacity: hasUrgent ? 1 : 0.4, cursor: hasUrgent ? 'pointer' : 'not-allowed' }}>Re-autofill</button>
-                </>}
-            <span style={{ fontSize: 11, color: savedAt ? 'var(--state-ok)' : 'var(--meta)' }}>{saving ? 'Saving…' : (savedAt ? '✓ Saved' : '')}</span>
+              ? <button type="button" className="sl-btn" style={{ fontWeight: 600 }} onClick={saveManual} disabled={saving}>{saving ? 'Saving…' : 'Save these numbers'}</button>
+              : (
+                <>
+                  <button type="button" className="sl-btn" onClick={startManual}>Change</button>
+                  <button type="button" className="sl-btn" onClick={autofill} disabled={!hasUrgent}>Fill in again from the report</button>
+                </>
+              )}
+            <SaveState state={saving ? 'saving' : savedAt ? 'saved' : null} />
           </div>
         </div>
       )}
-    </div>
+      {error && <Note tone="short">{error}</Note>}
+    </>
   );
 }
 
@@ -2320,7 +1756,7 @@ function SlotTypesStep({ practiceId, parsedCsv, slotFilters, setSlotFilters }) {
   };
 
   if (!parsedCsv || slotTypes.length === 0) {
-    return <UploadFirstPrompt message="Once you've uploaded your EMIS appointment CSV, we'll list every slot type we found here." />;
+    return <UploadFirstPrompt message="Every slot type in the EMIS appointment report is listed here once it has been uploaded." />;
   }
 
   // Count by category for the summary line
@@ -2333,317 +1769,131 @@ function SlotTypesStep({ practiceId, parsedCsv, slotFilters, setSlotFilters }) {
   // Are there pending suggestions the user hasn't acted on?
   const pendingCategorySuggestions = slotTypes.some(s => categoryOf(s) === 'other' && suggestSlotCategory(s) !== null);
 
+  const dutySlots = slotFilters.dutyDoctorSlot || [];
+  const CATEGORIES = [['routine', 'Routine'], ['urgent', 'Urgent'], ['other', 'Other']];
+
   return (
-    <div className="flex flex-col gap-4">
-      <div style={{
-        padding: 14,
-        background: 'rgba(34,211,238,0.05)',
-        border: '1px solid rgba(34,211,238,0.15)',
-        borderRadius: 'var(--r-md)',
-        fontSize: 13, color: 'var(--g-text-soft)', lineHeight: 1.55,
-      }}>
-        <p style={{ margin: 0 }}>
-          <strong className="text-cyan-300">We've taken a first pass at categorising these</strong> based
-          on the slot names — look out for <span className="text-emerald-300">✓ AUTO</span> (confident match) and{' '}
-          <span className="text-amber-400">~ CHECK</span> (educated guess, worth a second look) badges below.
-          Click any picker to override; uncertain slots default to <strong>Other</strong>.
-        </p>
-        <p style={{ margin: '8px 0 0' }}>
-          This is about <strong>routine and urgent GP consultation slots</strong> — the
-          bookable appointments where a clinician sees a patient. <strong className="text-emerald-300">Routine</strong> =
-          consultations booked in advance · <strong style={{ color: '#fdba74' }}>Urgent</strong> =
-          same-day / acute consultations. Everything else should be <strong>Other</strong>:
-          nursing and HCA clinics, phlebotomy, vaccinations, procedures, and admin/triage
-          contacts are not patient consultations and are excluded from the routine-vs-urgent
-          demand model. Your <strong>duty doctor</strong> slot(s) are set separately in the box
-          just below.
-        </p>
-      </div>
+    <>
+      <p style={PROSE}>
+        Say which slot types are <strong>routine</strong> GP appointments (booked ahead) and which are <strong>urgent</strong> (same day).
+        Everything else stays as <strong>Other</strong> and is left out of the capacity figures: nurse and HCA clinics, blood tests,
+        vaccinations, procedures and admin. A first pass has been made from the slot names; anything marked Check this is a guess worth a look.
+      </p>
 
-      {/* Duty doctor slot(s) — separate box. Usually only 1–2 slots, so it
-          doesn't belong as a per-row toggle on every slot type. Pick from
-          the dropdown; selected slots show as removable chips. */}
-      <div style={{ padding: 14, background: 'rgba(139,92,246,0.06)', border: '1px solid rgba(139,92,246,0.25)', borderRadius: 'var(--r-md)' }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--duty-fg)', marginBottom: 4 }}>Duty doctor slot(s)</div>
-        <div className="text-meta text-slate-400 mb-2.5 leading-normal">
-          Which slot type(s) are your duty / on-call doctor slots? Usually just 1–2. The huddle and
-          Today views highlight these separately.
-        </div>
-        <div className="flex flex-wrap gap-2 items-center">
-          {(slotFilters.dutyDoctorSlot || []).map(slot => (
-            <span key={slot} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 8px 4px 10px', background: 'rgba(139,92,246,0.18)', border: '1px solid rgba(139,92,246,0.4)', borderRadius: 'var(--r-pill)', fontSize: 12, color: '#ddd6fe', fontFamily: "var(--font-mono)" }}>
-              {slot}
-              <button type="button" onClick={() => toggleDuty(slot)} title="Remove" style={{ background: 'none', border: 'none', color: 'var(--duty-fg)', cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: 0 }}>×</button>
-            </span>
-          ))}
-          <select
-            value=""
-            onChange={(e) => { if (e.target.value) toggleDuty(e.target.value); }}
-            style={{ padding: '6px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(139,92,246,0.4)', borderRadius: 'var(--r-md)', color: 'var(--g-text-hi)', fontSize: 12, cursor: 'pointer', maxWidth: 320 }}
-          >
-            <option value="">+ Add a duty slot…</option>
-            {slotTypes.filter(s => !(slotFilters.dutyDoctorSlot || []).includes(s)).map(s => (
-              <option key={s} value={s}>{s}</option>
+      {/* Duty doctor: usually one or two slot types, so chosen apart from the list */}
+      <div className="sl-in" style={{ padding: '12px 16px' }}>
+        <label htmlFor="wz-duty" style={{ display: 'block', fontWeight: 500, color: 'var(--g-text-hi)' }}>Duty doctor slot types</label>
+        <p className="sl-d" style={{ margin: '2px 0 8px', fontSize: 13, lineHeight: 1.5 }}>
+          The slot types that mean the duty or on-call doctor. Usually one or two. Today shows who holds them.
+        </p>
+        {dutySlots.length > 0 && (
+          <ul style={{ listStyle: 'none', margin: '0 0 8px', padding: 0 }}>
+            {dutySlots.map((slot) => (
+              <li key={slot} className="sl-row" style={{ padding: '4px 0', flexWrap: 'wrap' }}>
+                <span className="sl-m" style={{ flex: '1 1 200px', minWidth: 0, overflowWrap: 'anywhere' }}>{slot}</span>
+                <button type="button" className="sl-link" style={{ minHeight: 44 }} onClick={() => toggleDuty(slot)} aria-label={`Remove ${slot} from the duty doctor slot types`}>Remove</button>
+              </li>
             ))}
-          </select>
-        </div>
+          </ul>
+        )}
+        <select id="wz-duty" value="" onChange={(e) => { if (e.target.value) toggleDuty(e.target.value); }} style={{ ...FIELD, maxWidth: 420, cursor: 'pointer' }}>
+          <option value="">Add a duty doctor slot type</option>
+          {slotTypes.filter((s) => !dutySlots.includes(s)).map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
       </div>
 
-      <div className="flex items-center gap-2.5 flex-wrap text-meta">
-        <SummaryPill colour="var(--state-ok)" label="Routine" count={summary.routine} />
-        <SummaryPill colour="#f97316" label="Urgent" count={summary.urgent} />
-        <SummaryPill colour="var(--g-text-faint)" label="Other" count={summary.other} />
-        <SummaryPill colour="#8b5cf6" label="Duty doctor" count={summary.duty} />
-        <span style={{ marginLeft: 'auto', fontSize: 11, color: saving ? 'var(--g-text-mid)' : (savedAt ? 'var(--state-ok)' : 'var(--meta)') }}>
-          {saving ? 'Saving…' : (savedAt ? '✓ Saved' : 'Auto-saves on change')}
+      <div className="sl-r" style={{ flexWrap: 'wrap', gap: 6 }}>
+        <span className="sl-chip sl-chip-mute">{summary.routine} routine</span>
+        <span className="sl-chip sl-chip-mute">{summary.urgent} urgent</span>
+        <span className="sl-chip sl-chip-mute">{summary.other} other</span>
+        <span className="sl-chip sl-chip-mute">{summary.duty} duty doctor</span>
+        <span style={{ marginLeft: 'auto' }}>
+          {saving || savedAt
+            ? <SaveState state={saving ? 'saving' : 'saved'} />
+            : <span className="sl-d" style={{ fontSize: 13 }}>Saves as you choose</span>}
         </span>
       </div>
 
       {pendingCategorySuggestions && (
-        <div style={{
-          padding: 12,
-          background: 'rgba(168,85,247,0.08)',
-          border: '1px solid rgba(168,85,247,0.25)',
-          borderRadius: 'var(--r-md)',
-          display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
-          fontSize: 12, color: 'var(--g-text-soft)',
-        }}>
-          <span>
-            <strong style={{ color: 'var(--duty-fg)' }}>Suggestions available</strong> — we have
-            guessed categories based on slot names. Apply them all in one go or click
-            through individually.
+        <div className="sl-in sl-r" style={{ padding: '10px 14px', flexWrap: 'wrap', gap: '8px 14px' }}>
+          <span style={{ flex: '1 1 260px', minWidth: 0, lineHeight: 1.45 }}>
+            Some slot types still marked Other have a suggested category from their name.
           </span>
-          <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-            <button type="button" onClick={applyCategorySuggestions} style={pillButton('#a855f7')}>
-              Apply category suggestions
-            </button>
-          </span>
+          <button type="button" className="sl-btn" onClick={applyCategorySuggestions}>Use the suggestions</button>
         </div>
       )}
 
-      <div style={{
-        border: '1px solid rgba(255,255,255,0.06)',
-        borderRadius: 'var(--r-md)',
-        overflow: 'hidden',
-      }}>
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 300px',
-          padding: '8px 14px',
-          background: 'rgba(255,255,255,0.03)',
-          fontSize: 11, fontWeight: 600, color: 'var(--g-text-mid)',
-          textTransform: 'uppercase', letterSpacing: 0.4,
-        }}>
-          <div>Slot type</div>
-          <div className="text-center">Category</div>
-        </div>
-        {slotTypes.map((slot, i) => {
+      <ul className="sl-in" style={{ listStyle: 'none', margin: 0, padding: '0 14px' }}>
+        {slotTypes.map((slot) => {
           const cat = categoryOf(slot);
           const sug = suggestSlotCategoryWithConfidence(slot);
           const suggested = sug?.category || null;
           const confidence = sug?.confidence || null;
-          // Auto-applied indicator: the current value matches what the
-          // suggestion would say AND the user hasn't explicitly clicked
-          // this row. Once they click, userTouched gains the slot and
-          // the indicator disappears.
           const touched = userTouched.has(slot);
-          const isAutoApplied = !touched && (suggested && cat === suggested);
+          const isAutoApplied = !touched && suggested && cat === suggested && cat !== 'other';
           const showCategorySuggestion = cat === 'other' && suggested !== null;
           return (
-            <div
-              key={slot}
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 300px',
-                alignItems: 'center', gap: 8,
-                padding: '10px 14px',
-                background: i % 2 === 0 ? 'rgba(255,255,255,0.015)' : 'transparent',
-                borderTop: '1px solid rgba(255,255,255,0.04)',
-              }}
-            >
-              <div>
-                <div style={{ fontSize: 13, color: 'var(--g-text-soft)', fontFamily: "var(--font-mono)", display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                  {slot}
-                  {/* Auto-applied tag: subtle confidence indicator
-                      sitting next to the slot name. High confidence
-                      gets a green tick, medium gets an amber tilde
-                      (suggesting "double-check this one"). Disappears
-                      once the user clicks the picker. */}
-                  {isAutoApplied && confidence === 'high' && cat !== 'other' && (
-                    <span title="Confident auto-suggestion based on the slot name" style={{
-                      fontSize:11, padding: '1px 7px', borderRadius: 'var(--r-pill)',
-                      background: 'rgba(16,185,129,0.12)',
-                      border: '1px solid rgba(16,185,129,0.3)',
-                      color: 'var(--c-mint)', letterSpacing: 0.4, fontFamily: 'inherit',
-                    }}>✓ AUTO</span>
-                  )}
-                  {isAutoApplied && confidence === 'medium' && cat !== 'other' && (
-                    <span title="Educated guess — worth double-checking" style={{
-                      fontSize:11, padding: '1px 7px', borderRadius: 'var(--r-pill)',
-                      background: 'rgba(251,191,36,0.10)',
-                      border: '1px solid rgba(251,191,36,0.3)',
-                      color: 'var(--c-amber-2)', letterSpacing: 0.4, fontFamily: 'inherit',
-                    }}>~ CHECK</span>
-                  )}
-                </div>
-                {showCategorySuggestion && (
-                  <div style={{ marginTop: 2, fontSize: 11, color: 'var(--c-violet)' }}>
-                    Suggested: <strong style={{ color: suggested === 'urgent' ? '#fdba74' : 'var(--g-text-soft)' }}>{suggested}</strong>
-                    {confidence === 'medium' && <span className="text-slate-400"> (medium confidence)</span>}
-                  </div>
+            <li key={slot} className="sl-row" style={{ flexWrap: 'wrap', gap: '6px 12px', padding: '8px 0' }}>
+              <span style={{ flex: '1 1 220px', minWidth: 0, lineHeight: 1.4 }}>
+                <span className="sl-m" style={{ overflowWrap: 'anywhere' }}>{slot}</span>
+                {/* How the category got there, until the practice chooses for itself */}
+                {isAutoApplied && confidence === 'high' && (
+                  <span className="sl-chip sl-chip-ok" style={{ marginLeft: 8 }} title="Filled in from the slot name, with confidence">Filled in</span>
                 )}
-              </div>
-              <div className="flex justify-center">
-                <SlotCategoryPicker value={cat} onChange={(c) => setCategory(slot, c)} />
-              </div>
-            </div>
+                {isAutoApplied && confidence === 'medium' && (
+                  <span className="sl-chip sl-chip-tight" style={{ marginLeft: 8 }} title="A guess from the slot name: worth checking">Check this</span>
+                )}
+                {showCategorySuggestion && (
+                  <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>
+                    Suggested: {suggested}{confidence === 'medium' ? ' (a guess)' : ''}
+                  </span>
+                )}
+              </span>
+              <span role="group" aria-label={`Category for ${slot}`} className="sl-seg" style={{ flex: 'none' }}>
+                {CATEGORIES.map(([id, label]) => (
+                  <button key={id} type="button" aria-pressed={cat === id} onClick={() => setCategory(slot, id)}>{label}</button>
+                ))}
+              </span>
+            </li>
           );
         })}
-      </div>
+      </ul>
 
-      {error && <div style={errorText}>{error}</div>}
+      {error && <Note tone="short">The slot types were not saved. {error}</Note>}
 
-      <div className="text-caption text-slate-400 leading-normal">
-        These can be changed any time from Practice settings → Demand.
-      </div>
-    </div>
+      <p className="sl-d" style={{ margin: 0, fontSize: 13 }}>
+        These can be changed at any time under Practice settings, Slot filters.
+      </p>
+    </>
   );
 }
 
-function SummaryPill({ colour, label, count }) {
-  return (
-    <span style={{
-      padding: '4px 10px',
-      background: `${colour}22`,
-      border: `1px solid ${colour}66`,
-      borderRadius: 'var(--r-pill)',
-      color: colour,
-      fontWeight: 500,
-    }}>
-      {count} {label}
-    </span>
-  );
-}
-
-function pillButton(colour) {
-  return {
-    padding: '5px 12px',
-    fontSize: 11, fontWeight: 500,
-    background: `${colour}22`,
-    color: colour,
-    border: `1px solid ${colour}66`,
-    borderRadius: 'var(--r-sm)',
-    cursor: 'pointer',
-    fontFamily: 'inherit',
-  };
-}
-
-function SlotCategoryPicker({ value, onChange }) {
-  const options = [
-    { id: 'routine', label: 'Routine', colour: 'var(--state-ok)' },
-    { id: 'urgent',  label: 'Urgent',  colour: '#f97316' },
-    { id: 'other',   label: 'Other',   colour: 'var(--g-text-faint)' },
-  ];
-  return (
-    <div style={{
-      display: 'flex',
-      background: 'rgba(0,0,0,0.25)',
-      borderRadius: 'var(--r-sm)',
-      padding: 2,
-      gap: 2,
-    }}>
-      {options.map(o => {
-        const active = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => onChange(o.id)}
-            style={{
-              padding: '5px 10px',
-              fontSize: 11, fontWeight: 500,
-              background: active ? o.colour : 'transparent',
-              color: active ? 'var(--g-text-max)' : 'var(--g-text-mid)',
-              border: 'none', borderRadius: 'var(--r-sm)',
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-              transition: 'background 0.12s, color 0.12s',
-            }}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-// ─── Step 4: Clinician roles + working pattern ────────────────────────
-// After slot types but before sites/demand. The wizard embeds the
-// full QuickSetupTable from the Practice → Clinicians tab so the
-// user gets every feature without the wizard having to maintain a
-// second, simpler version: role section dividers, bulk toolbar
-// (set role / status / buddy cover across selected rows), per-row
-// inline editing of every field, working days grid modal, clinician
-// details side panel, and "needs attention" amber highlights for
-// rows with missing initials or placeholder roles.
-//
-// "Sorted" — reported back to the wizard via onSortedChange — means
-// every active clinician has a working pattern. The step is optional;
-// users who don't want to fix patterns now can skip and come back
-// later via Practice → Clinicians.
-
-// "Reviewed" = there are active clinicians and each has a role assigned.
-// Role is the meaningful per-clinician decision on this step (and drives
-// buddy-cover defaults). Used both at load and live as the table is edited.
-
-// Final step: a summary of everything before finishing. Shows each step's
-// status (done / needs attention / skipped) with a jump button so the user
-// can fill in anything optional before completing. Crucially this is its
-// own step, so it never reports the step you are currently on as "skipped".
 function ReviewStep({ steps, stepDone, canComplete, requiredIncomplete, goToStep }) {
   const rows = steps.slice(0, -1).map((s, i) => ({ s, i, done: !!stepDone[i] }));
   return (
-    <div className="flex flex-col gap-4">
-      <p style={fieldHelp}>
+    <>
+      <p style={PROSE}>
         {canComplete
-          ? "Here's everything. You can finish now and head to your dashboard, or jump back to fill in anything optional first."
-          : 'Almost there — finish the required step(s) highlighted below, then you can complete setup.'}
+          ? 'This is everything. Finish now and open Today, or go back to any optional step first. All of it can be changed later in Practice settings.'
+          : `Nearly there. ${requiredIncomplete.map((s) => s.title).join(' and ')} still ${requiredIncomplete.length === 1 ? 'needs' : 'need'} finishing before setup can be completed.`}
       </p>
-      <div className="flex flex-col gap-2">
+      <ul className="sl-in" style={{ listStyle: 'none', margin: 0, padding: '0 14px' }}>
         {rows.map(({ s, i, done }) => {
           const state = done ? 'done' : (s.required ? 'todo' : 'optional');
-          const colour = state === 'done' ? 'var(--state-ok)' : state === 'todo' ? 'var(--state-tight)' : '#64748b';
-          const label = state === 'done' ? 'Done' : state === 'todo' ? 'Needs attention' : 'Skipped (optional)';
           return (
-            <div key={s.id} style={{
-              display: 'flex', alignItems: 'center', gap: 12,
-              padding: '10px 14px',
-              background: 'rgba(255,255,255,0.03)',
-              border: '1px solid rgba(255,255,255,0.07)',
-              borderRadius: 'var(--r-md)',
-              opacity: state === 'optional' ? 0.75 : 1,
-            }}>
-              <span style={{ width: 9, height: 9, borderRadius: '50%', background: colour, flexShrink: 0 }} />
-              <div className="flex-1 min-w-0">
-                <div className="text-body text-slate-200">{s.title}</div>
-                <div style={{ fontSize: 12, color: colour }}>{label}</div>
-              </div>
-              {!done && (
-                <button type="button" onClick={() => goToStep(i)} style={pillButton(state === 'todo' ? '#f59e0b' : '#64748b')}>
-                  {state === 'todo' ? 'Complete' : 'Add now'} →
-                </button>
-              )}
-            </div>
+            <li key={s.id} className="sl-row" style={{ flexWrap: 'wrap', gap: '6px 12px', padding: '8px 0' }}>
+              <span style={{ flex: '1 1 200px', minWidth: 0, color: 'var(--g-text-hi)' }}>{i + 1}. {s.title}</span>
+              <span className={`sl-chip ${state === 'done' ? 'sl-chip-ok' : state === 'todo' ? 'sl-chip-tight' : 'sl-chip-mute'}`}>
+                {state === 'done' ? 'Done' : state === 'todo' ? 'Needed' : 'Not set up'}
+              </span>
+              <button type="button" className="sl-btn" style={{ minWidth: 92 }} onClick={() => goToStep(i)} aria-label={`${done ? 'Review' : 'Go to'} step ${i + 1}, ${s.title}`}>
+                {done ? 'Review' : state === 'todo' ? 'Finish it' : 'Set up'}
+              </button>
+            </li>
           );
         })}
-      </div>
-      {!canComplete && (
-        <div className="text-body-sm text-amber-400 leading-normal">
-          You still need to finish {requiredIncomplete.map(s => s.title).join(' and ')} before you can complete setup.
-        </div>
-      )}
-    </div>
+      </ul>
+    </>
   );
 }
 
@@ -2734,39 +1984,26 @@ function ClinicianRolesStep({ practiceId, onSortedChange }) {
   }, [loadAll]);
 
   if (loading) {
-    return (
-      <div className="flex flex-col gap-[18px]">
-        <p style={fieldHelp}>Loading your clinician list…</p>
-      </div>
-    );
+    return <p className="sl-d" role="status" style={PROSE}>Loading your team…</p>;
   }
 
   if (error) {
-    return (
-      <div className="flex flex-col gap-[18px]">
-        <p style={fieldHelp}>Couldn't load clinicians: {error}</p>
-      </div>
-    );
+    return <Note tone="short">The team could not be loaded. {error}</Note>;
   }
 
   if (!initialClinicians || initialClinicians.length === 0) {
     return (
-      <div className="flex flex-col gap-[18px]">
-        <p style={fieldHelp}>
-          No active clinicians yet. Go back to step 3 (Appointment data) and upload
-          your EMIS CSV — your team gets built automatically from the appointment list.
-        </p>
-      </div>
+      <Note tone="tight" title="No clinicians yet.">
+        Go back to the Appointment data step and upload the EMIS CSV: the team is built from the clinicians in it.
+      </Note>
     );
   }
 
   return (
-    <div className="flex flex-col gap-[18px]">
-      <p style={fieldHelp}>
-        Here's your team. Edit roles inline, use the toolbar for bulk changes, and
-        click <strong className="text-cyan-300">Working days grid</strong> in
-        the toolbar to set everyone's AM/PM pattern. This is the same view you
-        get later under Team → People on the dashboard — you can come back here any time.
+    <>
+      <p style={PROSE}>
+        This is your team as read from the appointment report. Check each person&apos;s role, then choose Working days
+        in the toolbar to set who works which mornings and afternoons. The same list is under Team, People afterwards.
       </p>
       <QuickSetupTable
         practiceId={practiceId}
@@ -2775,7 +2012,7 @@ function ClinicianRolesStep({ practiceId, onSortedChange }) {
         sites={sites}
         onCliniciansChange={(list) => onSortedChange?.(isCliniciansReviewed(list))}
       />
-    </div>
+    </>
   );
 }
 
@@ -2873,120 +2110,78 @@ function SitesStep({ practiceId, parsedCsv, sites, setSites }) {
   };
 
   if (!parsedCsv) {
-    return <UploadFirstPrompt message="Once you've uploaded your EMIS appointment CSV, we'll detect the practice sites from appointment locations and let you pick a colour for each." />;
+    return <UploadFirstPrompt message="Sites are read from the locations in the EMIS appointment report." />;
   }
 
   if (displayedSites.length === 0) {
     return (
-      <div className="flex flex-col gap-3.5">
-        <p style={fieldHelp}>
-          We didn't find any site/location entries in your CSV. Most single-site
-          practices won't need to configure this. You can add sites manually later
-          via the v3 Room Settings page if needed.
-        </p>
-      </div>
+      <p style={PROSE}>
+        No site or location names were found in the report, which is usual for a practice with one site.
+        There is nothing to set here. Sites can be added later under Rooms.
+      </p>
     );
   }
 
   return (
-    <div className="flex flex-col gap-[18px]">
-      <p style={fieldHelp}>
-        We found <strong className="text-slate-300">{displayedSites.length}</strong> site
-        {displayedSites.length === 1 ? '' : 's'} in your CSV appointment data. Each gets a
-        colour that's used consistently across the dashboard (Who's In, capacity bars, room
-        allocation). Pick something distinctive for each, or skip — defaults work fine.
+    <>
+      <p style={PROSE}>
+        {displayedSites.length === 1 ? 'One site was' : `${displayedSites.length} sites were`} found in the appointment report.
+        Each has a colour that marks it across the dashboard: who is in, the capacity bars and the rooms. Choose one for each, or leave them as they are.
       </p>
 
-      <div className="flex items-center justify-end">
-        <span style={{ fontSize: 11, color: saving ? 'var(--g-text-mid)' : (savedAt ? 'var(--state-ok)' : 'var(--meta)') }}>
-          {saving ? 'Saving…' : (savedAt ? '✓ Saved' : 'Auto-saves on change')}
-        </span>
-      </div>
-
-      <div style={{
-        border: '1px solid rgba(255,255,255,0.06)',
-        borderRadius: 'var(--r-md)',
-        overflow: 'hidden',
-      }}>
-        {displayedSites.map((site, i) => (
-          <div
-            key={site.id}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 12,
-              padding: '12px 14px',
-              background: i % 2 === 0 ? 'rgba(255,255,255,0.015)' : 'transparent',
-              borderBottom: i < displayedSites.length - 1 ? '1px solid rgba(255,255,255,0.04)' : 'none',
-            }}
-          >
-            <div style={{
-              width: 28, height: 28, borderRadius: 'var(--r-sm)',
-              background: site.colour,
-              flexShrink: 0,
-              border: '1px solid rgba(255,255,255,0.1)',
-            }} />
-            <div className="flex-1 text-body-sm text-slate-300 font-medium">
-              {site.name}
-            </div>
-            <ColourPicker
-              value={site.colour}
-              onChange={(c) => updateColour(site.id, c)}
-            />
-            <button
-              type="button"
-              onClick={() => removeSite(site.id)}
-              title="Remove this site"
-              style={{
-                padding: '4px 8px', fontSize: 11,
-                background: 'transparent',
-                border: '1px solid rgba(255,255,255,0.08)',
-                color: 'var(--g-text-mid)', borderRadius: 'var(--r-sm)',
-                cursor: 'pointer', fontFamily: 'inherit',
-              }}
-            >×</button>
-          </div>
+      <ul className="sl-in" style={{ listStyle: 'none', margin: 0, padding: '0 14px' }}>
+        {displayedSites.map((site) => (
+          <li key={site.id} className="sl-row" style={{ flexWrap: 'wrap', gap: '8px 14px', padding: '10px 0' }}>
+            <span className="sl-r" style={{ flex: '1 1 180px', minWidth: 0, gap: 10 }}>
+              <span aria-hidden="true" style={{ width: 22, height: 22, borderRadius: 6, background: site.colour, flex: 'none' }} />
+              <span style={{ fontWeight: 500, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>{site.name}</span>
+            </span>
+            <ColourPicker value={site.colour} onChange={(c) => updateColour(site.id, c)} name={site.name} />
+            <button type="button" className="sl-btn" onClick={() => removeSite(site.id)} aria-label={`Remove ${site.name}`}>Remove</button>
+          </li>
         ))}
+      </ul>
+
+      <div className="sl-r" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <span className="sl-d" style={{ fontSize: 13 }}>Rooms at each site are added later under Rooms.</span>
+        {saving || savedAt
+          ? <SaveState state={saving ? 'saving' : 'saved'} />
+          : <span className="sl-d" style={{ fontSize: 13 }}>Saves as you choose</span>}
       </div>
 
-      {error && <div style={errorText}>{error}</div>}
-
-      <div className="text-caption text-slate-400 leading-normal">
-        Sites can also be edited later from the v3 Room Settings page (rooms, grid size, etc.).
-      </div>
-    </div>
+      {error && <Note tone="short">The sites were not saved. {error}</Note>}
+    </>
   );
 }
 
-function ColourPicker({ value, onChange }) {
+const SITE_COLOUR_NAMES = ['Violet', 'Cyan', 'Orange', 'Pink', 'Lime', 'Blue', 'Teal', 'Purple', 'Yellow', 'Grey'];
+
+function ColourPicker({ value, onChange, name }) {
   return (
-    <div className="flex gap-1 flex-wrap">
-      {SITE_COLOUR_PRESETS.map(c => {
+    <span role="group" aria-label={`Colour for ${name}`} className="sl-r" style={{ flexWrap: 'wrap', gap: 4 }}>
+      {SITE_COLOUR_PRESETS.map((c, i) => {
         const active = c.toLowerCase() === (value || '').toLowerCase();
         return (
           <button
             key={c}
             type="button"
             onClick={() => onChange(c)}
-            title={c}
-            style={{
-              width: 22, height: 22,
-              padding: 0,
-              background: c,
-              border: active ? '2px solid white' : '1px solid rgba(255,255,255,0.15)',
-              borderRadius: 'var(--r-sm)',
-              cursor: 'pointer',
-              transition: 'transform 0.1s',
-              transform: active ? 'scale(1.08)' : 'scale(1)',
-            }}
-          />
+            aria-pressed={active}
+            aria-label={SITE_COLOUR_NAMES[i]}
+            title={SITE_COLOUR_NAMES[i]}
+            style={{ width: 32, height: 32, padding: 0, borderRadius: 8, cursor: 'pointer', background: c, color: '#0b1220', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              border: active ? '2px solid var(--g-text-max)' : '1px solid var(--sl-btn-bd)' }}
+          >
+            {active && <Tick size={14} />}
+          </button>
         );
       })}
-    </div>
+    </span>
   );
 }
 
-
 // ─── Step 6: Demand history (optional) ─────────────────────────────────
-function DemandStep({ practiceId, practiceSlug, hasDemandData, setHasDemandData, onContinue }) {
+function DemandStep({ practiceId, hasDemandData, setHasDemandData }) {
   const supabase = createClient();
   const [howToOpen, setHowToOpen] = useState(null); // 'askmygp' | 'anima' | null
   const [addingMore, setAddingMore] = useState(false);
@@ -3029,97 +2224,55 @@ function DemandStep({ practiceId, practiceSlug, hasDemandData, setHasDemandData,
     }
     return { totalRows: rows, totalSpanDays: span, earliest: earliestStr, latest: latestStr };
   }, [historySummary]);
+  const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
   return (
-    <div className="flex flex-col gap-[18px]">
-      <p style={fieldHelp}>
-        GPDash can predict demand for any future date based on your historical patterns —
-        day of week, school holidays, weather, and so on. Upload an export from{' '}
-        <strong className="text-slate-300">AskMyGP</strong> or{' '}
-        <strong className="text-slate-300">Anima</strong> to calibrate the model
-        to your practice. The file format is auto-detected — drop the CSV and we'll
-        figure out which one. You can skip this and add it later.
+    <>
+      <p style={PROSE}>
+        GPDash predicts how many patient requests to expect on any day from your own history: the day of the week,
+        school holidays, the weather and so on. Upload an export from <strong>AskMyGP</strong> or <strong>Anima</strong> to
+        calibrate it to your practice. The kind of file is worked out for you. You can skip this and add it later.
       </p>
 
       {hasDemandData ? (
-        <div style={{
-          padding: 16,
-          background: 'rgba(16,185,129,0.06)',
-          border: '1px solid rgba(16,185,129,0.25)',
-          borderRadius: 'var(--r-md)',
-        }}>
-          <div className="flex items-center gap-3 mb-3.5">
-            <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <CheckIcon />
-            </div>
-            <div>
-              <div className="text-body text-emerald-300 font-semibold">Demand data uploaded</div>
-              <div className="text-meta text-slate-400 mt-0.5">
-                {totalRows > 0 ? (
-                  <>{totalRows.toLocaleString()} rows{totalSpanDays > 0 && <> · {totalSpanDays} day{totalSpanDays === 1 ? '' : 's'} of history</>}{earliest && latest && <> ({new Date(earliest).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} → {new Date(latest).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })})</>}</>
-                ) : (
-                  'Calibration complete'
-                )}
-              </div>
-            </div>
+        <div className="sl-in" style={{ padding: '14px 16px' }}>
+          <div className="sl-r" style={{ flexWrap: 'wrap', gap: '6px 12px', marginBottom: totalSpanDays > 0 ? 12 : 0 }}>
+            <span className="sl-chip sl-chip-ok">Demand history uploaded</span>
+            <span className="sl-d" style={{ fontSize: 13 }}>
+              {totalRows > 0
+                ? <>{totalRows.toLocaleString('en-GB')} {totalRows === 1 ? 'day' : 'days'} of data{earliest && latest && <>, {day(earliest)} to {day(latest)}</>}</>
+                : 'The model has been calibrated.'}
+            </span>
           </div>
           {totalSpanDays > 0 && (
-            <div>
-              <div style={{ fontSize: 11, color: 'var(--g-text-mid)', letterSpacing: 0.5, fontWeight: 600, marginBottom: 8 }}>
-                MODEL FEATURES UNLOCKED
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <FeatureRow
-                  on={totalRows >= 1}
-                  label="Baseline demand"
-                  hint="Average daily demand from your data"
-                />
-                <FeatureRow
-                  on={totalRows >= 20}
-                  label="Day-of-week effects"
-                  hint={totalRows >= 20 ? "Mondays vs Fridays calibrated to your practice" : `Need 20+ rows — currently ${totalRows}`}
-                />
-                <FeatureRow
-                  on={totalSpanDays >= 90}
-                  label="Long-term growth trend"
-                  hint={totalSpanDays >= 90 ? "Growth slope calibrated from 90+ days of data" : `Need 90+ days of history — currently ${totalSpanDays}`}
-                />
-                <FeatureRow
-                  on={totalSpanDays >= 270}
-                  label="Monthly seasonality"
-                  hint={totalSpanDays >= 270 ? "Full-year patterns (school holidays, winter pressures)" : `Need 270+ days of history — currently ${totalSpanDays}. Upload more history to unlock`}
-                />
-              </div>
-            </div>
+            <>
+              <div className="sl-k" style={{ marginBottom: 4 }}>What the model can now use</div>
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                <FeatureRow on={totalRows >= 1} label="Baseline demand" hint="The average number of requests a day." />
+                <FeatureRow on={totalRows >= 20} label="Day of the week"
+                  hint={totalRows >= 20 ? 'Mondays against Fridays, from your own numbers.' : `Needs 20 days of data; there are ${totalRows}.`} />
+                <FeatureRow on={totalSpanDays >= 90} label="Growth over time"
+                  hint={totalSpanDays >= 90 ? 'The trend across 90 days or more.' : `Needs 90 days of history; there are ${totalSpanDays}.`} />
+                <FeatureRow on={totalSpanDays >= 270} label="Time of year"
+                  hint={totalSpanDays >= 270 ? 'School holidays and winter pressure across the year.' : `Needs 270 days of history; there are ${totalSpanDays}.`} />
+              </ul>
+            </>
           )}
-          <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-            <div className="text-meta text-slate-300 mb-2.5">
-              {totalSpanDays >= 270
-                ? 'You have enough history to unlock every model feature. Add more any time, or carry on.'
-                : 'More history unlocks more of the model (90+ days for the growth trend, 270+ for full-year seasonality). You can add more now, or carry on and top it up later from the Demand tab.'}
-            </div>
-            <div className="flex gap-2.5 flex-wrap">
-              {!addingMore && (
-                <button type="button" onClick={() => setAddingMore(true)} style={pillButton('#6366f1')}>
-                  + Add more history
-                </button>
-              )}
-              {onContinue && (
-                <button type="button" onClick={onContinue} style={{ ...pillButton('#10b981'), background: '#10b981', color: '#06281e', borderColor: '#10b981' }}>
-                  Looks good — continue
-                </button>
-              )}
-            </div>
-            {addingMore && (
-              <div className="mt-3.5">
-                <DemandUpload
-                  practiceId={practiceId}
-                  demandSettings={null}
-                  history={[]}
-                  onUploadSuccess={() => { loadHistory(); setAddingMore(false); }}
-                />
-              </div>
+          <p className="sl-d" style={{ margin: '12px 0 10px', fontSize: 13, lineHeight: 1.5, maxWidth: '70ch' }}>
+            {totalSpanDays >= 270
+              ? 'There is enough history for every part of the model. More can be added at any time.'
+              : 'More history lets the model use more. Add it now, or later under Practice settings, Targets and demand model.'}
+          </p>
+          {!addingMore
+            ? <button type="button" className="sl-btn" onClick={() => setAddingMore(true)}>Add more history</button>
+            : (
+              <DemandUpload
+                practiceId={practiceId}
+                demandSettings={null}
+                history={[]}
+                onUploadSuccess={() => { loadHistory(); setAddingMore(false); }}
+              />
             )}
-          </div>
         </div>
       ) : (
         <DemandUpload
@@ -3130,91 +2283,43 @@ function DemandStep({ practiceId, practiceSlug, hasDemandData, setHasDemandData,
         />
       )}
 
-      {/* Per-source how-to guides — expandable so they don't overwhelm
-          the page. The two tools have different export flows, so a
-          single set of instructions doesn't work. */}
-      <div style={{
-        border: '1px solid rgba(255,255,255,0.08)',
-        borderRadius: 'var(--r-md)',
-        overflow: 'hidden',
-      }}>
-        <HowToHeader
-          title="How to export from AskMyGP"
-          open={howToOpen === 'askmygp'}
-          onClick={() => setHowToOpen(howToOpen === 'askmygp' ? null : 'askmygp')}
-        />
-        {howToOpen === 'askmygp' && (
-          <div style={howToBody}>
-            <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <li>Log in to AskMyGP and open the <strong>Reports</strong> module.</li>
-              <li>Choose <strong>"Crosstab — Demand data"</strong> from the list of standard reports.</li>
-              <li>Pick the date range you want (12 months recommended for the best calibration).</li>
-              <li>Click <strong>Export</strong> and save the CSV.</li>
-              <li>Drop it onto the upload area above.</li>
-            </ol>
-            <p style={{ margin: '10px 0 0', color: 'var(--g-text-mid)', fontSize: 12 }}>
-              The file is UTF-16 tab-separated — that's normal, our parser handles it.
-            </p>
-          </div>
-        )}
-        <HowToHeader
-          title="How to export from Anima"
-          open={howToOpen === 'anima'}
-          onClick={() => setHowToOpen(howToOpen === 'anima' ? null : 'anima')}
-        />
-        {howToOpen === 'anima' && (
-          <div style={howToBody}>
-            <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <li>In Anima, go to <strong>Admin → Audit results</strong>.</li>
-              <li>Filter by <strong>Event: patientReviewSubmit</strong> over the date range you want.</li>
-              <li>Click <strong>Export</strong> — the file is named <span style={{ fontFamily: "var(--font-mono)", color: 'var(--g-text-mid)' }}>ExportedAuditResults_*.csv</span>.</li>
-              <li>Drop it onto the upload area above.</li>
-            </ol>
-            <p style={{ margin: '10px 0 0', color: 'var(--g-text-mid)', fontSize: 12 }}>
-              Both direct patient submissions and staff-proxy entries (receptionist phone-ins)
-              count toward your demand total — same as AskMyGP.
-            </p>
-          </div>
-        )}
+      {/* The two tools export differently, so each has its own steps */}
+      <div>
+        <Disclosure title="How to export from AskMyGP" id="wz-how-askmygp" open={howToOpen === 'askmygp'} onClick={() => setHowToOpen(howToOpen === 'askmygp' ? null : 'askmygp')}>
+          <ol style={STEP_LIST}>
+            <li>Sign in to AskMyGP and open <strong>Reports</strong>.</li>
+            <li>Choose <strong>Crosstab, Demand data</strong> from the standard reports.</li>
+            <li>Pick the dates you want. Twelve months gives the best calibration.</li>
+            <li>Choose <strong>Export</strong> and save the CSV.</li>
+            <li>Drop it onto the upload area above.</li>
+          </ol>
+        </Disclosure>
+        <Disclosure title="How to export from Anima" id="wz-how-anima" open={howToOpen === 'anima'} onClick={() => setHowToOpen(howToOpen === 'anima' ? null : 'anima')}>
+          <ol style={STEP_LIST}>
+            <li>In Anima, go to <strong>Admin</strong>, then <strong>Audit results</strong>.</li>
+            <li>Filter by the event <strong>patientReviewSubmit</strong> across the dates you want.</li>
+            <li>Choose <strong>Export</strong>. The file is named <span className="sl-m">ExportedAuditResults_*.csv</span>.</li>
+            <li>Drop it onto the upload area above.</li>
+          </ol>
+          <p className="sl-d" style={{ margin: '10px 0 0', fontSize: 13 }}>
+            Requests sent in by patients and those entered by staff on a patient&apos;s behalf both count, as they do for AskMyGP.
+          </p>
+        </Disclosure>
       </div>
-
-      <div className="text-caption text-slate-400 leading-normal">
-        Don't have a demand CSV handy? Skip for now — you can upload it any time from the
-        Demand tab on your practice settings page.
-      </div>
-    </div>
+    </>
   );
 }
 
-// ─── Collapsible how-to row ────────────────────────────────────────────
-const howToBody = {
-  padding: '12px 16px 16px',
-  background: 'rgba(0,0,0,0.15)',
-  fontSize: 13, color: 'var(--g-text-soft)', lineHeight: 1.55,
-};
-function HowToHeader({ title, open, onClick }) {
+// One part of the demand model: whether there is enough history for it.
+function FeatureRow({ on, label, hint }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 10,
-        width: '100%', padding: '10px 14px',
-        background: open ? 'rgba(34,211,238,0.06)' : 'rgba(255,255,255,0.02)',
-        border: 'none',
-        borderTop: '1px solid rgba(255,255,255,0.04)',
-        color: 'var(--g-text-soft)', fontSize: 13, fontWeight: 500,
-        cursor: 'pointer', textAlign: 'left',
-        fontFamily: 'inherit',
-      }}
-    >
-      <span style={{
-        display: 'inline-block', width: 10, color: 'var(--c-cyan)',
-        transform: open ? 'rotate(90deg)' : 'rotate(0deg)',
-        transition: 'transform 0.15s',
-      }}>▶</span>
-      {title}
-    </button>
+    <li className="sl-row" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: '2px 12px', padding: '8px 0' }}>
+      <span className={`sl-chip ${on ? 'sl-chip-ok' : 'sl-chip-mute'}`} style={{ flex: 'none', minWidth: 68, justifyContent: 'center' }}>{on ? 'Ready' : 'Not yet'}</span>
+      <span style={{ flex: '1 1 220px', minWidth: 0, lineHeight: 1.4 }}>
+        <span style={{ display: 'block', color: 'var(--g-text-hi)', fontWeight: 500 }}>{label}</span>
+        {hint && <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>{hint}</span>}
+      </span>
+    </li>
   );
 }
 
@@ -3269,7 +2374,7 @@ function InvitesStep({ practiceId, hasInvites, setHasInvites, setDirty }) {
 
   const send = async () => {
     if (parsed.validEmails.length === 0) {
-      setError('Add at least one valid email address.');
+      setError('Enter at least one email address.');
       return;
     }
     setSending(true);
@@ -3281,7 +2386,7 @@ function InvitesStep({ practiceId, hasInvites, setHasInvites, setDirty }) {
     });
     setSending(false);
     if (err) {
-      setError(err.message || 'Could not send invites.');
+      setError(`No invites were sent. ${err.message || ''}`.trim());
       return;
     }
     setResult(data);
@@ -3292,190 +2397,80 @@ function InvitesStep({ practiceId, hasInvites, setHasInvites, setDirty }) {
 
   const sendDisabled = sending || parsed.validEmails.length === 0;
 
+  const n = parsed.validEmails.length;
+  const chips = (list, tone, strike) => (
+    <span className="sl-r" style={{ flexWrap: 'wrap', gap: 6 }}>
+      {list.map((e, i) => (
+        <span key={`${e}-${i}`} className={`sl-chip sl-chip-${tone}`} style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', textDecoration: strike ? 'line-through' : undefined }}>{e}</span>
+      ))}
+    </span>
+  );
+
   return (
-    <div className="flex flex-col gap-[18px]">
-      <p style={fieldHelp}>
-        Drop in some email addresses and we'll email each person an invite link.
-        They'll see your practice as soon as they accept. Skip this if you'd
-        rather have a poke around first.
+    <>
+      <p style={PROSE}>
+        Enter the email addresses of the people who should have access. Each is emailed an invitation by GPDash and sees the practice
+        once they accept. Everyone starts as a user; roles can be raised later under Practice settings, Users. Skip this to look around first.
       </p>
 
       <div>
-        <Label>Email addresses</Label>
+        <label htmlFor="wz-invites" style={{ display: 'block', fontWeight: 500, color: 'var(--g-text-hi)', marginBottom: 6 }}>Email addresses</label>
         <textarea
+          id="wz-invites"
           rows={4}
           value={emailsText}
-          onChange={e => setEmailsText(e.target.value)}
-          placeholder="anna@example.com, ben@example.com&#10;chris@example.com"
-          style={{ ...inputStyle, fontFamily: 'inherit', resize: 'vertical' }}
+          onChange={(e) => { setEmailsText(e.target.value); setError(''); }}
+          placeholder={'anna@example.com, ben@example.com\nchris@example.com'}
+          aria-describedby="wz-invites-help"
+          style={{ ...FIELD, minHeight: 110, padding: '10px 12px', lineHeight: 1.5, resize: 'vertical', display: 'block' }}
         />
-        <div className="text-caption text-slate-400 mt-1.5">
-          Comma, space, or newline-separated. We'll figure it out.
-        </div>
+        <div id="wz-invites-help" className="sl-d" style={{ fontSize: 13, marginTop: 6 }}>Separate them with commas, spaces or new lines.</div>
       </div>
 
-      {/* Inline parsing feedback — only render when there's something
-          to show. Distinguishes between valid (green chips), already-
-          seen duplicates (subdued chips), and invalid-format tokens
-          (amber chips with a tooltip suggesting what's wrong). */}
-      {(parsed.validEmails.length > 0 || parsed.invalid.length > 0 || parsed.duplicates.length > 0) && (
-        <div style={{
-          padding: 12,
-          background: 'rgba(255,255,255,0.02)',
-          border: '1px solid rgba(255,255,255,0.06)',
-          borderRadius: 'var(--r-md)',
-          display: 'flex', flexDirection: 'column', gap: 10,
-        }}>
-          {parsed.validEmails.length > 0 && (
+      {/* What was understood from the box, as it is typed */}
+      {(n > 0 || parsed.invalid.length > 0 || parsed.duplicates.length > 0) && (
+        <div className="sl-in" role="status" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {n > 0 && (
             <div>
-              <div style={{ fontSize: 11, color: 'var(--state-ok)', fontWeight: 600, marginBottom: 6, letterSpacing: 0.5 }}>
-                ✓ {parsed.validEmails.length} VALID EMAIL{parsed.validEmails.length === 1 ? '' : 'S'}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {parsed.validEmails.map(e => (
-                  <span key={e} style={{
-                    padding: '3px 10px',
-                    borderRadius: 'var(--r-pill)',
-                    background: 'rgba(16,185,129,0.15)',
-                    border: '1px solid rgba(16,185,129,0.3)',
-                    color: 'var(--c-mint)',
-                    fontSize: 12,
-                  }}>{e}</span>
-                ))}
-              </div>
+              <div className="sl-k" style={{ marginBottom: 6 }}>{n} to invite</div>
+              {chips(parsed.validEmails, 'ok')}
             </div>
           )}
           {parsed.duplicates.length > 0 && (
             <div>
-              <div style={{ fontSize: 11, color: 'var(--g-text-mid)', fontWeight: 600, marginBottom: 6, letterSpacing: 0.5 }}>
-                {parsed.duplicates.length} DUPLICATE{parsed.duplicates.length === 1 ? '' : 'S'} (will skip)
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {parsed.duplicates.map((e, i) => (
-                  <span key={`${e}-${i}`} style={{
-                    padding: '3px 10px',
-                    borderRadius: 'var(--r-pill)',
-                    background: 'rgba(255,255,255,0.05)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    color: 'var(--g-text-mid)',
-                    fontSize: 12,
-                    textDecoration: 'line-through',
-                  }}>{e}</span>
-                ))}
-              </div>
+              <div className="sl-k" style={{ marginBottom: 6 }}>{parsed.duplicates.length} repeated, left out</div>
+              {chips(parsed.duplicates, 'mute', true)}
             </div>
           )}
           {parsed.invalid.length > 0 && (
             <div>
-              <div style={{ fontSize: 11, color: 'var(--c-amber-2)', fontWeight: 600, marginBottom: 6, letterSpacing: 0.5 }}>
-                ⚠ {parsed.invalid.length} NOT RECOGNISED — CHECK FORMAT
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {parsed.invalid.map((e, i) => (
-                  <span
-                    key={`${e}-${i}`}
-                    title={e.includes('@') ? "Missing TLD (e.g. '.com')?" : "Missing @?"}
-                    style={{
-                      padding: '3px 10px',
-                      borderRadius: 'var(--r-pill)',
-                      background: 'rgba(251,191,36,0.1)',
-                      border: '1px solid rgba(251,191,36,0.3)',
-                      color: 'var(--c-amber-2)',
-                      fontSize: 12,
-                      cursor: 'help',
-                    }}
-                  >{e}</span>
-                ))}
-              </div>
+              <div className="sl-k" style={{ marginBottom: 6, color: 'var(--sl-tight-fg)' }}>{parsed.invalid.length} not an email address, left out</div>
+              {chips(parsed.invalid, 'tight')}
             </div>
           )}
         </div>
       )}
 
-      <button
-        onClick={send}
-        disabled={sendDisabled}
-        style={{
-          ...btnPrimary,
-          alignSelf: 'flex-start',
-          opacity: sendDisabled ? 0.4 : 1,
-          cursor: sendDisabled ? 'not-allowed' : 'pointer',
-        }}
-        title={parsed.validEmails.length === 0 && emailsText.trim().length > 0
-          ? 'No valid emails detected — check formatting above'
-          : ''}
-      >
-        {sending
-          ? 'Sending…'
-          : parsed.validEmails.length > 0
-            ? `Send ${parsed.validEmails.length} invite${parsed.validEmails.length === 1 ? '' : 's'}`
-            : 'Send invites'}
-      </button>
+      <div>
+        <button type="button" className="sl-btn" style={{ fontWeight: 600 }} onClick={send} disabled={sendDisabled}>
+          {sending ? 'Sending…' : n > 0 ? `Send ${n} ${n === 1 ? 'invite' : 'invites'}` : 'Send invites'}
+        </button>
+      </div>
 
       {result && (
-        <div style={{
-          padding: 14,
-          background: 'rgba(16,185,129,0.08)',
-          border: '1px solid rgba(16,185,129,0.25)',
-          borderRadius: 'var(--r-md)',
-          fontSize: 13, color: 'var(--c-mint)',
-        }}>
-          {result.created > 0 && <>✓ Sent {result.created} invite{result.created === 1 ? '' : 's'}. </>}
-          {result.skipped > 0 && <span className="text-slate-400">{result.skipped} skipped (already invited or members).</span>}
-        </div>
+        <Note tone={result.created > 0 ? 'ok' : 'mute'}>
+          {result.created > 0 && <>{result.created} {result.created === 1 ? 'invite' : 'invites'} sent. </>}
+          {result.skipped > 0 && <>{result.skipped} left out: already invited or already a member. </>}
+          {result.errored > 0 && <>{result.errored} could not be sent. </>}
+          {result.created > 0 && <>Pending invites are listed under Practice settings, Users.</>}
+        </Note>
       )}
 
-      {error && <div style={errorText}>{error}</div>}
-    </div>
+      {error && <Note tone="short">{error}</Note>}
+    </>
   );
 }
 
-// ─── Shared form bits ──────────────────────────────────────────────────
-function Label({ children }) {
-  return (
-    <label className="block text-meta text-slate-400 mb-1.5 font-medium">
-      {children}
-    </label>
-  );
-}
-
-// Feature-unlock row for the demand step. Shows a small green/grey
-// pill indicating whether the feature is active, with a hint string
-// explaining what to do to unlock it (or what it means once active).
-function FeatureRow({ on, label, hint }) {
-  return (
-    <div className="flex items-start gap-2.5">
-      <div style={{
-        flexShrink: 0,
-        width: 16, height: 16, borderRadius: '50%',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        background: on ? '#10b981' : 'rgba(255,255,255,0.06)',
-        border: `1px solid ${on ? '#10b981' : 'rgba(255,255,255,0.12)'}`,
-        marginTop: 2,
-      }}>
-        {on ? (
-          <svg width="10" height="10" viewBox="0 0 14 14" fill="none">
-            <path d="M2.5 7.5L5.5 10.5L11.5 3.5" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-        ) : null}
-      </div>
-      <div className="flex-1 min-w-0">
-        <div style={{ fontSize: 13, color: on ? 'var(--g-text-hi)' : 'var(--g-text-mid)', fontWeight: 500 }}>
-          {label}
-        </div>
-        {hint && (
-          <div style={{ fontSize: 11, color: on ? 'var(--g-text-mid)' : 'var(--meta)', marginTop: 1 }}>
-            {hint}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// Compact stat cell for the EMIS upload summary. Shows a big number
-// plus a small caption. Used in a CSS grid that auto-fits across the
-// available width.
 // ─── Step 8: Public buddy cover link (optional) ────────────────────────
 // Lets the practice opt in to a public-no-auth /buddy/<slug> page so the
 // EMIS clipboard report can include a clickable URL. Default off; flip
@@ -3504,7 +2499,7 @@ function PublicBuddyStep({ practiceId, practiceSlug, buddyCoverPublic, setBuddyC
     const { error: err } = await trackSave(promise);
     if (err) {
       setBuddyCoverPublic(!next); // revert
-      setError(`Couldn't save: ${err.message}`);
+      setError(`That was not saved. ${err.message}`);
     }
   };
 
@@ -3513,169 +2508,37 @@ function PublicBuddyStep({ practiceId, practiceSlug, buddyCoverPublic, setBuddyC
     : (practiceSlug ? `/buddy/${practiceSlug}` : '');
 
   return (
-    <div className="flex flex-col gap-[18px]">
-      <p style={fieldHelp}>
-        EMIS staff can&apos;t see your dashboard, but if you turn this on
-        we&apos;ll give you a public URL you can paste into your EMIS
-        Buddy Cover template. One click and your team sees today&apos;s
-        allocations — no login.
+    <>
+      <p style={PROSE}>
+        Staff working in EMIS are not signed in to GPDash. Switch this on and today&apos;s buddy cover gets an address
+        that anyone can open without signing in, ready to paste into your EMIS template.
       </p>
 
-      <div style={{
-        padding: '14px 16px',
-        background: 'rgba(20,184,166,0.10)',
-        border: '1px solid rgba(20,184,166,0.25)',
-        borderRadius: 'var(--r-md)',
-      }}>
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 14,
-        }}>
-          <div className="flex-1 min-w-0">
-            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--g-text-hi)' }}>
-              {buddyCoverPublic ? 'Public access enabled' : 'Public access disabled'}
-            </div>
-            <div className="text-body-sm text-slate-400 mt-1 leading-normal">
-              {buddyCoverPublic
-                ? 'Anyone with the URL below can view your buddy allocations.'
-                : 'Only signed-in members of this practice can view buddy allocations.'}
-            </div>
-          </div>
-          <button
-            onClick={() => toggle(!buddyCoverPublic)}
-            style={{
-              width: 56,
-              height: 30,
-              borderRadius: 'var(--r-pill)',
-              border: 'none',
-              background: buddyCoverPublic ? '#14b8a6' : 'rgba(255,255,255,0.12)',
-              position: 'relative',
-              cursor: 'pointer',
-              transition: 'background 0.15s',
-              flexShrink: 0,
-            }}
-            aria-pressed={buddyCoverPublic}
-            aria-label="Toggle public buddy cover access"
-          >
-            <span style={{
-              position: 'absolute',
-              top: 3,
-              left: buddyCoverPublic ? 29 : 3,
-              width: 24,
-              height: 24,
-              borderRadius: '50%',
-              background: 'white',
-              transition: 'left 0.15s',
-            }} />
-          </button>
-        </div>
-
+      <div>
+        <Row label="Viewable without signing in"
+          help={buddyCoverPublic ? 'Anyone with the address can see today\u2019s buddy cover.' : 'Only signed-in members of the practice can see buddy cover.'}>
+          <Switch checked={buddyCoverPublic} onChange={toggle} label="Buddy cover viewable without signing in" />
+        </Row>
         {buddyCoverPublic && publicUrl && (
-          <div style={{
-            marginTop: 14,
-            padding: '10px 14px',
-            background: 'rgba(0,0,0,0.25)',
-            border: '1px solid rgba(20,184,166,0.20)',
-            borderRadius: 'var(--r-md)',
-          }}>
-            <div style={{ color: 'var(--g-text-mid)', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>
-              Your public URL
-            </div>
-            <a
-              href={publicUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{
-                color: 'var(--c-cyan)',
-                textDecoration: 'underline',
-                wordBreak: 'break-all',
-                fontFamily: 'ui-monospace, Menlo, monospace',
-                fontSize: 13,
-              }}
-            >
+          <Row label="Address" help="The Copy week and Copy day buttons on Buddy cover include it, so it is pasted into EMIS with the cover.">
+            <a href={publicUrl} target="_blank" rel="noopener noreferrer" className="sl-m"
+              style={{ color: 'var(--g-text-hi)', textDecoration: 'underline', textUnderlineOffset: 2, overflowWrap: 'anywhere', minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>
               {publicUrl}
             </a>
-          </div>
+          </Row>
         )}
       </div>
 
-      <div style={{
-        padding: '12px 16px',
-        background: 'rgba(251,191,36,0.08)',
-        border: '1px solid rgba(251,191,36,0.22)',
-        borderRadius: 'var(--r-md)',
-        fontSize: 13,
-        color: 'var(--c-sand)',
-        lineHeight: 1.65,
-      }}>
-        <strong className="text-amber-300">What becomes visible when enabled:</strong>{' '}
-        Your clinicians&apos; names, initials, roles, who is present/absent today,
-        and the cover allocations. No patient data is ever shown. You can switch
-        this off at any time — the URL will immediately return &quot;not found.&quot;
-      </div>
+      <Note tone="tight" title="What it shows.">
+        Your clinicians&apos; names, initials and roles, who is in or away today, and who is covering whom. No patient data, ever.
+        Switch it off and the address stops working at once.
+      </Note>
 
-      <div style={{
-        padding: '12px 16px',
-        background: 'rgba(255,255,255,0.03)',
-        border: '1px solid rgba(255,255,255,0.08)',
-        borderRadius: 'var(--r-md)',
-        fontSize: 13,
-        color: 'var(--g-text-soft)',
-        lineHeight: 1.65,
-      }}>
-        <strong className="text-slate-200">Why turn this on?</strong>{' '}
-        It&apos;s the simplest way to give your reception/admin team buddy cover
-        access from EMIS. When enabled, the &quot;Copy week&quot; and &quot;Copy day&quot;
-        buttons in your dashboard include this URL in the clipboard — paste once
-        into your EMIS template and it&apos;s done.
-      </div>
+      {error && <Note tone="short">{error}</Note>}
 
-      {error && (
-        <div style={{
-          padding: '10px 14px',
-          background: 'rgba(239,68,68,0.10)',
-          border: '1px solid rgba(239,68,68,0.30)',
-          color: 'var(--c-red)',
-          borderRadius: 'var(--r-md)',
-          fontSize: 13,
-        }}>
-          {error}
-        </div>
-      )}
-
-      <p style={{ ...fieldHelp, fontSize: 13, color: 'var(--meta)' }}>
-        You can change this any time from Practice settings → Buddy cover.
+      <p className="sl-d" style={{ margin: 0, fontSize: 13 }}>
+        This can be changed at any time under Practice settings, Buddy rules.
       </p>
-    </div>
+    </>
   );
 }
-
-
-function SummaryStat({ label, value }) {
-  return (
-    <div>
-      <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--c-mint)', fontFamily: "var(--font-heading)", lineHeight: 1 }}>
-        {value}
-      </div>
-      <div style={{ fontSize: 11, color: 'var(--g-text-mid)', marginTop: 4, letterSpacing: 0.3 }}>
-        {label}
-      </div>
-    </div>
-  );
-}
-const fieldHelp = { fontSize: 14, color: 'var(--g-text-soft)', lineHeight: 1.6, margin: 0 };
-const inputStyle = {
-  width: '100%',
-  padding: '11px 14px',
-  background: 'rgba(0,0,0,0.3)',
-  border: '1px solid rgba(255,255,255,0.1)',
-  borderRadius: 'var(--r-md)',
-  fontSize: 14,
-  color: 'var(--g-text-hi)',
-  fontFamily: 'inherit',
-  outline: 'none',
-  boxSizing: 'border-box',
-};
-const errorText = { marginTop: 8, fontSize: 12, color: 'var(--c-red)' };

@@ -23,10 +23,10 @@ import QuickSetupTable from '@/app/v4/practice/[id]/QuickSetupTable';
 import ClinicianDetailsPanel from '@/app/v4/practice/[id]/ClinicianDetailsPanel';
 import WorkingDaysGrid from '@/app/v4/practice/[id]/WorkingDaysGrid';
 import { PageTop, Panel, Stat, Sq, Chip, useShell } from '@/components/ui/slate';
-import { weekOf, sessionsIn, usualSites, statusOf, changesComing, sortPeople, fmtDay, ADD_PERSON_FLAG } from './people-view';
+import { weekOf, sessionsIn, usualSites, statusOf, changesComing, sortPeople, fmtDay, sessionsNow, ADD_PERSON_FLAG } from './people-view';
+import { plural } from './parts';
 
 const asList = (x) => (Array.isArray(x) ? x : Object.values(x || {}));
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const siteInk = (colour) => `color-mix(in srgb, ${colour} 70%, var(--g-text-max))`;
 const initialsOf = (c) => c.initials || String(c.name || '?').replace(/^(dr|mr|mrs|ms|miss|mx|prof)\.?\s+/i, '').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 const displayName = (c) => (c.title && !String(c.name || '').toLowerCase().startsWith(String(c.title).toLowerCase()) ? `${c.title} ${c.name}` : c.name);
@@ -42,7 +42,7 @@ function PatternBlocks({ week, colour }) {
           <span key={`${i}${k}`} style={{ borderRadius: 2, background: d[k] === 'off' ? 'var(--sl-track)' : lit, opacity: d[k] === 'half' ? 0.5 : 1 }} />
         )))}
       </span>
-      {eve > 0 && <span className="sl-d" style={{ fontSize: 11, whiteSpace: 'nowrap' }} title={`${plural(eve, 'evening session', 'evening sessions')} a week`}>+{eve} eve</span>}
+      {eve > 0 && <span className="sl-d" style={{ fontSize: 12, whiteSpace: 'nowrap' }} title={`${plural(eve, 'evening session', 'evening sessions')} a week`}>+{eve} eve</span>}
     </span>
   );
 }
@@ -117,7 +117,16 @@ export default function TeamPeople({ data, practiceId: practiceIdProp, onChanged
   const team = rows.filter((r) => r.status === 'active');
   const left = rows.filter((r) => r.status === 'left');
   const listed = rows.filter((r) => r.status !== 'left' || showAll);
-  const totalSessions = team.reduce((n, r) => n + r.sessions, 0);
+  // The headline figure is the one Staff changes opens on, worked out here
+  // from the rows on this page so it follows an edit straight away.
+  const nowFig = useMemo(() => sessionsNow(rows, data?.staffPlan, today), [rows, data?.staffPlan, today]);
+  const names = (list) => list.map((x) => x.name).join(', ');
+  const sum = (list) => list.reduce((n, x) => n + x.n, 0);
+  const figureNote = nowFig.less.length || nowFig.more.length
+    ? [`${nowFig.patterns} in working patterns`,
+      nowFig.less.length ? `${sum(nowFig.less)} not worked this month (${names(nowFig.less)})` : '',
+      nowFig.more.length ? `${sum(nowFig.more)} added by changes this month (${names(nowFig.more)})` : ''].filter(Boolean).join(', ')
+    : null;
   const longAway = team.filter((r) => r.st.away === 'long');
   const dayAway = team.filter((r) => r.st.away === 'day');
   const lost = longAway.reduce((n, r) => n + r.sessions, 0);
@@ -154,12 +163,11 @@ export default function TeamPeople({ data, practiceId: practiceIdProp, onChanged
   return (
     <div>
       <PageTop
-        headline={`Team. ${plural(team.length, 'person', 'people')}, ${plural(totalSessions, 'session', 'sessions')} a week.`}
-        sub="Who works when, and what is about to change"
+        headline={`Team. ${plural(team.length, 'person', 'people')}, ${plural(nowFig.now, 'session', 'sessions')} a week now.`}
+        sub={figureNote || 'Who works when, and what is about to change'}
         actions={<>
-          <button type="button" className="sl-btn" disabled={!ready} onClick={() => setGridOpen(true)} title={ready ? 'Set the morning, afternoon and evening sessions each person works' : 'Still loading the team'}>Working days</button>
           <button type="button" className="sl-btn" disabled={!ready} aria-pressed={editing} onClick={editing ? closeEdit : openEdit} title="Edit names, roles, initials, status and the buddy and Who is in switches for everyone at once">{editing ? 'Back to the list' : 'Edit the team'}</button>
-          <button type="button" className="sl-btn sl-btn-primary" onClick={addPerson} title="Add someone who is due to join. They are planned on Staff changes; people on EMIS arrive with the next report upload.">Add a person</button>
+          <button type="button" className="sl-btn sl-btn-primary" onClick={addPerson} title="Opens Staff changes, where someone who is due to join is planned with a start date and sessions">Plan a new starter</button>
         </>}
       />
 
@@ -173,7 +181,7 @@ export default function TeamPeople({ data, practiceId: practiceIdProp, onChanged
       )}
 
       {editMounted && (
-        <Panel title="Edit the team" sub="Saves automatically as you go" className="mb-4" style={{ display: editing ? undefined : 'none' }}
+        <Panel title="Edit the team" className="mb-4" style={{ display: editing ? undefined : 'none', overflow: 'visible' }}
           right={<button type="button" className="sl-btn sl-btn-sm" onClick={closeEdit}>Done</button>}>
           <div style={{ padding: '14px 20px 18px' }}>
             <QuickSetupTable
@@ -191,8 +199,11 @@ export default function TeamPeople({ data, practiceId: practiceIdProp, onChanged
       )}
 
       <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 2.2fr) minmax(300px, 1fr)', alignItems: 'stretch', display: editing ? 'none' : undefined }}>
-        <Panel title="People" right="Pattern shows Monday to Friday, morning above afternoon">
-          <div style={{ padding: '4px 20px 8px', overflowX: 'auto' }}>
+        <Panel title="People" right={<>
+          <span>Pattern shows Monday to Friday, morning above afternoon</span>
+          <button type="button" className="sl-btn sl-btn-sm" disabled={!ready} onClick={() => setGridOpen(true)} title={ready ? 'Set the morning, afternoon and evening sessions each person works' : 'Still loading the team'}>Working days</button>
+        </>}>
+          <div style={{ padding: '4px 20px 8px', overflowX: 'auto', position: 'relative' }}>
             <table className="sl-table" style={{ minWidth: 660 }}>
               <thead>
                 <tr>
@@ -222,7 +233,7 @@ export default function TeamPeople({ data, practiceId: practiceIdProp, onChanged
                           </span>
                         </span>
                       </th>
-                      <td style={{ padding: '8px 12px 8px 0', color: r.colour ? siteInk(r.colour) : 'var(--g-text-mid)' }}>{r.site || '–'}</td>
+                      <td style={{ padding: '8px 12px 8px 0', color: r.colour ? siteInk(r.colour) : 'var(--g-text-mid)' }} title={r.site ? undefined : 'Not in the EMIS report, so no usual site is known'}>{r.site || '–'}</td>
                       <td style={{ padding: '8px 12px 8px 0' }}>
                         <PatternBlocks week={r.week} colour={r.colour} />
                         <span className="sr-only">{plural(r.sessions, 'session', 'sessions')}</span>
@@ -242,7 +253,10 @@ export default function TeamPeople({ data, practiceId: practiceIdProp, onChanged
             </table>
           </div>
           <div className="sl-sb sl-d" style={{ padding: '10px 20px', borderTop: '1px solid var(--sl-line)', fontSize: 13, flexWrap: 'wrap' }}>
-            <span>{ready ? 'Choose a person to edit their details.' : full.status === 'loading' ? 'Loading the details for editing…' : 'Editing is unavailable.'} Sessions count the working days set for each person.</span>
+            <span style={{ flex: '1 1 320px', lineHeight: 1.5 }}>
+              {ready ? 'Choose a person to edit their details.' : full.status === 'loading' ? 'Loading the details for editing…' : 'Editing is unavailable.'} Sessions count the working days set for each person.
+              <br />New clinicians join this list with the next EMIS report upload on Today. Someone who is due to start is planned on Staff changes.
+            </span>
             {left.length > 0 && (
               <button type="button" className="sl-link" aria-pressed={showAll} onClick={() => setShowAll((v) => !v)}>{showAll ? 'Hide' : 'Show'} {plural(left.length, 'person', 'people')} who left</button>
             )}
@@ -256,9 +270,9 @@ export default function TeamPeople({ data, practiceId: practiceIdProp, onChanged
                 sub={longAway.length || dayAway.length
                   ? [longAway.length ? `${longAway.length} away long term` : '', dayAway.length ? `${dayAway.length} away today` : ''].filter(Boolean).join(', ')
                   : 'Nobody is away'} />
-              <Stat label="Sessions lost" value={`${lost} a week`} tone={lost > 0 ? 'tight' : null}
-                sub={longAway.length ? longAway.map(surname).join(' and ') : 'No long-term absence'}
-                title="The weekly sessions of everyone away long term or winding down" />
+              <Stat label="Away long term" value={`${lost} a week`} tone={lost > 0 ? 'tight' : null}
+                sub={longAway.length ? longAway.map(surname).join(', ') : 'Nobody'}
+                title="The weekly sessions of everyone on long-term absence or whose results are still being covered after leaving" />
             </div>
           </div>
 

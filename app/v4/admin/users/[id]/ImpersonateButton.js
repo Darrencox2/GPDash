@@ -3,8 +3,9 @@
 // ImpersonateButton — starts an impersonation session.
 //
 // Workflow:
-//   1. Admin clicks the button → modal opens with strong warning
-//   2. Admin enters a reason (required) and clicks "Confirm"
+//   1. Admin presses the button → the standard dialog opens with the
+//      warning (it traps focus, closes on Escape and returns focus)
+//   2. Admin enters a reason (required) and confirms
 //   3. Browser POSTs to /api/v4/admin/impersonate
 //   4. Server records the session, signs the admin out, sets cookie,
 //      returns a magic link URL
@@ -16,32 +17,42 @@
 // linked clinician" / etc. — captured in impersonation_sessions.reason.
 
 import { useState } from 'react';
+import { promptDialog } from '@/components/ui';
+import { Notice } from '@/app/_lib/public-ui';
 
 export default function ImpersonateButton({ user, currentUserIsTarget }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [showModal, setShowModal] = useState(false);
-  const [reason, setReason] = useState('');
 
   // Disable for the cases where impersonation is forbidden:
   //   - You can't impersonate yourself
   //   - You can't impersonate suspended users (would bypass suspension)
   //   - You can't impersonate other platform admins (privilege flow)
   const disabledReason = currentUserIsTarget
-    ? "Can't impersonate yourself"
+    ? 'This is your own account, so there is nothing to sign in as.'
     : user.suspended_at
-      ? "Can't impersonate suspended user"
+      ? 'This user is suspended. Signing in as them would get round the suspension, so it is not allowed.'
       : user.is_platform_admin
-        ? "Can't impersonate another platform admin"
+        ? 'This user is a platform admin. Signing in as another platform admin is not allowed.'
         : null;
 
   const start = async () => {
+    setError('');
+    const reason = await promptDialog({
+      title: `Sign in as ${user.email}?`,
+      message: `You will be signed out of your admin account and signed in as this user, seeing exactly what they see. Everything you do is recorded against your admin account.\n\nThe session lasts 1 hour. Use "End impersonation" in the banner to finish; you then sign back in as yourself.`,
+      label: 'Reason (recorded in the audit log)',
+      placeholder: 'For example: looking into a reported problem with the rota page',
+      confirmLabel: 'Sign in as this user',
+      danger: true,
+      validate: (v) => (v ? '' : 'Enter a reason. It is recorded in the audit log.'),
+    });
+    if (reason == null) return;
     if (!reason.trim()) {
-      setError('Please enter a reason for impersonating this user.');
+      setError('Enter a reason for signing in as this user.');
       return;
     }
     setBusy(true);
-    setError('');
     try {
       const res = await fetch('/api/v4/admin/impersonate', {
         method: 'POST',
@@ -50,7 +61,7 @@ export default function ImpersonateButton({ user, currentUserIsTarget }) {
       });
       const json = await res.json();
       if (!res.ok || !json.action_link) {
-        setError(json.error || `Failed (${res.status})`);
+        setError(json.error ? `Could not sign in as this user: ${json.error}` : `Could not sign in as this user (the server answered ${res.status}).`);
         setBusy(false);
         return;
       }
@@ -59,131 +70,26 @@ export default function ImpersonateButton({ user, currentUserIsTarget }) {
       // redirect because it's HttpOnly + path=/ + persists to expiry.
       window.location.href = json.action_link;
     } catch (e) {
-      setError(e.message || 'Network error');
+      setError(`Could not sign in as this user: ${e.message || 'the server could not be reached'}.`);
       setBusy(false);
     }
   };
 
   return (
-    <>
-      <div>
-        <button
-          onClick={() => setShowModal(true)}
-          disabled={!!disabledReason}
-          style={{
-            padding: '8px 14px',
-            background: disabledReason ? 'rgba(255,255,255,0.04)' : '#7c3aed',
-            color: disabledReason ? '#64748b' : 'var(--g-text-max)',
-            border: 'none',
-            borderRadius: 'var(--r-md)',
-            fontSize: 13,
-            fontWeight: 500,
-            cursor: disabledReason ? 'not-allowed' : 'pointer',
-          }}
-          title={disabledReason || ''}
-        >
-          Sign in as this user (impersonate)
+    <div>
+      <p className="sl-d" style={{ fontSize: 14, lineHeight: 1.55, margin: '0 0 14px', maxWidth: '70ch' }}>
+        Only for looking into a problem this person has reported. The session is logged with your
+        reason, limited to 1 hour, and shown in their activity. Everything you do while signed in
+        as them is recorded against your account.
+      </p>
+      {disabledReason ? (
+        <Notice tone="mute" id="impersonate-why-not">{disabledReason}</Notice>
+      ) : (
+        <button type="button" onClick={start} disabled={busy} aria-busy={busy || undefined} className="sl-btn">
+          {busy ? 'Signing in…' : 'Sign in as this user'}
         </button>
-        <p className="text-slate-400 text-caption mt-2 leading-normal">
-          {disabledReason
-            ? disabledReason
-            : 'Use sparingly — only to debug a problem the user is reporting. Every action you take while impersonating is recorded against your account, with the user\'s ID attached. The session is logged, time-limited (1 hour), and visible in the user\'s activity timeline.'}
-        </p>
-      </div>
-
-      {showModal && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(0,0,0,0.7)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 9999,
-          padding: 20,
-        }}>
-          <div style={{
-            background: '#0f172a',
-            border: '1px solid rgba(255,255,255,0.12)',
-            borderRadius: 'var(--r-lg)',
-            padding: 24,
-            maxWidth: 500,
-            width: '100%',
-            maxHeight: '90vh',
-            overflowY: 'auto',
-          }}>
-            <h3 className="text-subhead font-semibold text-amber-400 mb-3">
-              ⚠ Impersonate {user.email}?
-            </h3>
-            <p className="text-body-sm text-slate-300 leading-normal mb-4">
-              You'll be signed out of your admin account and signed in as <strong>{user.email}</strong>.
-              You'll see exactly what they see and any actions you take will be logged
-              against your admin user ID with the impersonation flag.
-            </p>
-            <p className="text-meta text-slate-400 leading-normal mb-4">
-              The session expires in 1 hour. Click "End impersonation" in the red banner
-              at any time to return to the login screen — you'll need to sign back in to
-              your admin account afterwards.
-            </p>
-
-            <label style={{ fontSize: 11, color: 'var(--g-text-mid)', textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 6 }}>
-              Reason (required — recorded in audit log)
-            </label>
-            <textarea
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="e.g. Investigating reported bug #123 &mdash; user can&apos;t open the rota page."
-              rows={3}
-              autoFocus
-              style={{
-                width: '100%',
-                padding: '8px 10px',
-                background: 'rgba(255,255,255,0.04)',
-                border: '1px solid rgba(255,255,255,0.08)',
-                borderRadius: 'var(--r-sm)',
-                color: 'var(--g-text-hi)',
-                fontSize: 13,
-                fontFamily: 'inherit',
-                resize: 'vertical',
-                minHeight: 70,
-                marginBottom: 12,
-              }}
-            />
-
-            {error && (
-              <div style={{
-                padding: '8px 12px',
-                background: 'rgba(239,68,68,0.12)',
-                border: '1px solid rgba(239,68,68,0.3)',
-                color: 'var(--c-red)',
-                fontSize: 12,
-                borderRadius: 'var(--r-sm)',
-                marginBottom: 12,
-              }}>{error}</div>
-            )}
-
-            <div className="flex gap-2 justify-end">
-              <button
-                onClick={() => { setShowModal(false); setReason(''); setError(''); }}
-                disabled={busy}
-                style={btnSubtle}
-              >
-                Cancel
-              </button>
-              <button
-                onClick={start}
-                disabled={busy || !reason.trim()}
-                style={{ ...btnDanger, opacity: (busy || !reason.trim()) ? 0.5 : 1 }}
-              >
-                {busy ? 'Starting…' : 'Confirm — sign in as this user'}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
-    </>
+      {error && <Notice tone="short" style={{ marginTop: 12 }}>{error}</Notice>}
+    </div>
   );
 }
-
-const btnSubtle = { padding: '8px 14px', background: 'rgba(255,255,255,0.06)', color: 'var(--g-text-soft)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500, cursor: 'pointer' };
-const btnDanger = { padding: '8px 14px', background: '#7c3aed', color: 'white', border: 'none', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500, cursor: 'pointer' };

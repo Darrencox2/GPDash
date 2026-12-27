@@ -145,7 +145,17 @@ export async function GET(request, ctx) {
 
     const allocationHistory = {};
     for (const row of (historyRows || [])) {
-      allocationHistory[row.date] = row.allocations || {};
+      // Allow-list: a saved day also carries manualOverrides (free-text
+      // reason, who, when) and bookkeeping the public board never shows.
+      const e = row.allocations || {};
+      allocationHistory[row.date] = {
+        date: e.date, day: e.day,
+        allocations: e.allocations || {},
+        dayOffAllocations: e.dayOffAllocations || {},
+        // Left absent when the saved day has none: the board reads a
+        // missing list as "work it out from the rota".
+        ...(Array.isArray(e.presentIds) ? { presentIds: e.presentIds, absentIds: e.absentIds || [], dayOffIds: e.dayOffIds || [] } : {}),
+      };
     }
 
     // 4. Build the public response. Strip fields the buddy view doesn't

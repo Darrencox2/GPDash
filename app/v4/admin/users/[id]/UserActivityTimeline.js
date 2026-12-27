@@ -5,8 +5,8 @@
 // CSV uploads, settings changes) and auth_events (sign-ins, password
 // resets, etc.) via admin_get_user_activity.
 //
-// Renders a simple chronological list with icon, what happened,
-// where (which practice if applicable), and when.
+// Renders a simple chronological list: what happened (as a chip, in
+// words), the detail, where (which practice if applicable), and when.
 //
 // Designed for support workflows: "what has this person been doing
 // lately?" Currently you'd open each practice's audit log separately —
@@ -14,51 +14,49 @@
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/utils/supabase/client';
+import { Notice, fmtDateTime } from '@/app/_lib/public-ui';
 
-// Map event types → small visual treatment. Anything unknown gets
-// the default. Keeps the list scannable without overwhelming colour.
-const EVENT_STYLE = {
+// What each event type is called, and the tone of its chip. Anything
+// unknown is shown by its own name, so nothing is hidden.
+const EVENTS = {
   // Auth events
-  signup:                  { icon: '✨', colour: '#a855f7', label: 'Signed up' },
-  login:                   { icon: '→',  colour: 'var(--c-green-2)', label: 'Signed in' },
-  logout:                  { icon: '←',  colour: 'var(--g-text-mid)', label: 'Signed out' },
-  password_reset_requested:{ icon: '✉',  colour: 'var(--c-amber-2)', label: 'Password reset requested' },
-  password_changed:        { icon: '⟲',  colour: 'var(--c-green-2)', label: 'Password changed' },
-  failed_login:            { icon: '⚠',  colour: 'var(--c-red)', label: 'Failed sign-in' },
-  account_locked:          { icon: '🔒', colour: 'var(--c-red)', label: 'Account locked' },
-  mfa_enrolled:            { icon: '🔐', colour: 'var(--c-green-2)', label: 'MFA enrolled' },
-  mfa_challenged:          { icon: '🔐', colour: 'var(--g-text-mid)', label: 'MFA challenged' },
-  mfa_failed:              { icon: '⚠',  colour: 'var(--c-red)', label: 'MFA failed' },
+  signup:                  { tone: 'over',  label: 'Signed up' },
+  login:                   { tone: 'ok',    label: 'Signed in' },
+  logout:                  { tone: 'mute',  label: 'Signed out' },
+  password_reset_requested:{ tone: 'tight', label: 'Password reset requested' },
+  password_changed:        { tone: 'ok',    label: 'Password changed' },
+  failed_login:            { tone: 'short', label: 'Failed sign-in' },
+  account_locked:          { tone: 'short', label: 'Account locked' },
+  mfa_enrolled:            { tone: 'ok',    label: 'Two-step sign-in set up' },
+  mfa_challenged:          { tone: 'mute',  label: 'Two-step code entered' },
+  mfa_failed:              { tone: 'short', label: 'Two-step code failed' },
 
   // Audit events (practice-level)
-  csv_uploaded:            { icon: '↑',  colour: 'var(--c-cyan-3)', label: 'CSV uploaded' },
-  settings_changed:        { icon: '⚙',  colour: 'var(--g-text-mid)', label: 'Settings changed' },
-  member_added:            { icon: '+',  colour: 'var(--c-green-2)', label: 'Added a member' },
-  member_removed:          { icon: '−',  colour: 'var(--c-amber-2)', label: 'Removed a member' },
-  member_role_changed:     { icon: '⚙',  colour: 'var(--g-text-mid)', label: 'Changed member role' },
-  invite_created:          { icon: '✉',  colour: 'var(--c-cyan)', label: 'Sent an invite' },
-  invite_accepted:         { icon: '✓',  colour: 'var(--c-green-2)', label: 'Accepted an invite' },
-  invite_revoked:          { icon: '✕',  colour: 'var(--g-text-mid)', label: 'Revoked an invite' },
-  practice_created:        { icon: '★',  colour: '#a855f7', label: 'Created practice' },
-  practice_updated:        { icon: '⚙',  colour: 'var(--g-text-mid)', label: 'Updated practice' },
-  other:                   { icon: '·',  colour: 'var(--g-text-mid)', label: 'Activity' },
+  csv_uploaded:            { tone: 'over',  label: 'Report uploaded' },
+  settings_changed:        { tone: 'mute',  label: 'Settings changed' },
+  member_added:            { tone: 'ok',    label: 'Added a member' },
+  member_removed:          { tone: 'tight', label: 'Removed a member' },
+  member_role_changed:     { tone: 'mute',  label: 'Changed a member role' },
+  invite_created:          { tone: 'over',  label: 'Sent an invite' },
+  invite_accepted:         { tone: 'ok',    label: 'Accepted an invite' },
+  invite_revoked:          { tone: 'mute',  label: 'Withdrew an invite' },
+  practice_created:        { tone: 'over',  label: 'Created a practice' },
+  practice_updated:        { tone: 'mute',  label: 'Updated a practice' },
+  other:                   { tone: 'mute',  label: 'Activity' },
 };
 
 function styleFor(eventType) {
-  return EVENT_STYLE[eventType] || { icon: '·', colour: '#64748b', label: eventType };
+  return EVENTS[eventType] || { tone: 'mute', label: String(eventType || 'Activity').replace(/_/g, ' ') };
 }
 
 function formatTime(iso) {
   const d = new Date(iso);
-  const now = Date.now();
-  const ageMs = now - d.getTime();
+  const ageMs = Date.now() - d.getTime();
   const dayMs = 86400000;
-  // Today / yesterday helpers, otherwise short date.
-  if (ageMs < 60000) return 'just now';
-  if (ageMs < 3600000) return `${Math.floor(ageMs / 60000)}m ago`;
-  if (ageMs < dayMs) return `${Math.floor(ageMs / 3600000)}h ago`;
-  if (ageMs < 7 * dayMs) return `${Math.floor(ageMs / dayMs)}d ago`;
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  if (ageMs < 60000) return 'Just now';
+  if (ageMs < 3600000) return `${Math.floor(ageMs / 60000)} min ago`;
+  if (ageMs < dayMs) return `${Math.floor(ageMs / 3600000)} hr ago`;
+  return fmtDateTime(iso);
 }
 
 export default function UserActivityTimeline({ userId }) {
@@ -81,65 +79,37 @@ export default function UserActivityTimeline({ userId }) {
   }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (error) {
-    return <div className="text-meta text-red-300">Couldn't load activity: {error}</div>;
+    return <Notice tone="short" title="The activity could not be loaded" style={{ margin: '12px 0' }}>{error}</Notice>;
   }
   if (events === null) {
-    return <div className="text-meta text-slate-400">Loading activity…</div>;
+    return <p className="sl-d" role="status" style={{ fontSize: 14, margin: '12px 0' }}>Loading activity…</p>;
   }
   if (events.length === 0) {
-    return <div className="text-meta text-slate-400">No recorded activity yet.</div>;
+    return <p className="sl-d" style={{ fontSize: 14, margin: '12px 0' }}>Nothing has been recorded for this user yet.</p>;
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      {events.map(ev => {
-        const s = styleFor(ev.event_type);
-        return (
-          <div
-            key={ev.id}
-            style={{
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: 10,
-              padding: '8px 10px',
-              background: 'rgba(255,255,255,0.02)',
-              border: '1px solid rgba(255,255,255,0.04)',
-              borderRadius: 'var(--r-sm)',
-            }}
-          >
-            <div style={{
-              flexShrink: 0,
-              width: 24,
-              height: 24,
-              borderRadius: 'var(--r-pill)',
-              background: 'rgba(255,255,255,0.04)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 12,
-              color: s.colour,
-              fontFamily: 'ui-monospace, Menlo, monospace',
-            }}>{s.icon}</div>
-            <div className="flex-1 min-w-0">
-              <div className="text-body-sm text-slate-300" style={{ lineHeight: 1.4 }}>
-                {ev.description || s.label}
-              </div>
-              <div className="text-caption text-slate-400 mt-0.5">
-                {formatTime(ev.occurred_at)}
-                {ev.practice_name && (
-                  <> · <span className="text-slate-400">{ev.practice_name}</span></>
-                )}
-                <> · <span style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize:11, opacity: 0.7 }}>{ev.event_type}</span></>
-              </div>
-            </div>
-          </div>
-        );
-      })}
+    <>
+      <ul style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 420, overflowY: 'auto' }} tabIndex={0} aria-label="Recent activity">
+        {events.map(ev => {
+          const s = styleFor(ev.event_type);
+          return (
+            <li key={ev.id} className="sl-row" style={{ alignItems: 'baseline', flexWrap: 'wrap', gap: '4px 12px' }}>
+              <span className={`sl-chip sl-chip-${s.tone}`} style={{ flex: 'none' }}>{s.label}</span>
+              <span style={{ flex: '1 1 220px', minWidth: 0, color: 'var(--g-text-hi)', lineHeight: 1.45, overflowWrap: 'anywhere' }}>
+                {ev.description && ev.description !== s.label ? ev.description : null}
+                {ev.practice_name && <span className="sl-d">{ev.description && ev.description !== s.label ? ', ' : ''}{ev.practice_name}</span>}
+              </span>
+              <time dateTime={ev.occurred_at} title={fmtDateTime(ev.occurred_at)} className="sl-d" style={{ fontSize: 13, flex: 'none', whiteSpace: 'nowrap' }}>{formatTime(ev.occurred_at)}</time>
+            </li>
+          );
+        })}
+      </ul>
       {events.length === 100 && (
-        <div className="text-caption text-slate-400 text-center p-2">
-          Showing the 100 most recent events. Older events are still in the audit log.
-        </div>
+        <p className="sl-d" style={{ fontSize: 13, textAlign: 'center', margin: '10px 0 4px' }}>
+          Showing the 100 most recent events. Older ones are still in the audit log.
+        </p>
       )}
-    </div>
+    </>
   );
 }

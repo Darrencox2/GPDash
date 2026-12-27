@@ -5,21 +5,23 @@
 import { cookies } from 'next/headers';
 import { createClient } from '@/utils/supabase/server';
 import { requireAdmin } from '@/lib/admin-guard';
-import AdminNav from '../AdminNav';
+import { AdminShell, TableScroll } from '../_ui';
+import { Card, ConfigError, Notice, fmtDate, plural } from '@/app/_lib/public-ui';
 import NhsDataUploader from './NhsDataUploader';
 import ListSizeBackfill from './ListSizeBackfill';
 
 export const dynamic = 'force-dynamic';
+export const metadata = { title: 'NHS data, platform admin' };
 
 export default async function NhsDataAdminPage() {
   const cookieStore = await cookies();
   const supabase = createClient(cookieStore);
-  if (!supabase) return <div className="p-8 text-ink-max">Configuration error.</div>;
+  if (!supabase) return <ConfigError />;
 
   await requireAdmin(supabase, { returnTo: '/v4/admin/nhs-data' });
 
   // Get all months we have data for (most recent first)
-  const { data: monthsRaw } = await supabase
+  const { data: monthsRaw, error: monthsError } = await supabase
     .from('nhs_oc_baseline')
     .select('month, ingested_at')
     .order('month', { ascending: false });
@@ -35,110 +37,79 @@ export default async function NhsDataAdminPage() {
   const months = Array.from(monthsMap.values());
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      background: 'linear-gradient(135deg, #0f172a, #1e293b, #0f172a)',
-      color: 'var(--g-text-hi)',
-      padding: '32px 32px 64px',
-    }}>
-      <div style={{ maxWidth: 980, margin: '0 auto' }}>
-        <AdminNav active="nhs-data" />
+    <AdminShell
+      active="nhs-data"
+      width={980}
+      title="NHS data"
+      sub={(
+        <>
+          The NHS England figures for online consultation submissions. They seed the demand
+          prediction for a new practice and power the PCN and national comparisons. A new month is
+          published about 6 weeks after the month ends. Download it from{' '}
+          <a href="https://digital.nhs.uk/data-and-information/publications/statistical/submissions-via-online-consultation-systems-in-general-practice/" target="_blank" rel="noopener noreferrer" className="sl-link" style={{ fontSize: 'inherit' }}>
+            digital.nhs.uk
+          </a>{' '}
+          (opens in a new tab) and upload it below.
+        </>
+      )}
+    >
+      {monthsError && <Notice tone="short" title="The list of months could not be loaded">{monthsError.message}</Notice>}
 
-        <div style={{ marginBottom: 26 }}>
-          <h2 style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 600, color: 'var(--g-text-max)', marginBottom: 8, letterSpacing: -0.3 }}>
-            NHS Online Consultation submissions data
-          </h2>
-          <p style={{ color: 'var(--g-text-soft)', fontSize: 14, lineHeight: 1.6, maxWidth: 720 }}>
-            Source dataset used to pre-seed demand predictions for new
-            practices and to power PCN / national benchmarking. NHS England
-            publishes a fresh month roughly 6 weeks after the month ends.
-            Download from{' '}
-            <a href="https://digital.nhs.uk/data-and-information/publications/statistical/submissions-via-online-consultation-systems-in-general-practice/" target="_blank" rel="noreferrer" className="text-cyan-400">
-              digital.nhs.uk
-            </a>{' '}
-            and upload below.
+      <FreshnessReminder months={months} />
+
+      <Card title="Months held" sub={months.length ? plural(months.length, 'month') : null} pad={false}>
+        {months.length === 0 ? (
+          <p className="sl-d" style={{ padding: '24px 20px', margin: 0 }}>
+            {monthsError ? 'Nothing to show because the list could not be loaded.' : 'No months have been uploaded yet.'}
           </p>
-        </div>
+        ) : (
+          <TableScroll label="Months held">
+            <table className="sl-table" style={{ minWidth: 420 }}>
+              <thead>
+                <tr>
+                  <th scope="col">Month</th>
+                  <th scope="col" style={{ textAlign: 'right' }}>Practices</th>
+                  <th scope="col" style={{ textAlign: 'right', paddingRight: 0 }}>Uploaded</th>
+                </tr>
+              </thead>
+              <tbody>
+                {months.map(m => (
+                  <tr key={m.month}>
+                    <th scope="row" style={{ color: 'var(--g-text-max)', fontWeight: 500 }}>{formatMonthYear(m.month)}</th>
+                    <td style={{ textAlign: 'right' }}>{m.count.toLocaleString('en-GB')}</td>
+                    <td className="sl-d" style={{ textAlign: 'right', paddingRight: 0, whiteSpace: 'nowrap' }}>
+                      {m.ingested_at ? `${fmtDate(m.ingested_at)} (${formatRelativeDate(m.ingested_at)})` : 'Not recorded'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
+        )}
+      </Card>
 
-        {/* Current data status */}
-        <div style={{
-          padding: 18,
-          background: 'rgba(0,0,0,0.2)',
-          border: '1px solid rgba(255,255,255,0.08)',
-          borderRadius: 'var(--r-lg)',
-          marginBottom: 18,
-        }}>
-          <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--g-text-hi)', marginBottom: 14, fontFamily: "var(--font-heading)" }}>
-            Months currently in the database
-          </div>
-          {months.length === 0 ? (
-            <div className="text-body-sm text-slate-400">No data uploaded yet.</div>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              {months.map(m => (
-                <div key={m.month} style={{
-                  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                  padding: '10px 14px',
-                  background: 'rgba(255,255,255,0.03)',
-                  borderRadius: 'var(--r-sm)',
-                  fontSize: 13,
-                }}>
-                  <div style={{ fontFamily: "var(--font-mono)", color: 'var(--g-text-hi)' }}>
-                    {formatMonthYear(m.month)}
-                  </div>
-                  <div className="flex gap-4 text-slate-400">
-                    <span>{m.count.toLocaleString()} practices</span>
-                    <span>uploaded {formatRelativeDate(m.ingested_at)}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+      <NhsDataUploader />
 
-        {/* Freshness reminder */}
-        <FreshnessReminder months={months} />
-
-        {/* Upload form */}
-        <NhsDataUploader />
-
-        {/* List size backfill */}
-        <ListSizeBackfill />
-
-        <div style={{
-          marginTop: 36,
-          paddingTop: 20,
-          borderTop: '1px solid rgba(255,255,255,0.06)',
-          fontSize: 12,
-          color: 'var(--meta)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 12,
-        }}>
-          <span>GPDash · Platform admin</span>
-          <span>Only platform admins see this section.</span>
-        </div>
-      </div>
-    </div>
+      <ListSizeBackfill />
+    </AdminShell>
   );
 }
 
+// The month column is a date (the first of the month), so it is read as
+// UTC: otherwise a server west of Greenwich would name the month before.
 function formatMonthYear(iso) {
-  const d = new Date(iso);
-  return d.toLocaleString('en-GB', { month: 'long', year: 'numeric' });
+  return new Date(iso).toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
 function formatRelativeDate(iso) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  const days = Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / (1000 * 60 * 60 * 24));
   if (days < 1) return 'today';
   if (days < 2) return 'yesterday';
   if (days < 30) return `${days} days ago`;
   if (days < 60) return '1 month ago';
   if (days < 365) return `${Math.floor(days / 30)} months ago`;
-  return `${Math.floor(days / 365)} years ago`;
+  const years = Math.floor(days / 365);
+  return `${years} ${years === 1 ? 'year' : 'years'} ago`;
 }
 
 function FreshnessReminder({ months }) {
@@ -147,35 +118,20 @@ function FreshnessReminder({ months }) {
   // NHS publishes ~6 weeks after month-end. So if today is past
   // (latest_month + 2 months mid-month), the next month is likely available.
   const cutoff = new Date(latest.month);
-  cutoff.setMonth(cutoff.getMonth() + 2);
-  cutoff.setDate(15);
+  cutoff.setUTCMonth(cutoff.getUTCMonth() + 2);
+  cutoff.setUTCDate(15);
   if (new Date() < cutoff) return null;
 
   // Format the missing month
   const missing = new Date(latest.month);
-  missing.setMonth(missing.getMonth() + 1);
-  const missingLabel = missing.toLocaleString('en-GB', { month: 'long', year: 'numeric' });
+  missing.setUTCMonth(missing.getUTCMonth() + 1);
+  const missingLabel = formatMonthYear(missing);
 
   return (
-    <div style={{
-      padding: '14px 16px',
-      background: 'rgba(245, 158, 11, 0.07)',
-      border: '1px solid rgba(245, 158, 11, 0.25)',
-      borderRadius: 'var(--r-md)',
-      fontSize: 13,
-      color: 'var(--c-amber)',
-      lineHeight: 1.6,
-      marginBottom: 18,
-    }}>
-      <div className="font-semibold mb-1.5 text-body">
-        ⏰ {missingLabel} data is likely available now
-      </div>
-      <div>
-        Your latest data is from {formatMonthYear(latest.month)}. NHS England typically
-        publishes a new month 6 weeks after the month ends, so {missingLabel} should be
-        ready to download. Practices set up after this data was last refreshed will be
-        seeded from {formatMonthYear(latest.month)} until you upload the new month.
-      </div>
-    </div>
+    <Notice tone="tight" title={`${missingLabel} is probably ready to upload`}>
+      The newest month held is {formatMonthYear(latest.month)}. NHS England usually publishes a
+      month about 6 weeks after it ends, so {missingLabel} should be available. Until it is
+      uploaded, new practices are seeded from {formatMonthYear(latest.month)}.
+    </Notice>
   );
 }

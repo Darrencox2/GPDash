@@ -10,27 +10,30 @@
 // and ask an administrator to re-add you.
 
 import { useState } from 'react';
+import { Notice } from '@/app/_lib/public-ui';
 
-const BTN = {
-  display: 'inline-block', padding: '11px 20px', fontSize: 14, fontWeight: 600,
-  borderRadius: 8, border: 'none', cursor: 'pointer', fontFamily: 'inherit',
-};
-const H1 = { margin: '0 0 12px', fontSize: 22, fontWeight: 600, color: '#0f172a', lineHeight: 1.3 };
-const P = { margin: '0 0 16px', fontSize: 14, lineHeight: 1.65, color: 'var(--g-text-faint)' };
-const SMALL = { margin: '16px 0 0', fontSize: 12.5, lineHeight: 1.6, color: '#64748b' };
+const H1 = { fontFamily: 'var(--font-heading)', margin: '0 0 12px', fontSize: 24, fontWeight: 500, color: 'var(--g-text-max)', lineHeight: 1.2 };
+const P = { margin: '0 0 14px', fontSize: 15, lineHeight: 1.6, color: 'var(--g-text-soft)' };
+const SMALL = { margin: '16px 0 0', fontSize: 13, lineHeight: 1.55, color: 'var(--g-text-mid)' };
+const STRONG = { color: 'var(--g-text-max)', fontWeight: 600, overflowWrap: 'anywhere' };
+const LINK = { fontSize: 'inherit', display: 'inline', textAlign: 'left' };
 
 export default function UnsubscribeForm({ token, email, practiceName, reportNames, cadence, alreadyOff }) {
   const [state, setState] = useState(alreadyOff ? 'done' : 'idle');
   const [scope, setScope] = useState(null);
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const what = reportNames.length === 0 ? 'a report'
     : reportNames.length === 1 ? reportNames[0]
     : `${reportNames.slice(0, -1).join(', ')} and ${reportNames[reportNames.length - 1]}`;
 
+  // `busy` is separate from which screen is showing, so pressing a button
+  // on the "unsubscribed" screen does not flick back to the question while
+  // the request is in flight, and a failure leaves the screen where it was.
   const post = async (chosenScope) => {
-    setState('working'); setError('');
+    setBusy(true); setError('');
     try {
       const res = await fetch(`/api/v4/public/unsubscribe/${encodeURIComponent(token)}`, {
         method: 'POST',
@@ -38,26 +41,34 @@ export default function UnsubscribeForm({ token, email, practiceName, reportName
         body: JSON.stringify({ scope: chosenScope }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.ok) throw new Error(json.error || 'Something went wrong.');
+      if (!res.ok || !json.ok) throw new Error(json.error || `the server answered ${res.status}`);
       setScope(chosenScope); setPaused(!!json.paused); setState('done');
     } catch (err) {
-      setError(err.message || 'Something went wrong.');
-      setState('idle');
+      const why = err.message || 'the server could not be reached';
+      setError(state === 'done'
+        ? `The other reports were not stopped: ${why}. Try again in a moment.`
+        : `You have not been unsubscribed: ${why}. Try again in a moment.`);
+    } finally {
+      setBusy(false);
     }
   };
 
   const undo = async () => {
-    setState('working'); setError('');
+    setBusy(true); setError('');
     try {
       const res = await fetch(`/api/v4/public/unsubscribe/${encodeURIComponent(token)}/undo`, { method: 'POST' });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.ok) throw new Error(json.error || 'Could not undo that.');
+      if (!res.ok || !json.ok) throw new Error(json.error || `the server answered ${res.status}`);
       setState('idle'); setScope(null); setPaused(false);
     } catch (err) {
-      setError(err.message || 'Could not undo that.');
-      setState('done');
+      setError(`That could not be undone: ${err.message || 'the server could not be reached'}. You are still unsubscribed.`);
+    } finally {
+      setBusy(false);
     }
   };
+
+  const working = busy;
+
 
   if (state === 'done') {
     return (
@@ -65,31 +76,29 @@ export default function UnsubscribeForm({ token, email, practiceName, reportName
         <h1 style={H1}>You have been unsubscribed</h1>
         <p style={P}>
           {scope === 'practice'
-            ? <>We will stop sending <strong>all</strong> report emails from {practiceName} to <strong>{email}</strong>.</>
-            : <>We will stop sending {what} to <strong>{email}</strong>.</>}
+            ? <>We will stop sending <strong style={STRONG}>all</strong> report emails from {practiceName} to <strong style={STRONG}>{email}</strong>.</>
+            : <>We will stop sending {what} to <strong style={STRONG}>{email}</strong>.</>}
         </p>
-        {scope !== 'practice' && (
-          <p style={P}>
-            If {practiceName} sends you other reports, those will still arrive.{' '}
-            <button onClick={() => post('practice')} disabled={state === 'working'}
-              style={{ background: 'none', border: 'none', padding: 0, color: '#0891b2', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}>
-              Stop all report emails from {practiceName}
-            </button>.
-          </p>
-        )}
         {paused && (
-          <p style={{ ...P, padding: '11px 14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, color: 'var(--g-text-faint)' }}>
+          <Notice tone="mute" style={{ marginBottom: 14 }}>
             You were the last person on that schedule, so it has been switched off.
-          </p>
+          </Notice>
+        )}
+        {error && <Notice tone="short" style={{ marginBottom: 14 }}>{error}</Notice>}
+        {scope !== 'practice' && (
+          <>
+            <p style={P}>If {practiceName} sends you other reports, those will still arrive.</p>
+            <button type="button" onClick={() => post('practice')} disabled={working} className="sl-btn w-full" style={{ whiteSpace: 'normal', padding: '8px 14px', lineHeight: 1.3 }}>
+              Stop all report emails from {practiceName}
+            </button>
+          </>
         )}
         <p style={SMALL}>
           Changed your mind?{' '}
-          <button onClick={undo} disabled={state === 'working'}
-            style={{ background: 'none', border: 'none', padding: 0, color: '#0891b2', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}>
+          <button type="button" onClick={undo} disabled={working} className="sl-link" style={LINK}>
             Undo and start receiving it again
-          </button>.
+          </button>
         </p>
-        {error && <p style={{ ...SMALL, color: '#b91c1c' }}>{error}</p>}
       </>
     );
   }
@@ -98,24 +107,21 @@ export default function UnsubscribeForm({ token, email, practiceName, reportName
     <>
       <h1 style={H1}>Stop sending this to you?</h1>
       <p style={P}>
-        <strong>{email}</strong> currently receives {what} from <strong>{practiceName}</strong>
+        <strong style={STRONG}>{email}</strong> currently receives {what} from <strong style={STRONG}>{practiceName}</strong>
         {cadence === 'daily' ? ' every day' : cadence === 'weekly' ? ' every week'
           : cadence === 'fortnightly' ? ' every two weeks' : cadence ? ' every month' : ''}.
       </p>
-      <p style={P}>Nothing has changed yet. Press the button to stop it.</p>
+      <p style={P}>Nothing has changed yet. Press a button to stop it.</p>
 
-      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 20 }}>
-        <button onClick={() => post('schedule')} disabled={state === 'working'}
-          style={{ ...BTN, background: '#0891b2', color: '#fff', opacity: state === 'working' ? 0.6 : 1 }}>
-          {state === 'working' ? 'Working…' : 'Stop sending this'}
-        </button>
-        <button onClick={() => post('practice')} disabled={state === 'working'}
-          style={{ ...BTN, background: '#fff', color: 'var(--g-text-mute)', border: '1px solid #cbd5e1', opacity: state === 'working' ? 0.6 : 1 }}>
-          Stop all reports from {practiceName}
-        </button>
-      </div>
+      {error && <Notice tone="short" style={{ marginBottom: 14 }}>{error}</Notice>}
 
-      {error && <p style={{ ...SMALL, color: '#b91c1c' }}>{error}</p>}
+      <button type="button" onClick={() => post('schedule')} disabled={working} aria-busy={working || undefined} className="sl-btn sl-btn-primary w-full">
+        {working ? 'Working…' : 'Stop sending this'}
+      </button>
+      <button type="button" onClick={() => post('practice')} disabled={working} className="sl-btn w-full" style={{ marginTop: 10, whiteSpace: 'normal', padding: '8px 14px', lineHeight: 1.3 }}>
+        Stop all reports from {practiceName}
+      </button>
+
       <p style={SMALL}>
         Whoever set this report up will be told that you opted out, so they know the list changed.
         Your address is not shared with anyone else.

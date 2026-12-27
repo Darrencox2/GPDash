@@ -1,67 +1,44 @@
-// /v4/goodbye — landing page after successful account deletion.
-// Public (no auth — the user no longer has an account).
+// /v4/goodbye: landing page after successful account deletion.
+// Public (no auth: the user no longer has an account).
 
 import Link from 'next/link';
+import { CentredPage } from '@/app/_lib/public-ui';
 
 export const metadata = {
-  title: 'Account deleted · GPDash',
+  title: 'Account deleted',
   robots: { index: false, follow: false },
 };
 
 export default function GoodbyePage() {
   return (
-    <main
-      className="min-h-screen flex items-center justify-center px-6"
-      style={{
-        background: 'linear-gradient(180deg, #0b1224 0%, #111c33 100%)',
-        color: 'var(--g-text-hi)',
-      }}
-    >
-      <div className="w-full max-w-md text-center">
-        <div className="mb-6 flex justify-center">
-          <div
-            className="w-16 h-16 rounded-full flex items-center justify-center"
-            style={{ background: 'rgba(34,211,238,0.10)', border: '1px solid rgba(34,211,238,0.30)' }}
-          >
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--c-cyan)" strokeWidth="2">
-              <path d="M20 6L9 17l-5-5" />
-            </svg>
-          </div>
+    <CentredPage width={460}>
+      <section className="sl-panel" style={{ padding: '28px 24px 24px', textAlign: 'center' }}>
+        <div aria-hidden="true" style={{ width: 52, height: 52, borderRadius: 14, margin: '0 auto 16px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--sl-ok-soft)', color: 'var(--sl-ok-fg)' }}>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M20 6L9 17l-5-5" />
+          </svg>
         </div>
 
-        <h1 className="text-2xl font-medium mb-3" style={{ color: 'var(--g-text-pale)' }}>
+        <h1 className="sl-h" style={{ fontSize: 24, fontWeight: 500, lineHeight: 1.2, color: 'var(--g-text-max)', margin: '0 0 12px' }}>
           Your account has been deleted
         </h1>
 
-        <p className="text-sm leading-relaxed mb-2 text-slate-400">
-          Your GPDash account, profile, MFA factors, and practice memberships
+        <p style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--g-text-soft)', margin: '0 0 10px' }}>
+          Your GPDash account, profile, two-step sign-in devices and practice memberships
           have been permanently removed.
         </p>
-        <p className="text-sm leading-relaxed mb-6 text-slate-400">
-          Audit log entries you appeared in have been anonymised — they remain
-          for the practice&apos;s integrity but no longer identify you.
+        <p style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--g-text-soft)', margin: '0 0 16px' }}>
+          Audit log entries you appeared in have been anonymised. They stay for the
+          practice&apos;s records but no longer identify you.
         </p>
 
-        <div
-          className="text-xs text-slate-400 mb-6 px-4 py-3 rounded-lg leading-relaxed"
-          style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}
-        >
-          If you change your mind, you can create a new GPDash account at any
-          time — but the old one cannot be restored.
-        </div>
+        <p className="sl-in sl-d" style={{ fontSize: 13, lineHeight: 1.55, padding: '10px 12px', margin: '0 0 20px', textAlign: 'left' }}>
+          If you change your mind you can create a new GPDash account at any time,
+          but the old one cannot be restored.
+        </p>
 
-        <Link
-          href="/"
-          className="inline-block px-5 py-2 rounded-lg text-sm font-medium transition-colors"
-          style={{
-            background: 'rgba(52,211,153,0.15)',
-            border: '1px solid rgba(52,211,153,0.30)',
-            color: 'var(--link)',
-          }}
-        >
-          Return to homepage
-        </Link>
-      </div>
-    </main>
+        <Link href="/v4/login" className="sl-btn sl-btn-primary w-full">Go to sign in</Link>
+      </section>
+    </CentredPage>
   );
 }

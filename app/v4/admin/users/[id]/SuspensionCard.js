@@ -19,6 +19,8 @@
 import { useState } from 'react';
 import { confirmDialog } from '@/components/ui';
 import { useRouter } from 'next/navigation';
+import { dangerButton } from '../../_ui';
+import { Notice, TextField, fmtDateTime } from '@/app/_lib/public-ui';
 
 export default function SuspensionCard({ user }) {
   const router = useRouter();
@@ -30,7 +32,7 @@ export default function SuspensionCard({ user }) {
   const isSuspended = !!user.suspended_at;
 
   const suspend = async () => {
-    if (!(await confirmDialog({ message: `Suspend ${user.email}?\n\nThey'll be unable to sign in. Their data is preserved and you can unsuspend at any time.`, danger: true }))) {
+    if (!(await confirmDialog({ title: 'Suspend this user?', message: `${user.email} will not be able to sign in. Nothing is deleted, and you can lift the suspension at any time.`, confirmLabel: 'Suspend', danger: true }))) {
       return;
     }
     setBusy(true);
@@ -42,19 +44,19 @@ export default function SuspensionCard({ user }) {
         body: JSON.stringify({ user_id: user.id, reason: draftReason }),
       });
       const json = await res.json();
-      if (!res.ok) { setError(json.error || `Failed (${res.status})`); return; }
+      if (!res.ok) { setError(json.error ? `That did not work: ${json.error}` : `That did not work (the server answered ${res.status}).`); return; }
       setShowSuspendForm(false);
       setDraftReason('');
       router.refresh();
     } catch (e) {
-      setError(e.message || 'Network error');
+      setError(`That did not work: ${e.message || 'the server could not be reached'}.`);
     } finally {
       setBusy(false);
     }
   };
 
   const unsuspend = async () => {
-    if (!(await confirmDialog({ message: `Unsuspend ${user.email}? They'll be able to sign in again immediately.`, danger: false }))) {
+    if (!(await confirmDialog({ title: 'Lift the suspension?', message: `${user.email} will be able to sign in again straight away.`, confirmLabel: 'Lift suspension', danger: false }))) {
       return;
     }
     setBusy(true);
@@ -66,10 +68,10 @@ export default function SuspensionCard({ user }) {
         body: JSON.stringify({ user_id: user.id }),
       });
       const json = await res.json();
-      if (!res.ok) { setError(json.error || `Failed (${res.status})`); return; }
+      if (!res.ok) { setError(json.error ? `That did not work: ${json.error}` : `That did not work (the server answered ${res.status}).`); return; }
       router.refresh();
     } catch (e) {
-      setError(e.message || 'Network error');
+      setError(`That did not work: ${e.message || 'the server could not be reached'}.`);
     } finally {
       setBusy(false);
     }
@@ -78,29 +80,13 @@ export default function SuspensionCard({ user }) {
   if (isSuspended) {
     return (
       <div>
-        <div style={{
-          padding: 14,
-          background: 'rgba(245,158,11,0.08)',
-          border: '1px solid rgba(245,158,11,0.25)',
-          borderRadius: 'var(--r-md)',
-          marginBottom: 12,
-        }}>
-          <div className="text-body-sm text-amber-400 font-semibold mb-1">
-            Suspended
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--c-sand)', lineHeight: 1.5 }}>
-            Suspended on {new Date(user.suspended_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}.
-            {user.suspended_reason && (
-              <>
-                <br/>
-                <strong>Reason:</strong> {user.suspended_reason}
-              </>
-            )}
-          </div>
-        </div>
-        {error && <ErrorBox message={error} />}
-        <button onClick={unsuspend} disabled={busy} style={btnPrimary}>
-          {busy ? 'Lifting suspension…' : 'Unsuspend (restore sign-in)'}
+        <Notice tone="tight" title="Suspended" style={{ marginBottom: 14 }}>
+          Sign-in has been blocked since {fmtDateTime(user.suspended_at)}.
+          {user.suspended_reason && <span style={{ display: 'block', marginTop: 4 }}>Reason given: {user.suspended_reason}</span>}
+        </Notice>
+        {error && <Notice tone="short" style={{ marginBottom: 14 }}>{error}</Notice>}
+        <button type="button" onClick={unsuspend} disabled={busy} aria-busy={busy || undefined} className="sl-btn">
+          {busy ? 'Lifting suspension…' : 'Lift suspension'}
         </button>
       </div>
     );
@@ -108,70 +94,31 @@ export default function SuspensionCard({ user }) {
 
   return (
     <div>
-      {error && <ErrorBox message={error} />}
+      <p className="sl-d" style={{ fontSize: 14, lineHeight: 1.55, margin: '0 0 14px', maxWidth: '70ch' }}>
+        Blocks sign-in without deleting anything, and can be lifted at any time. Use it while
+        something is being looked into.
+      </p>
+      {error && <Notice tone="short" style={{ marginBottom: 14 }}>{error}</Notice>}
       {!showSuspendForm ? (
-        <>
-          <button onClick={() => setShowSuspendForm(true)} style={btnSubtle}>
-            Suspend user
-          </button>
-          <p className="text-slate-400 text-caption mt-2 leading-normal">
-            Blocks sign-in without deleting any data. Reversible at any time.
-            Use for investigations, compliance holds, or temporary cooling-off
-            periods. Use the danger zone below for permanent deletion.
-          </p>
-        </>
+        <button type="button" onClick={() => setShowSuspendForm(true)} className="sl-btn">Suspend this user</button>
       ) : (
-        <div>
-          <label style={{ fontSize: 11, color: 'var(--g-text-mid)', textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 6 }}>
-            Reason (internal — only shown to platform admins)
-          </label>
-          <textarea
-            value={draftReason}
-            onChange={(e) => setDraftReason(e.target.value)}
-            placeholder="e.g. Pending complaint review &mdash; investigating before we restore access."
-            rows={3}
-            style={{
-              width: '100%',
-              padding: '8px 10px',
-              background: 'rgba(255,255,255,0.04)',
-              border: '1px solid rgba(255,255,255,0.08)',
-              borderRadius: 'var(--r-sm)',
-              color: 'var(--g-text-hi)',
-              fontSize: 13,
-              fontFamily: 'inherit',
-              resize: 'vertical',
-              minHeight: 60,
-              marginBottom: 10,
-            }}
+        <form onSubmit={(e) => { e.preventDefault(); suspend(); }}>
+          <TextField
+            id="suspend-reason" label="Reason" optional textarea rows={3} autoFocus
+            value={draftReason} onChange={(e) => setDraftReason(e.target.value)}
+            hint="Only platform admins can see this."
+            placeholder="For example: complaint under review, access paused until it is resolved"
           />
-          <div className="flex gap-2">
-            <button onClick={suspend} disabled={busy} style={btnDanger}>
-              {busy ? 'Suspending…' : 'Confirm suspend'}
+          <div className="sl-r" style={{ flexWrap: 'wrap' }}>
+            <button type="submit" disabled={busy} aria-busy={busy || undefined} className="sl-btn" style={dangerButton}>
+              {busy ? 'Suspending…' : 'Suspend'}
             </button>
-            <button onClick={() => { setShowSuspendForm(false); setDraftReason(''); setError(''); }} disabled={busy} style={btnSubtle}>
+            <button type="button" onClick={() => { setShowSuspendForm(false); setDraftReason(''); setError(''); }} disabled={busy} className="sl-btn">
               Cancel
             </button>
           </div>
-        </div>
+        </form>
       )}
     </div>
   );
 }
-
-function ErrorBox({ message }) {
-  return (
-    <div style={{
-      padding: '8px 12px',
-      background: 'rgba(239,68,68,0.12)',
-      border: '1px solid rgba(239,68,68,0.3)',
-      color: 'var(--c-red)',
-      fontSize: 12,
-      borderRadius: 'var(--r-sm)',
-      marginBottom: 10,
-    }}>{message}</div>
-  );
-}
-
-const btnPrimary = { padding: '8px 14px', background: '#0891b2', color: 'white', border: 'none', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500, cursor: 'pointer' };
-const btnSubtle = { padding: '8px 14px', background: 'rgba(255,255,255,0.06)', color: 'var(--g-text-soft)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500, cursor: 'pointer' };
-const btnDanger = { padding: '8px 14px', background: '#d97706', color: 'white', border: 'none', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500, cursor: 'pointer' };

@@ -1,39 +1,28 @@
 'use client';
-// Week detail view for capacity planning.
-//
-// Laid out as SITE ROWS x SESSION COLUMNS: Mon AM, Mon PM, Tue AM, Tue PM
-// and so on, reading left to right the way the week is actually worked.
-// Sessions used to be stacked inside a day cell, which made a day a
-// variable-height block and buried the session - the unit that is actually
-// staffed, covered and short.
-// Sites used to sit at whatever height the sites above them happened to
-// need, so Banwell started lower on a busy day than a quiet one and the
-// week could not be read along a row. Here every site owns a row, and a
-// grid row is a single height, so "is Banwell fine all week?" is one
+// One week of capacity planning, laid out as site rows by session columns
+// (Mon AM, Mon PM, Tue AM ...), reading left to right the way the week is
+// worked. Every site owns a row, so "is Banwell fine all week?" is one
 // horizontal glance.
 //
-// Designed around the question a GP actually asks about next week: can we
-// function, session by session - who is offering appointments, who is
-// duty, and where is it thin. So:
-//   - one column per weekday, today ringed
-//   - per site: session rows coloured PURELY by capacity state (site
-//     identity is the edge stripe), each showing who is in (initials
-//     chips, duty starred, non-offering dimmed) and urgent/routine totals
-//   - shortfalls named in a summary strip up top, so the eye lands on
-//     trouble before anything else
-//   - days beyond the EMIS export fall back to the session rota, clearly
-//     marked as a projection rather than actuals
+// It answers the question a GP asks about next week: can we function,
+// session by session. Who is offering appointments, who is duty, and where
+// it is thin. So:
+//   - each session shows how many clinicians offer bookable slots, as a
+//     solid tile in the session's state, with the urgent and routine totals
+//   - names are listed under it: duty first, then everyone offering, then
+//     anyone present with nothing bookable (struck through)
+//   - picking a name (pointer, keyboard or touch) fills the strip above the
+//     grid with the slot types that person is running
+//   - days beyond the EMIS export fall back to the session rota, marked as a
+//     projection rather than actuals
 import { useState, useMemo, Fragment } from 'react';
 import { getCliniciansForDate, getDutyDoctor } from '@/lib/huddle';
 import { toHuddleDateStr, toLocalIso, getScheduledSessions, matchesStaffMember, titleCaseName } from '@/lib/data';
-import { getWeekDayDetail, classifyStaffRole } from '@/lib/site-staffing';
+import { getWeekDayDetail, classifyStaffRole, getRoutineTypeSet, getUrgentTypeSet } from '@/lib/site-staffing';
 import { predictDemand } from '@/lib/demandPredictor';
 import StaffFilter, { staffRoleOptions, usePersistedRoles } from '@/components/ui/StaffFilter';
-import { getRoutineTypeSet, getUrgentTypeSet } from '@/lib/site-staffing';
 
-// The house purple, as the Today page uses it for its own accents. The
-// values are tokens so the badge survives light mode, where the pale
-// #c4b5fd it used to hardcode was 1.6:1 on its own tint.
+// The duty badge, in tokens so it reads in both themes.
 const DUTY = { bg: 'var(--duty-bg)', bd: 'var(--duty-bd)', fg: 'var(--duty-fg)' };
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
@@ -77,7 +66,7 @@ function mondayOf(d) {
 export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaffing, teamClin, initialOffset = 0 }) {
   // initialOffset lets the 6-week grid deep-link a specific week (the parent
   // remounts with key={offset}, so useState's one-shot init is safe here).
-  const [offset, setOffset] = useState(initialOffset);
+  const [offset, setOffsetRaw] = useState(initialOffset);
   // Which staff count towards the session. Defaults to whatever site
   // staffing is configured with, so the view opens agreeing with the
   // minimums; widening it is a question ("what if nursing counted?")
@@ -98,13 +87,12 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
   // what makes the view agree with the minimums it draws against.
   const roleIds = useMemo(() => roleOptions.map((o) => o.id), [roleOptions]);
   const [roles, setRoles] = usePersistedRoles(ROLE_FILTER_KEY, { available: roleIds, fallback: configuredRoles });
-  // Who the pointer is on. Native title tooltips are slow, unstyled, and
-  // land on top of the thing you are reading; the strip above the grid is
-  // always there, and pointing at a name fills it. It is deliberately
-  // sticky - it keeps the last person you pointed at rather than emptying
-  // the moment the pointer drifts, which is what made the floating
-  // version feel unreliable.
-  const [peek, setPeek] = useState(null);              // { c, site, day, session }
+  // Who is picked. The strip above the grid is always there, and pointing
+  // at, tabbing to or tapping a name fills it. It is deliberately sticky: it
+  // keeps the last person picked rather than emptying when the pointer drifts.
+  const [peek, setPeek] = useState(null);              // { c, site, day, session, key }
+  // A name picked in one week says nothing about the next.
+  const setOffset = (next) => { setPeek(null); setOffsetRaw(next); };
   const activeRoles = roles.length ? roles : configuredRoles;
   const monday = useMemo(() => {
     const m = mondayOf(new Date());
@@ -184,6 +172,9 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
   const routineSet = useMemo(() => getRoutineTypeSet(hs), [hs]);
   const urgentSet = useMemo(() => getUrgentTypeSet(hs), [hs]);
 
+  // A week the export does not reach at all: the site rows would be nothing
+  // but dashes, so they stand down and the rota projection speaks alone.
+  const noExport = days.every((d) => !d.hasData);
   const weekLabel = `${monday.getDate()} ${monday.toLocaleDateString('en-GB', { month: 'short' })}`;
   const cols = days.length * sessionKeys.length;
   // Two sites over ten columns left the grid a thin strip across the top of
@@ -196,25 +187,25 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
   // they can be without crowding: every pixel they give up is a pixel of
   // name, and a name that fits on one line is the difference between
   // reading a session and parsing it.
+  // The site name stays in view while the sessions scroll under it on a phone.
+  const STICKY = { position: 'sticky', left: 0, zIndex: 1, background: 'var(--g-panel)' };
   const GRID = { display: 'grid', gridTemplateColumns: `112px repeat(${cols}, minmax(0, 1fr))`, gap: 4 };
 
   // ── the detail strip ──────────────────────────────────────────────────
-  // It used to be a column down the right, which cost the grid 250px and
-  // pushed Friday PM behind a horizontal scrollbar. Above the grid it is
-  // full width, always present, and covers nothing: pointing at a name
-  // fills it with what that person is actually booked to do, by slot type.
+  // Full width above the grid, always present, covering nothing: it shows
+  // what the picked person is running that session, by slot type.
   const types = peek ? Object.entries(peek.c.types || {}).sort((a, b) => b[1] - a[1]) : [];
   const detailPanel = (
-    <div className="sl-in flex items-center gap-4 flex-wrap"
+    <div className="sl-in flex items-center gap-x-4 gap-y-2 flex-wrap" aria-live="polite"
       style={{ padding: '10px 14px', marginBottom: 12, minHeight: 58 }}>
       {!peek ? (
         <div className="sl-d" style={{ fontSize: 13 }}>
           <span className="sl-k" style={{ marginRight: 8 }}>Clinician detail</span>
-          Point at any name below to see the slot types they are running that session.
+          Pick a name below to see the slot types they are running that session.
         </div>
       ) : (
         <>
-          <div style={{ minWidth: 190 }}>
+          <div style={{ flex: '0 1 auto', minWidth: 0 }}>
             <div className="sl-k">
               {peek.day} {peek.session} · {peek.site}
             </div>
@@ -226,13 +217,13 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
               )}
             </div>
           </div>
-          <div className="flex items-center gap-1.5 flex-wrap flex-1" style={{ minWidth: 0, borderLeft: '1px solid var(--sl-line)', paddingLeft: 12 }}>
+          <div className="flex items-center gap-1.5 flex-wrap" style={{ flex: '1 1 240px', minWidth: 0, borderLeft: '1px solid var(--sl-line)', paddingLeft: 12 }}>
             {types.map(([type, n]) => {
               const kind = urgentSet.has(type) ? 'urgent' : routineSet.has(type) ? 'routine' : 'other';
               const col = kind === 'urgent' ? 'var(--sl-short-fg)' : kind === 'routine' ? 'var(--sl-ok-fg)' : 'var(--g-text-mid)';
               return (
                 <span key={type} className="sl-chip sl-chip-mute" title={kind === 'other' ? 'Not on the urgent or routine lists' : `Counts as ${kind}`}
-                  style={{ fontSize: 12, color: kind === 'other' ? 'var(--g-text-mid)' : 'var(--g-text-hi)' }}>
+                  style={{ fontSize: 12, maxWidth: '100%', whiteSpace: 'normal', color: kind === 'other' ? 'var(--g-text-mid)' : 'var(--g-text-hi)' }}>
                   {type}
                   <span style={{ fontWeight: 700, color: col }}>{n}</span>
                 </span>
@@ -248,7 +239,7 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
           </div>
           {!peek.c.offering && (
             <div style={{ fontSize: 12, color: 'var(--sl-tight-fg)', maxWidth: 220, lineHeight: 1.4, flex: 'none' }}>
-              Here, but nothing bookable{peek.c.other > 0 ? ' - none of these types are on the urgent or routine lists' : ''}
+              Here, but nothing bookable{peek.c.other > 0 ? ': none of these slot types are on the urgent or routine lists' : ''}
             </div>
           )}
         </>
@@ -258,9 +249,7 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
 
   return (
     <div style={{ padding: '14px 18px 16px' }}>
-      {/* Nav + filter. The red shortfall banner that used to sit here is
-          gone: every short session already carries a red bar and a deficit
-          in the grid, so the banner was the same alarm twice, louder. */}
+      {/* Week stepper, staff filter and the key. */}
       <div className="flex items-center gap-3 mb-3 flex-wrap">
         <div className="flex items-center gap-1">
           <button type="button" aria-label="Previous week" onClick={() => setOffset(o => o - 1)} className="sl-btn" style={{ padding: '0 14px', fontSize: 18 }}>&#8249;</button>
@@ -271,29 +260,40 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
         <StaffFilter options={roleOptions} selected={activeRoles}
           onChange={(next) => setRoles(next.length ? next : configuredRoles)}
           allLabel="Counting all staff" width={230} hintLabel="people" />
-        <span className="ml-auto sl-d flex items-center flex-wrap" style={{ fontSize: 12, gap: '4px 12px' }}>
-          <span className="flex items-center gap-1.5">
-            <span className="sl-tile sl-ok" style={{ width: 12, height: 12, borderRadius: 3 }} />meets the minimum
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="sl-tile sl-short" style={{ width: 12, height: 12, borderRadius: 3 }} />short
-          </span>
-          <span className="px-1 rounded" style={{ background: DUTY.bg, border: `1px solid ${DUTY.bd}`, color: DUTY.fg }}>duty</span>
-          <span>struck through = no bookable slots</span>
+      </div>
+      <div className="sl-d flex items-center flex-wrap" style={{ fontSize: 12, gap: '4px 14px', marginBottom: 12 }}>
+        <span>Each session shows how many clinicians offer bookable slots:</span>
+        <span className="flex items-center gap-1.5">
+          <span className="sl-tile sl-ok" style={{ width: 12, height: 12, borderRadius: 3 }} />Meets the site minimum
         </span>
+        <span className="flex items-center gap-1.5">
+          <span className="sl-tile sl-short" style={{ width: 12, height: 12, borderRadius: 3 }} />Short, with how many under
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="px-1 rounded" style={{ background: DUTY.bg, border: `1px solid ${DUTY.bd}`, color: DUTY.fg, fontWeight: 700 }}>Name</span>Duty doctor
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span style={{ fontStyle: 'italic', textDecoration: 'line-through' }}>Name</span>Here, but no bookable slots
+        </span>
+        <span>4u 2r: 4 urgent and 2 routine slots</span>
       </div>
 
       {detailPanel}
 
       {sites.length === 0 && (
         <p className="sl-d" style={{ margin: '0 0 12px' }}>
-          No sites are set up for this practice, so there are no site rows to show. Sites are added on the Rooms page.
+          No sites are set up for this practice, so there are no site rows to show. Add sites on the Rooms tab.
+        </p>
+      )}
+      {noExport && sites.length > 0 && (
+        <p className="sl-d" style={{ margin: '0 0 12px', maxWidth: '70ch', lineHeight: 1.5 }}>
+          The EMIS export does not reach this week, so there are no slot numbers yet. Until the next upload, the rota shows which GPs are scheduled each session.
         </p>
       )}
       {/* On a phone ten session columns cannot fit, so the grid scrolls
           inside its own strip there; from a laptop up it fits the page. */}
-      <div style={{ overflowX: 'auto' }}>
-      <div style={GRID} className="min-w-[900px] lg:min-w-0">
+      <div style={{ overflowX: 'auto' }} role="region" aria-label={`Week of ${weekLabel}, by site and session`}>
+      <div style={GRID} className="min-w-[1180px] lg:min-w-0">
 
         {/* day header, each spanning its own sessions */}
         <div />
@@ -317,11 +317,10 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
         )))}
 
         {/* one row per configured site */}
-        {sites.map((site) => (
+        {!noExport && sites.map((site) => (
           <Fragment key={site.name}>
-            <div className="flex items-stretch gap-2 py-1">
-              {/* The site's colour as a full-height strip: a dot this small
-                  was doing almost nothing to tie a row to its site. */}
+            <div className="flex items-stretch gap-2 py-1" style={STICKY}>
+              {/* The site's colour as a full-height strip. */}
               <span style={{ width: 4, borderRadius: 3, background: site.colour || 'var(--g-text-mid)', flex: 'none' }} />
               <div className="min-w-0 pt-1">
                 <div className="text-[14px] font-semibold leading-tight" style={{ color: 'var(--g-text-max)' }}>{site.name}</div>
@@ -379,19 +378,26 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
                           {i === firstDim && i > 0 && (
                             <div style={{ borderTop: '1px dashed var(--sl-btn-bd)', margin: '3px 0 2px' }} />
                           )}
-                          <div
-                            onMouseEnter={() => setPeek({ c, site: site.name, day: d.dayName, session: SESSION_LABELS[k] })}
-                            className="text-[11.5px] leading-snug"
-                            style={c.duty
-                              ? { background: DUTY.bg, border: `1px solid ${DUTY.bd}`, color: DUTY.fg, borderRadius: 4, padding: '0 3px', fontWeight: 700, cursor: 'default' }
-                              : c.offering
-                                ? { color: 'var(--g-text-soft)', cursor: 'default' }
-                                // Was --meta against #cbd5e1 - barely a
-                                // difference. Faint ink, and struck through,
-                                // so "offering nothing" reads without colour.
-                                : { color: 'var(--g-text-mid)', fontStyle: 'italic', textDecoration: 'line-through', textDecorationThickness: '1px', cursor: 'default' }}>
-                            {gridName(displayName(c.name, teamClin))}
-                          </div>
+                          {(() => {
+                            const pick = () => setPeek({ c, site: site.name, day: d.dayName, session: SESSION_LABELS[k], key: `${site.name}-${d.iso}-${k}-${c.name}` });
+                            const picked = peek?.key === `${site.name}-${d.iso}-${k}-${c.name}`;
+                            const full = displayName(c.name, teamClin);
+                            return (
+                              <button type="button" onMouseEnter={pick} onFocus={pick} onClick={pick} aria-pressed={picked}
+                                aria-label={`${full}${c.duty ? ', duty doctor' : ''}${c.offering ? '' : ', no bookable slots'}. Show slot types.`}
+                                className="block w-full text-left text-[11.5px] leading-snug min-h-[28px] lg:min-h-0"
+                                style={{ font: 'inherit', fontSize: 11.5, cursor: 'pointer', borderRadius: 4, padding: c.duty ? '0 3px' : 0, margin: 0, background: 'none', border: c.duty ? '1px solid transparent' : 0,
+                                  ...(c.duty
+                                    ? { background: DUTY.bg, borderColor: DUTY.bd, color: DUTY.fg, fontWeight: 700 }
+                                    : c.offering
+                                      ? { color: 'var(--g-text-soft)' }
+                                      // Faint and struck through, so "offering nothing" reads without colour.
+                                      : { color: 'var(--g-text-mid)', fontStyle: 'italic', textDecoration: 'line-through', textDecorationThickness: '1px' }),
+                                  ...(picked ? { outline: '1px solid var(--accent-2)', outlineOffset: 0 } : {}) }}>
+                                {gridName(full)}
+                              </button>
+                            );
+                          })()}
                         </Fragment>
                       ))}
                     </div>
@@ -410,19 +416,19 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
         {/* rota projection, only when some day has no export yet */}
         {days.some((d) => !d.closed && !d.hasData) && (
           <Fragment>
-            <div className="flex items-stretch gap-2 py-1">
+            <div className="flex items-stretch gap-2 py-1" style={STICKY}>
               <span style={{ width: 4, borderRadius: 3, border: '1px dashed var(--g-text-mid)', flex: 'none' }} />
               <div className="sl-d text-[13px] font-semibold leading-tight pt-1">
                 Rota projection
-                <div className="font-normal text-[12px]">no export yet</div>
+                <div className="font-normal text-[12px]">GPs on the rota</div>
               </div>
             </div>
             {days.map((d) => {
               if (d.closed || d.hasData || !d.projection) {
                 return (
-                  <div key={`proj-${d.iso}`} className="sl-in sl-d text-[12px] text-center py-2"
+                  <div key={`proj-${d.iso}`} title={d.closed ? (d.closedReason || 'Closed') : d.hasData ? 'This day is on the export, shown above' : 'Nobody on the rota'} className="sl-in sl-d text-[12px] text-center py-2"
                     style={{ gridColumn: `span ${sessionKeys.length}`, background: 'transparent', borderStyle: 'dashed', borderRadius: 10 }}>
-                    &mdash;
+                    &ndash;
                   </div>
                 );
               }

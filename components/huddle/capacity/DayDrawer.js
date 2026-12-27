@@ -4,9 +4,12 @@
 // named), and the routine slots split into free, embargoed and booked.
 //
 // It slides over the right-hand edge without a scrim, so another day can be
-// picked from the grid behind it. On a phone it takes the full width.
-import { forwardRef } from 'react';
-import { matchesStaffMember } from '@/lib/data';
+// picked from the grid behind it with the pointer. On a phone it takes the
+// full width. Focus moves into it when it opens, Tab stays inside it, and
+// closing it puts focus back on the day it was opened from.
+import { forwardRef, useEffect, useRef } from 'react';
+import { matchesStaffMember, titleCaseName } from '@/lib/data';
+import { confirmDialog } from '@/components/ui';
 import { sessionState, demandChipStyle, STATE_FG } from './bands';
 
 // Explains the demand prediction for the day. Lists the biggest contributors
@@ -28,10 +31,10 @@ export function PredictionBand({ day, convRate }) {
   if (f.firstWeekBack) factors.push({ label: 'First week back', effect: f.firstWeekBack });
   if (f.firstDayBack) factors.push({ label: 'First day back from break', effect: f.firstDayBack });
   if (f.secondDayBack) factors.push({ label: 'Second day back', effect: f.secondDayBack });
-  if (f.nearBankHoliday) factors.push({ label: `Near bank holiday (${f.nearBankHoliday.daysAway}d)`, effect: f.nearBankHoliday.effect });
+  if (f.nearBankHoliday) factors.push({ label: `Near bank holiday (${f.nearBankHoliday.daysAway} ${f.nearBankHoliday.daysAway === 1 ? 'day' : 'days'} away)`, effect: f.nearBankHoliday.effect });
   if (f.christmasPeriod) factors.push({ label: 'Christmas period', effect: f.christmasPeriod });
   if (f.endOfMonth) factors.push({ label: 'End of month', effect: f.endOfMonth });
-  if (f.shortWeek?.effect) factors.push({ label: `Short week (${f.shortWeek.workingDays}d)`, effect: f.shortWeek.effect });
+  if (f.shortWeek?.effect) factors.push({ label: `Short week (${f.shortWeek.workingDays} days)`, effect: f.shortWeek.effect });
   if (f.weather?.effect) factors.push({ label: f.weather.label || 'Weather', effect: f.weather.effect });
   if (f.heavyRain?.effect) factors.push({ label: 'Heavy rain', effect: f.heavyRain.effect });
   if (f.postRainRebound?.effect) factors.push({ label: 'Post-rain rebound', effect: f.postRainRebound.effect });
@@ -51,7 +54,7 @@ export function PredictionBand({ day, convRate }) {
           <span className="sl-d" style={{ fontSize: 13 }}>urgent slots needed</span>
         </span>
         {confLow !== null && confHigh !== null && <span className="sl-d" style={{ fontSize: 13 }}>range {confLow}{'\u2013'}{confHigh}</span>}
-        {pred.usingFallback && <span style={{ fontSize: 13, color: 'var(--sl-tight-fg)' }}>estimate (no calibration)</span>}
+        {pred.usingFallback && <span style={{ fontSize: 13, color: 'var(--sl-tight-fg)' }}>estimate, not yet calibrated for this practice</span>}
       </div>
       {top.length > 0 && (
         <div className="flex items-center flex-wrap" style={{ gap: 6, marginTop: 8 }}>
@@ -70,7 +73,7 @@ export function PredictionBand({ day, convRate }) {
 
 function RoutineDonut({ avail, emb, booked }) {
   const total = avail + emb + booked;
-  if (total === 0) return <div className="sl-d text-center" style={{ fontSize: 13, padding: '12px 0' }}>No routine data</div>;
+  if (total === 0) return <div className="sl-d" style={{ fontSize: 13, padding: '6px 0' }}>No routine slots on EMIS for this day.</div>;
   const r = 30, c = 2 * Math.PI * r;
   const aLen = (avail / total) * c, eLen = (emb / total) * c, bLen = (booked / total) * c;
   const rows = [['Available', avail, 'var(--sl-ok)', 'var(--sl-ok-fg)'], ['Embargoed', emb, 'var(--sl-tight)', 'var(--sl-tight-fg)'], ['Booked', booked, 'var(--sl-short)', 'var(--sl-short-fg)']];
@@ -97,7 +100,7 @@ function RoutineDonut({ avail, emb, booked }) {
 }
 
 function People({ list, siteCol }) {
-  if (!list.length) return <div className="sl-d text-center" style={{ fontSize: 13, padding: '6px 0' }}>No slots</div>;
+  if (!list.length) return <div className="sl-d" style={{ fontSize: 13, padding: '6px 0' }}>Nobody has slots.</div>;
   return (
     <div>
       {list.map((c, j) => {
@@ -137,16 +140,99 @@ function UrgentBlock({ label, slots, target, duty, list, teamClin, siteCol }) {
   );
 }
 
-const DayDrawer = forwardRef(function DayDrawer({ day, clin, convRate, teamClin, siteCol, onClose, canEdit, note }, ref) {
-  if (!day) return null;
-  const existing = note.annotations[day.isoKey];
+// Who is at each site: the count the calendar shows, with the names behind
+// it. The same figures as the hover on the staffing layer, readable by
+// touch and keyboard.
+function tidyName(csvName, teamClin) {
+  const m = teamClin.find((tc) => matchesStaffMember(csvName, tc));
+  return m?.name || titleCaseName(String(csvName || '').replace(/\s*\([^)]*\)\s*$/, '').trim()) || csvName;
+}
+function StaffingBlock({ entries, teamClin }) {
+  if (!entries.length) return null;
+  const tone = { short: 'short', tight: 'tight', ok: 'ok' };
+  const word = { short: 'Below minimum', tight: 'On minimum', ok: 'Above minimum' };
   return (
-    <aside ref={ref} aria-label={`${day.dayName} ${day.dayNum} ${day.monthStr}`}
+    <section className="sl-in" style={{ padding: '12px 14px' }}>
+      <div className="sl-k" style={{ marginBottom: 2 }}>Site staffing</div>
+      {entries.map((e) => {
+        const n = e.isTotal ? e.counted.length : (e.worstCount ?? e.counted.length);
+        const split = !e.isTotal && e.sessions && Object.keys(e.sessions).length > 1
+          ? ['am', 'pm', 'eve'].filter((k) => k in e.sessions).map((k) => `${k.toUpperCase()} ${e.sessions[k]}`).join(', ') : null;
+        return (
+          <div key={e.site.name} className="sl-row" style={{ padding: '8px 0', gap: 8, fontSize: 13, alignItems: 'flex-start' }}>
+            <span aria-hidden="true" style={{ width: 3, height: 16, borderRadius: 2, flex: 'none', marginTop: 2, background: e.isTotal ? 'var(--g-text-mid)' : e.site.colour || 'var(--g-text-mid)' }} />
+            <span style={{ flex: 1, minWidth: 0, lineHeight: 1.45 }}>
+              <span style={{ fontWeight: 600, color: 'var(--g-text-hi)' }}>{e.site.name}</span>
+              {split && <span className="sl-d"> {'\u00b7'} {split}</span>}
+              <span style={{ display: 'block', color: 'var(--g-text-soft)' }}>
+                {e.counted.length ? e.counted.map((nm) => tidyName(nm, teamClin)).join(', ') : 'Nobody with routine slots'}
+              </span>
+              {e.basedButOut.length > 0 && (
+                <span className="sl-d" style={{ display: 'block' }}>Here without routine slots: {e.basedButOut.map((nm) => tidyName(nm, teamClin)).join(', ')}</span>
+              )}
+            </span>
+            <span className="text-right" style={{ flex: 'none', lineHeight: 1.45 }}>
+              <span style={{ fontWeight: 600 }}>{n}</span>
+              {e.threshold != null && <span className="sl-d"> of {e.threshold}</span>}
+              {tone[e.state] && <span className={`sl-chip sl-chip-${tone[e.state]}`} style={{ display: 'flex', fontSize: 12, marginTop: 2 }}>{word[e.state]}</span>}
+            </span>
+          </div>
+        );
+      })}
+      <p className="sl-d" style={{ fontSize: 12, margin: '8px 0 0', lineHeight: 1.45 }}>A clinician counts for a site only with routine slots there. Each site is judged on its thinnest session.</p>
+    </section>
+  );
+}
+
+const FOCUSABLE = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const DayDrawer = forwardRef(function DayDrawer(props, ref) {
+  if (!props.day) return null;
+  return <OpenDrawer {...props} forwardedRef={ref} />;
+});
+
+// Mounted only while a day is open, so mounting and unmounting are the
+// drawer opening and closing.
+function OpenDrawer({ day, staffing = [], clin, convRate, teamClin, siteCol, onClose, canEdit, note, forwardedRef }) {
+  const box = useRef(null);
+  const closeBtn = useRef(null);
+  const lastDay = useRef(day.isoKey);
+  useEffect(() => { lastDay.current = day.isoKey; }, [day.isoKey]);
+  useEffect(() => {
+    closeBtn.current?.focus({ preventScroll: true });
+    return () => {
+      // Hand focus back to the day cell, unless the click that closed the
+      // drawer has already put it somewhere else.
+      const a = document.activeElement;
+      if (a && a !== document.body) return;
+      document.querySelector(`[data-day="${lastDay.current}"]`)?.focus({ preventScroll: true });
+    };
+  }, []);
+  const setRefs = (el) => {
+    box.current = el;
+    if (typeof forwardedRef === 'function') forwardedRef(el); else if (forwardedRef) forwardedRef.current = el;
+  };
+  const onKeyDown = (e) => {
+    if (e.key !== 'Tab' || !box.current) return;
+    const items = Array.from(box.current.querySelectorAll(FOCUSABLE)).filter((el) => el.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !box.current.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (document.activeElement === last || !box.current.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+  };
+  const existing = note.annotations[day.isoKey];
+  const title = `${day.dayName} ${day.dayNum} ${day.date.toLocaleDateString('en-GB', { month: 'long' })}`;
+  const removeNote = async () => {
+    const ok = await confirmDialog({ title: 'Delete this note?', message: `The note for ${title} will be removed for everyone.`, confirmLabel: 'Delete', danger: true });
+    if (ok) note.remove(day.isoKey);
+  };
+  return (
+    <aside ref={setRefs} role="dialog" aria-label={title} onKeyDown={onKeyDown}
       className="fixed top-0 right-0 bottom-0 z-40 flex flex-col animate-slide-in-right w-full sm:w-[440px]"
       style={{ background: 'var(--g-panel)', borderLeft: '1px solid var(--sl-edge)', boxShadow: '-12px 0 32px rgba(0,0,0,0.35)', fontSize: 14, color: 'var(--g-text-hi)' }}>
       <div className="sl-head" style={{ flex: 'none' }}>
-        <h2 className="sl-title">{day.dayName} {day.dayNum} {day.monthStr}</h2>
-        <button type="button" onClick={onClose} aria-label="Close" className="sl-btn sl-btn-sm" style={{ padding: '0 9px' }}>
+        <h2 className="sl-title">{title}</h2>
+        <button ref={closeBtn} type="button" onClick={onClose} aria-label="Close" title="Close (Esc)" className="sl-btn" style={{ width: 44, padding: 0 }}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
         </button>
       </div>
@@ -157,18 +243,19 @@ const DayDrawer = forwardRef(function DayDrawer({ day, clin, convRate, teamClin,
           <div className="sl-sb" style={{ marginBottom: 6 }}>
             <span className="sl-k">Note</span>
             {!note.editing && canEdit && (
-              <button type="button" className="sl-link" onClick={note.startEdit}>{existing ? 'Edit' : 'Add note'}</button>
+              <button type="button" className="sl-link" onClick={note.startEdit} style={{ minHeight: 32 }}>{existing ? 'Edit' : 'Add note'}</button>
             )}
           </div>
           {note.editing ? (
             <div className="flex flex-col" style={{ gap: 8 }}>
               <textarea value={note.draft} onChange={(e) => note.setDraft(e.target.value)} maxLength={1000} rows={3} autoFocus
-                aria-label="Note for this day" placeholder="e.g. Dr Smith locum AM · training pm · expecting surge"
-                style={{ width: '100%', fontSize: 14, borderRadius: 8, padding: 8, resize: 'none', background: 'var(--g-field)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-hi)' }} />
+                aria-label={`Note for ${title}`} placeholder="For example: locum in the morning, training in the afternoon, a surge expected"
+                onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); note.cancel(); } }}
+                style={{ width: '100%', fontSize: 14, borderRadius: 8, padding: 8, resize: 'vertical', background: 'var(--g-field)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-hi)' }} />
               <div className="sl-r" style={{ gap: 8 }}>
-                <button type="button" onClick={() => note.save(day.isoKey)} disabled={note.saving} className="sl-btn sl-btn-primary sl-btn-sm">{note.saving ? 'Saving\u2026' : 'Save'}</button>
+                <button type="button" onClick={() => note.save(day.isoKey)} disabled={note.saving} className="sl-btn sl-btn-primary sl-btn-sm">{note.saving ? 'Saving\u2026' : 'Save note'}</button>
                 <button type="button" onClick={note.cancel} className="sl-btn sl-btn-sm">Cancel</button>
-                {existing && <button type="button" onClick={() => note.remove(day.isoKey)} disabled={note.saving} className="sl-link" style={{ marginLeft: 'auto', color: 'var(--sl-short-fg)' }}>Delete</button>}
+                {existing && <button type="button" onClick={removeNote} disabled={note.saving} className="sl-link" style={{ marginLeft: 'auto', minHeight: 34, color: 'var(--sl-short-fg)' }}>Delete note</button>}
               </div>
             </div>
           ) : existing ? (
@@ -190,8 +277,10 @@ const DayDrawer = forwardRef(function DayDrawer({ day, clin, convRate, teamClin,
           <div style={{ marginBottom: 8 }}><RoutineDonut avail={day.rA} emb={day.rE} booked={day.rB} /></div>
           <People list={clin.rout} siteCol={siteCol} />
         </section>
+
+        <StaffingBlock entries={staffing} teamClin={teamClin} />
       </div>
     </aside>
   );
-});
+}
 export default DayDrawer;

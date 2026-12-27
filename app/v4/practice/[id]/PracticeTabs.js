@@ -10,13 +10,12 @@
 //
 // The chosen item is held in the URL (?tab=...) so refresh, bookmarks and
 // links from emails keep working. Below 1024px the column becomes a
-// single select above the content.
+// single select that stays at the top of the screen as the page scrolls.
 
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { TabStatusDot } from '../../_lib/SectionStatus';
 
-// Which setup-status key each item reflects (a green or amber dot).
+// Which setup-status key each item reflects (unfinished ones say To do).
 const TAB_STATUS_KEY = {
   details:    'details',
   users:      'team',
@@ -25,45 +24,61 @@ const TAB_STATUS_KEY = {
 };
 
 // `requires`: view (any member who can open this page), admin, or
-// platform_admin. `usedBy` names the pages that read the setting.
+// platform_admin. `usedBy` names what reads the setting, checked against
+// the code: [label, dashboard section id] is a link to that page,
+// [label, null, settings item id] a link within Settings, [label] no link.
+const P = {
+  today: ['Today', 'huddle-today'],
+  briefing: ['Briefing', 'briefing'],
+  wall: ['Wall board', 'wall-board'],
+  buddy: ['Buddy cover', 'buddy-cover'],
+  capacity: ['Capacity planning', 'huddle-forward'],
+  review: ['Week review', 'week-review'],
+  rooms: ['Rooms', 'room-dashboard'],
+  staff: ['Staff changes', 'staff-changes'],
+  planner: ['Planner', 'workforce-planner'],
+  reports: ['Reports', 'reporting'],
+  spend: ['Locum spend', 'spend'],
+  rota: ['My rota', 'huddle-rota'],
+};
 const GROUPS = [
   { label: 'Practice', items: [
     { id: 'details', label: 'Details', requires: 'view',
       text: 'The practice name, ODS code, postcode, list size and web address.',
-      usedBy: ['Every page', 'Demand model'] },
+      usedBy: [['Every page'], ['Demand model', null, 'demand']] },
     { id: 'users', label: 'Users', requires: 'view',
       text: 'Who can sign in to this practice and what each person is allowed to change.',
-      usedBy: ['Every page'] },
+      usedBy: [['Every page']] },
     { id: 'rooms', label: 'Sites and rooms', requires: 'admin',
       text: 'The rooms at each site, what each is suitable for, and who prefers which.',
-      usedBy: ['Rooms'] },
+      usedBy: [P.rooms] },
   ] },
   { label: 'Cover and sync', items: [
     { id: 'resources', label: 'TeamNet and imports', requires: 'view',
       text: 'The TeamNet calendar that leave is read from, and the EMIS appointment report that capacity is read from.',
-      usedBy: ['Today', 'Buddy cover', 'Capacity planning', 'Reports'] },
+      usedBy: [P.today, P.buddy, P.capacity, P.review, P.staff, P.rota, P.reports] },
     { id: 'buddy-cover', label: 'Buddy rules', requires: 'admin',
       text: 'How cover is shared out when someone is away, and whether the buddy page can be seen without signing in.',
-      usedBy: ['Buddy cover', 'Today'] },
+      usedBy: [P.buddy, ['Public buddy page']] },
   ] },
   { label: 'Capacity', items: [
     { id: 'slot-filters', label: 'Slot filters', requires: 'admin',
       text: 'Choose which EMIS slot types count as urgent and as routine. Set once, used everywhere.',
-      usedBy: ['Today', 'Huddle board', 'Capacity planning', 'Week review', 'Reports'] },
+      usedBy: [P.today, P.briefing, P.wall, P.capacity, P.review, P.rota, P.reports] },
     { id: 'demand', label: 'Targets and demand model', requires: 'admin',
       text: 'How many urgent and routine slots count as enough, and the demand history the prediction is built from.',
-      usedBy: ['Today', 'Capacity planning'] },
+      usedBy: [P.today, P.briefing, P.wall, P.capacity, P.review, P.planner] },
     { id: 'minimums', label: 'Staffing minimums', requires: 'admin',
-      text: 'The fewest clinicians each site should have in a session, and which roles count. Days below it are flagged as short.',
-      usedBy: ['Capacity planning'] },
+      text: 'The fewest clinicians who should be in each day, and which staff groups count. Days below it are flagged as short.',
+      usedBy: [P.capacity] },
     { id: 'ward-rounds', label: 'Ward rounds', requires: 'admin',
-      text: 'Which slot types are ward rounds and other set activities, so the week review can check they are covered.',
-      usedBy: ['Week review'] },
+      text: 'The ward rounds expected each week and the slot types that mean one, so cover for them can be checked.',
+      usedBy: [P.review, P.planner] },
   ] },
   { label: 'Money', items: [
     { id: 'locum-rates', label: 'Locum rates', requires: 'admin',
-      text: 'Session rates by role, used to cost locum cover.',
-      usedBy: ['Locum spend'] },
+      text: 'What a session costs for each locum and for extra sessions worked by the practice GPs.',
+      usedBy: [P.spend] },
   ] },
   { label: 'Audit', items: [
     { id: 'activity', label: 'Activity', requires: 'admin',
@@ -80,7 +95,7 @@ const ALIASES = { pages: 'slot-filters' };
 
 const ITEM_BASE = { minHeight: 44, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px', borderRadius: 9, width: '100%', textAlign: 'left', border: 0, cursor: 'pointer', fontSize: 14, fontFamily: 'inherit', lineHeight: 1.3 };
 
-export default function PracticeTabs({ canManage, isPlatformAdmin, sectionStatuses = null, children }) {
+export default function PracticeTabs({ canManage, isPlatformAdmin, practiceSlug, sectionStatuses = null, children }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawTab = searchParams.get('tab');
@@ -119,6 +134,13 @@ export default function PracticeTabs({ canManage, isPlatformAdmin, sectionStatus
 
   return (
     <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: '236px minmax(0, 1fr)', alignItems: 'start' }}>
+      {/* Hover and link styling for the menu and the Used by chips */}
+      <style>{`
+        .st-item:hover { background: var(--sl-mute-soft) !important; color: var(--g-text-hi) !important; }
+        a.st-chip, button.st-chip { min-height: 32px; padding-top: 0; padding-bottom: 0; text-decoration: none; cursor: pointer; font-family: inherit; border: 1px solid var(--sl-btn-bd); }
+        @media (max-width: 1023px) { a.st-chip, button.st-chip { min-height: 44px; padding-left: 12px; padding-right: 12px; } }
+        a.st-chip:hover, button.st-chip:hover { border-color: var(--accent-2); color: var(--g-text-max); }
+      `}</style>
       {/* The menu: a column on a wide screen */}
       <nav aria-label="Settings" className="sl-panel hidden lg:flex" style={{ padding: '4px 8px 10px', flexDirection: 'column' }}>
         {groups.map((g) => (
@@ -133,7 +155,7 @@ export default function PracticeTabs({ canManage, isPlatformAdmin, sectionStatus
                   type="button"
                   aria-current={on ? 'page' : undefined}
                   onClick={() => pickTab(t.id)}
-                  className={on ? '' : 'hover:bg-white/5'}
+                  className={on ? '' : 'st-item'}
                   style={{
                     ...ITEM_BASE,
                     background: on ? 'var(--sl-mute-soft)' : 'transparent',
@@ -142,7 +164,7 @@ export default function PracticeTabs({ canManage, isPlatformAdmin, sectionStatus
                     fontWeight: on ? 500 : 400,
                   }}>
                   <span style={{ flex: 1, minWidth: 0 }}>{t.label}</span>
-                  {status && <TabStatusDot complete={status.complete} />}
+                  {status && !status.complete && <span className="sl-chip sl-chip-tight" style={{ fontSize: 12 }}>To do</span>}
                 </button>
               );
             })}
@@ -150,14 +172,15 @@ export default function PracticeTabs({ canManage, isPlatformAdmin, sectionStatus
         ))}
       </nav>
 
-      {/* The menu: one select on a narrow screen */}
-      <label className="sl-panel flex lg:hidden" style={{ alignItems: 'center', gap: 10, padding: '6px 6px 6px 16px' }}>
-        <span className="sl-k" style={{ flex: 'none' }}>Setting</span>
+      {/* The menu: one select on a narrow screen, kept in view while scrolling */}
+      <div className="sl-panel flex lg:hidden"
+        style={{ position: 'sticky', top: 8, zIndex: 20, alignItems: 'center', gap: 10, padding: '6px 6px 6px 16px', boxShadow: '0 6px 18px rgba(0, 0, 0, 0.22)' }}>
+        <label htmlFor="settings-menu" className="sl-k" style={{ flex: 'none' }}>Setting</label>
         <select
+          id="settings-menu"
           value={current.id}
           onChange={(e) => pickTab(e.target.value)}
-          className="sl-in"
-          style={{ flex: 1, minWidth: 0, minHeight: 44, padding: '0 10px', fontSize: 15, color: 'var(--g-text-hi)', fontFamily: 'inherit' }}>
+          style={{ flex: 1, minWidth: 0, minHeight: 44, padding: '0 10px', borderRadius: 10, border: '1px solid var(--sl-btn-bd)', background: 'var(--g-field)', fontSize: 16, color: 'var(--g-text-hi)', fontFamily: 'inherit', cursor: 'pointer' }}>
           {groups.map((g) => (
             <optgroup key={g.label} label={g.label}>
               {g.items.map((t) => {
@@ -167,7 +190,7 @@ export default function PracticeTabs({ canManage, isPlatformAdmin, sectionStatus
             </optgroup>
           ))}
         </select>
-      </label>
+      </div>
 
       {/* The chosen setting */}
       <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -180,7 +203,13 @@ export default function PracticeTabs({ canManage, isPlatformAdmin, sectionStatus
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
               <span className="sl-k">Used by</span>
               <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {current.usedBy.map((p) => <span key={p} className="sl-chip sl-chip-mute">{p}</span>)}
+                {current.usedBy.map(([name, section, tab]) => (
+                  section && practiceSlug
+                    ? <a key={name} className="sl-chip sl-chip-mute st-chip" href={`/p/${practiceSlug}?section=${section}`}>{name}</a>
+                    : tab && visible.some((t) => t.id === tab)
+                      ? <button key={name} type="button" className="sl-chip sl-chip-mute st-chip" onClick={() => pickTab(tab)}>{name}</button>
+                      : <span key={name} className="sl-chip sl-chip-mute">{name}</span>
+                ))}
               </span>
             </div>
           )}

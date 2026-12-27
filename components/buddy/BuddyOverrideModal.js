@@ -1,8 +1,8 @@
 'use client';
 
-// BuddyOverrideModal — manually reassign a buddy cover allocation
-// with a required reason. Opens when an admin clicks an allocation
-// badge in the buddy table. Builds a fresh allocations entry where
+// BuddyOverrideModal: reassign one person's buddy cover by hand, with a
+// required reason. Opens from a coverer in the cover table (that person is
+// preset) or from the panel's Reassign button (the person is chosen here). Builds a fresh allocations entry where
 // the absent/dayoff clinician moves from their original coverer to
 // the newly-chosen one, appends a record to manualOverrides so the
 // override is visible inline, and writes an audit_event for the
@@ -12,10 +12,14 @@
 // fairness, workload, and ability-to-cover constraints. Silent
 // overrides accumulate and the model can't learn from them. With a
 // reason captured, future iterations can mine the trail ("this
-// person is consistently overridden when paired with X — is there
+// person is consistently overridden when paired with X: is there
 // something we should weight differently?").
 
 import { useState, useMemo } from 'react';
+import BuddyDialog from './BuddyDialog';
+
+const LABEL = { display: 'block', marginBottom: 6 };
+const FIELD = { display: 'block', width: '100%', minHeight: 44, padding: '0 12px', borderRadius: 10, fontSize: 14, boxSizing: 'border-box', background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-hi)' };
 
 export default function BuddyOverrideModal({
   open,
@@ -64,21 +68,19 @@ export default function BuddyOverrideModal({
   if (!open) return null;
 
   const handleSave = async () => {
-    if (!newCovererId) { setErr('Pick someone to reassign to.'); return; }
-    if (!reason.trim()) { setErr('Reason is required — even a few words helps.'); return; }
+    if (!newCovererId) { setErr('Choose who to reassign to.'); return; }
+    if (!reason.trim()) { setErr('Give a reason. A few words is enough.'); return; }
 
     setBusy(true);
     setErr('');
 
-    // Build the new allocations entry. Pull the absent person out of
-    // the original coverer's array; push them into the new coverer's.
+    // Build the new entry. Both maps are keyed by the person who is not in
+    // and hold the id of whoever covers them (see generateBuddyAllocations),
+    // so a reassignment is one key pointed at a different colleague.
+    // (This used to treat the map as coverer -> list of people, which left
+    // the original cover in place and added a junk key for the new coverer.)
     const field = coverType === 'dayOff' ? 'dayOffAllocations' : 'allocations';
-    const oldMap = { ...(allocationEntry[field] || {}) };
-    // Remove from old coverer
-    oldMap[currentCovererId] = (oldMap[currentCovererId] || []).filter(id => id !== absentClinicianId);
-    if (oldMap[currentCovererId].length === 0) delete oldMap[currentCovererId];
-    // Add to new coverer
-    oldMap[newCovererId] = [...(oldMap[newCovererId] || []), absentClinicianId];
+    const nextMap = { ...(allocationEntry[field] || {}), [absentClinicianId]: newCovererId };
 
     const override = {
       absentId: absentClinicianId,
@@ -91,7 +93,7 @@ export default function BuddyOverrideModal({
 
     const newEntry = {
       ...allocationEntry,
-      [field]: oldMap,
+      [field]: nextMap,
       manualOverrides: [...(allocationEntry.manualOverrides || []), override],
     };
 
@@ -105,133 +107,64 @@ export default function BuddyOverrideModal({
     onClose();
   };
 
+  const kindOf = (t) => (t === 'dayOff' ? 'view only' : 'file and action');
   return (
-    <div
-      onClick={busy ? undefined : onClose}
-      style={{
-        position: 'fixed', inset: 0, zIndex: 100,
-        background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(2px)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        padding: 20,
-      }}
+    <BuddyDialog
+      open
+      onClose={onClose}
+      locked={busy}
+      title="Reassign buddy cover"
+      sub={<>
+        <b style={{ fontWeight: 600, color: 'var(--g-text-hi)' }}>{currentCoverer?.name || 'Nobody'}</b> is covering{' '}
+        <b style={{ fontWeight: 600, color: 'var(--g-text-hi)' }}>{absent?.name || 'this person'}</b>
+        {' '}({coverType === 'dayOff' ? 'day off, view only' : 'away, file and action'}).
+      </>}
+      footer={<>
+        <button type="button" className="sl-btn" onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="button" className="sl-btn sl-btn-primary" onClick={handleSave} disabled={busy || eligibleCoverers.length === 0}>{busy ? 'Saving...' : 'Reassign'}</button>
+      </>}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          background: 'var(--surface-solid)',
-          border: '1px solid var(--border)',
-          borderRadius: 'var(--r-lg)',
-          padding: 24,
-          maxWidth: 480, width: '100%',
-          boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
-        }}
-      >
-        <div style={{ fontFamily: "var(--font-heading)", fontSize: 18, fontWeight: 600, color: 'var(--text-1)', marginBottom: 4 }}>
-          Reassign buddy cover
-        </div>
-        <div style={{ fontSize: 13, color: 'var(--text-3)', marginBottom: 18, lineHeight: 1.5 }}>
-          <strong style={{ color: 'var(--text-2)' }}>{currentCoverer?.name || '—'}</strong> is currently covering{' '}
-          <strong style={{ color: 'var(--text-2)' }}>{absent?.name || '—'}</strong>
-          {' '}({coverType === 'dayOff' ? 'view-only — day off' : 'absent — file & action'}).
-        </div>
-
+      <div style={{ padding: '16px 20px 4px', display: 'flex', flexDirection: 'column', gap: 14 }}>
         {targets?.length > 0 && (
-          <>
-            <label htmlFor="buddy-reassign-whose" style={{ display: 'block', fontSize: 12, color: 'var(--text-3)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Whose results</label>
-            <select
-              id="buddy-reassign-whose"
-              value={pick}
-              onChange={(e) => { setPick(Number(e.target.value)); setNewCovererId(''); setErr(''); }}
-              disabled={busy}
-              style={{
-                width: '100%', minHeight: 44, padding: '8px 10px', marginBottom: 14,
-                background: 'var(--surface-2)',
-                border: '1px solid var(--border)',
-                borderRadius: 'var(--r-sm)', color: 'var(--text-1)', fontSize: 14,
-              }}
-            >
+          <div>
+            <label htmlFor="buddy-reassign-whose" className="sl-k" style={LABEL}>Whose results</label>
+            <select id="buddy-reassign-whose" data-autofocus value={pick} disabled={busy} style={FIELD}
+              onChange={(e) => { setPick(Number(e.target.value)); setNewCovererId(''); setErr(''); }}>
               {targets.map((t, i) => (
-                <option key={t.absentId} value={i}>{getById(t.absentId)?.name || 'Unknown'} ({t.coverType === 'dayOff' ? 'view only' : 'file and action'})</option>
+                <option key={t.absentId} value={i}>{getById(t.absentId)?.name || 'Unknown'} ({kindOf(t.coverType)})</option>
               ))}
             </select>
-          </>
-        )}
-
-        <label style={{ display: 'block', fontSize: 12, color: 'var(--text-3)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Reassign to</label>
-        <select
-          value={newCovererId}
-          onChange={(e) => setNewCovererId(e.target.value)}
-          disabled={busy}
-          style={{
-            width: '100%', minHeight: 44, padding: '8px 10px', marginBottom: 14,
-            background: 'var(--surface-2)',
-            border: '1px solid var(--border)',
-            borderRadius: 'var(--r-sm)', color: 'var(--text-1)', fontSize: 14,
-          }}
-        >
-          <option value="">— pick someone present today —</option>
-          {eligibleCoverers.map(c => (
-            <option key={c.id} value={c.id}>{c.name} {c.role ? `· ${c.role}` : ''}</option>
-          ))}
-        </select>
-        {eligibleCoverers.length === 0 && (
-          <div style={{ fontSize: 12, color: 'var(--c-amber-2)', marginBottom: 14, marginTop: -8 }}>
-            No other eligible coverers available today.
           </div>
         )}
 
-        <label style={{ display: 'block', fontSize: 12, color: 'var(--text-3)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Reason</label>
-        <textarea
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          disabled={busy}
-          rows={2}
-          placeholder="e.g. Sarah is already covering a separate clinic — swap to Tom"
-          style={{
-            width: '100%', padding: '8px 10px', marginBottom: 16,
-            background: 'var(--surface-2)',
-            border: '1px solid var(--border)',
-            borderRadius: 'var(--r-sm)', color: 'var(--text-1)', fontSize: 14,
-            resize: 'vertical', fontFamily: 'inherit',
-          }}
-        />
-
-        {err && (
-          <div className="text-meta text-red-300 mb-3">{err}</div>
-        )}
-
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            style={{
-              minHeight: 44, padding: '8px 14px',
-              background: 'transparent',
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--r-sm)', color: 'var(--text-3)', fontSize: 13,
-              cursor: busy ? 'not-allowed' : 'pointer',
-            }}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={busy || eligibleCoverers.length === 0}
-            style={{
-              minHeight: 44, padding: '8px 14px',
-              background: '#6366f1',
-              border: 'none', borderRadius: 'var(--r-sm)', color: '#ffffff',
-              fontSize: 13, fontWeight: 500,
-              cursor: busy ? 'wait' : (eligibleCoverers.length === 0 ? 'not-allowed' : 'pointer'),
-              opacity: busy || eligibleCoverers.length === 0 ? 0.5 : 1,
-            }}
-          >
-            {busy ? 'Saving…' : 'Reassign'}
-          </button>
+        <div>
+          <label htmlFor="buddy-reassign-to" className="sl-k" style={LABEL}>Reassign to</label>
+          <select id="buddy-reassign-to" data-autofocus={targets?.length ? undefined : true} value={newCovererId} disabled={busy || eligibleCoverers.length === 0} style={FIELD}
+            aria-describedby={eligibleCoverers.length === 0 ? 'buddy-reassign-none' : undefined}
+            onChange={(e) => { setNewCovererId(e.target.value); setErr(''); }}>
+            <option value="">Choose someone who is in</option>
+            {eligibleCoverers.map(c => (
+              <option key={c.id} value={c.id}>{c.name}{c.role ? `, ${c.role}` : ''}</option>
+            ))}
+          </select>
+          {eligibleCoverers.length === 0 && (
+            <div id="buddy-reassign-none" style={{ fontSize: 13, color: 'var(--sl-tight-fg)', marginTop: 6, lineHeight: 1.45 }}>
+              Nobody else who is in today can take cover. Set someone as in under Attendance first.
+            </div>
+          )}
         </div>
+
+        <div>
+          <label htmlFor="buddy-reassign-reason" className="sl-k" style={LABEL}>Reason</label>
+          <textarea id="buddy-reassign-reason" value={reason} disabled={busy} rows={2}
+            onChange={(e) => { setReason(e.target.value); setErr(''); }}
+            placeholder="For example: already covering a clinic this afternoon"
+            style={{ ...FIELD, minHeight: 68, padding: '10px 12px', resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.4 }} />
+          <div className="sl-d" style={{ fontSize: 13, marginTop: 4 }}>Kept in the audit log with this change.</div>
+        </div>
+
+        <div role="alert" style={{ fontSize: 13, color: 'var(--sl-short-fg)', minHeight: err ? undefined : 0 }}>{err}</div>
       </div>
-    </div>
+    </BuddyDialog>
   );
 }

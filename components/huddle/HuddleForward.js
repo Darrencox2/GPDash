@@ -6,7 +6,6 @@
 // ./capacity (the grid, the day drawer, the figures and lists under the
 // grid, and the filters and targets).
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { EmptyState } from '@/components/ui';
 import { PageTop, Seg } from '@/components/ui/slate';
 import { capacityHeadline } from '@/lib/headline';
 import { getHuddleCapacity, getDateTotals, getDutyDoctor, getSiteColour } from '@/lib/huddle';
@@ -41,23 +40,14 @@ const Icon = ({ d, size = 16 }) => (
 export default function HuddleForward({ data, saveData, huddleData, setActiveSection, view = 'month', requestedWeek, requestedOpen }) {
   const canEdit = canEditPracticeData(data);
   const [selectedDay, setSelectedDay] = useState(null);
-  // selectedMarker controls which "insight" (urgent below target / highest
-  // demand / routine by week / week-on-week) is expanded in the desktop
-  // side panel. Mutually exclusive with selectedDay — clicking a day
-  // clears it, clicking a marker clears the day. Mobile uses its own
-  // mobileTab state (kept separate so the two views don't fight).
+  // Which "Look closer" list is open under the grid. It and the day drawer
+  // are independent, so opening a day from a list does not lose the list.
   const [selectedMarker, setSelectedMarker] = useState(null);
-  // pickDay / pickMarker no longer clear each other — drawer and insight
-  // expansion can coexist so the user doesn't lose their place when
-  // drilling from a flagged-day list into the detail of one of those days.
   const pickDay = (isoKey) => setSelectedDay(isoKey);
   const closeDay = () => setSelectedDay(null);
   const toggleDay = (isoKey) => setSelectedDay(prev => prev === isoKey ? null : isoKey);
-  // Refs used by the click-outside-to-close handler. The drawer closes
-  // when the user clicks anywhere that is NOT the drawer itself AND
-  // NOT a day cell (because clicking a different cell should switch
-  // to that day without first closing — the cell's own onClick handles
-  // the swap).
+  // The drawer closes on a click anywhere outside it, except inside the
+  // calendar: clicking another day cell swaps the day rather than closing.
   const drawerRef = useRef(null);
   const calendarRef = useRef(null);
   const [weather, setWeather] = useState(null);
@@ -65,15 +55,12 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
   const sites = useMemo(() => data?.roomAllocation?.sites || [], [data?.roomAllocation?.sites]);
   const siteCol = (name) => getSiteColour(name, sites);
 
-  // --- Per-site staffing layer (toggled; hidden by default so the
-  // calendar looks exactly as before until the user asks for it). A
-  // clinician counts for a site only if they have routine slots there
-  // that day - "based but out" people appear in the hover instead.
+  // The per-site staffing layer, off until asked for. A clinician counts
+  // for a site only if they have routine slots there that day; people based
+  // there with none are listed separately in the hover and the day drawer.
   const [showStaffing, setShowStaffing] = useState(false);
-  // Which view is showing is the sidebar's business, so it is read from the
-  // prop rather than held here. setCapView still exists because the month
-  // grid deep-links into a specific week; it now moves the sidebar too, so
-  // the nav never disagrees with the page.
+  // Which view is showing belongs to the shell. setCapView exists because
+  // the month grid deep-links into a specific week, and it moves the tabs too.
   const capView = view === 'week' ? 'week' : 'month';
   const setCapView = (v) => setActiveSection?.(v === 'week' ? 'huddle-forward-week' : 'huddle-forward');
   // The calendar or the per-clinician view, inside the Monthly tab.
@@ -146,36 +133,32 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
     getWeatherForecast(16, lat, lon).then(w=>setWeather(w)).catch(()=>{});
   }, [data?._v4?.practiceLatitude, data?._v4?.practiceLongitude]);
 
-  // ESC key closes the day drawer. Listener is only attached while a
-  // day is selected so we don't pollute the global keydown stream when
-  // the drawer isn't open.
+  // Escape closes the day drawer.
   useEffect(() => {
     if (!selectedDay) return;
-    const onKey = (e) => { if (e.key === 'Escape') closeDay(); };
+    const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) closeDay(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedDay]);
 
-  // Click outside the drawer closes it. We deliberately ALSO exclude
-  // clicks inside the calendar so that clicking a different day cell
-  // doesn't trigger close-then-reopen flicker — the cell's own click
-  // handler swaps selectedDay to the new key in one render.
+  // A click outside closes it. A confirmation opened from the drawer is not
+  // "outside": answering it must not shut the drawer underneath.
   useEffect(() => {
     if (!selectedDay) return;
     const onDown = (e) => {
       const inDrawer = drawerRef.current && drawerRef.current.contains(e.target);
       const inCalendar = calendarRef.current && calendarRef.current.contains(e.target);
-      if (!inDrawer && !inCalendar) closeDay();
+      const inDialog = e.target.closest?.('[aria-modal="true"]');
+      if (!inDrawer && !inCalendar && !inDialog) closeDay();
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
   }, [selectedDay]);
 
-  // ─── Day annotations ───────────────────────────────────────────────
-  // Per-date sticky notes. Loaded once on mount (and on practice switch).
-  // Map keyed by isoKey (YYYY-MM-DD) → { id, note, updated_at }. Admins
-  // can edit via the drawer; everyone can read. Persisted in the
-  // day_annotations table (migration 045).
+  // ─── Day notes ─────────────────────────────────────────────────────
+  // One note per date, keyed by isoKey (YYYY-MM-DD), kept in the
+  // day_annotations table. Everyone can read them; editors change them in
+  // the drawer.
   const practiceId = data?._v4?.practiceId || null;
   const userId = data?._v4?.userId || null;
   const [annotations, setAnnotations] = useState({});
@@ -386,6 +369,17 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
     return {am:map(detailDay.uCap?.am?.byClinician),pm:map(detailDay.uCap?.pm?.byClinician),rout:map(routMerge)};
   },[detailDay,teamClin]);
 
+  // The drawer lists site staffing for its day whenever sites exist, so the
+  // names behind a count can be read without a pointer.
+  const detailStaffing = useMemo(() => {
+    if (!detailDay || !detailDay.hasData || detailDay.isBH || !huddleData || sites.length === 0) return [];
+    try {
+      const entries = getSiteStaffingForDate(huddleData, detailDay.dateStr, { sites, huddleSettings: hs, capacityStaffing, clinicians: data?.clinicians });
+      return entries.length ? [computeTotalEntry(entries, capacityStaffing), ...entries] : [];
+    } catch { return []; }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailDay, huddleData, sites, hs, data?.clinicians]);
+
   const updateTarget=v=>saveData({...data,huddleSettings:{...hs,routineWeeklyTarget:parseInt(v)||0}},false);
 
   // ─── Week review status ────────────────────────────────────────────
@@ -419,13 +413,15 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
 
   const hasUrgentTargets = weeks.some((w) => w.days.some((d) => d.amT + d.pmT > 0));
   const practiceSlug = data?._v4?.practiceSlug;
-  const headline = huddleData && weeks.length > 0
+  const sentence = huddleData && weeks.length > 0
     ? capacityHeadline({
         weeks: weeks.length,
         days: weeks.flatMap((w) => w.days).filter((d) => d.hasData && !d.isBH && !d.isPast)
           .map((d) => ({ label: `${d.dayShort} ${d.dayNum} ${d.monthStr}`, urgent: d.amS + d.pmS, target: d.amT + d.pmT })),
       })
     : { state: 'none', title: 'No appointment report yet.', detail: 'Capacity is read from the EMIS export.' };
+  // Every tab of this place opens "Capacity planning." and then its sentence.
+  const headline = { ...sentence, title: `Capacity planning. ${sentence.title}` };
   const topActions = canEdit && practiceSlug && huddleData && !hasUrgentTargets
     ? <a className="sl-btn" href={`/v4/practice/${practiceSlug}?tab=demand`}>Set targets</a>
     : null;
@@ -435,8 +431,13 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
       <div>
         <PageTop headline={headline} actions={topActions} />
         <section className="sl-panel">
-          <div className="sl-head"><h2 className="sl-title">Capacity planning</h2></div>
-          <EmptyState icon="📈" title="Upload appointment report" description="Upload a CSV on the Today page first." action="Go to Today" onAction={() => setActiveSection?.('huddle-today')} />
+          <div className="sl-head"><h2 className="sl-title">Nothing to plan from yet</h2></div>
+          <div style={{ padding: '18px 20px 20px' }}>
+            <p style={{ margin: '0 0 14px', maxWidth: '70ch', lineHeight: 1.55, color: 'var(--g-text-soft)' }}>
+              Capacity planning reads the EMIS appointment report. Upload one on the Today page and the next six weeks appear here.
+            </p>
+            <button type="button" className="sl-btn sl-btn-primary" onClick={() => setActiveSection?.('huddle-today')}>Go to Today</button>
+          </div>
         </section>
       </div>
     );
@@ -448,7 +449,10 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
     if (typeof document !== 'undefined') requestAnimationFrame(() => document.getElementById('capacity-filters')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   };
   const showingGrid = capView === 'month' && pane === 'calendar';
-  const subtitle = capView === 'week' ? 'Week detail' : pane === 'clinicians' ? 'Routine slots by clinician · 28-day forward view' : '6-week forward view';
+  // The page already opens "Capacity planning.", so the panel names the view.
+  const [panelTitle, subtitle] = capView === 'week' ? ['One week', 'who is offering appointments, session by session']
+    : pane === 'clinicians' ? ['Clinicians', 'routine slots by clinician, next 28 days']
+    : ['Next six weeks', 'urgent slots each session, routine slots each week'];
 
   return (
     <div>
@@ -456,10 +460,10 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
 
       <div className="flex flex-col" style={{ gap: 14 }}>
         <section ref={calendarRef} className="sl-panel" style={{ overflow: 'visible' }}>
-          <div className="sl-head" style={{ background: 'linear-gradient(180deg, var(--sl-mute-soft), transparent)', borderRadius: '16px 16px 0 0' }}>
+          <div className="sl-head">
             <span className="sl-r" style={{ gap: 12, alignItems: 'baseline', flexWrap: 'wrap', rowGap: 0, color: 'var(--g-text-max)' }}>
               <span style={{ alignSelf: 'center', display: 'flex' }}><Icon d={ICON.calendar} size={18} /></span>
-              <h2 className="sl-h" style={{ margin: 0, fontSize: 20, fontWeight: 500 }}>Capacity planning</h2>
+              <h2 className="sl-title">{panelTitle}</h2>
               <span className="sl-d">{subtitle}</span>
             </span>
             <span className="sl-r" style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -469,13 +473,13 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
               )}
               {sites.length > 0 && showingGrid && (
                 <button type="button" onClick={() => setShowStaffing((v) => !v)} aria-pressed={showStaffing}
-                  title="Show or hide per-site clinician staffing in each day" className="sl-btn"
+                  title="Show or hide how many clinicians each site has, in each day" className="sl-btn"
                   style={showStaffing ? { borderColor: 'var(--accent-2)', background: 'var(--accent-soft)', color: 'var(--accent-text)' } : undefined}>
                   Site staffing
                   {breaches.length > 0 && (
                     <span className="sl-chip sl-chip-tight" style={{ fontSize: 12, padding: '0 7px' }}
                       title={`${breaches.length} day${breaches.length === 1 ? '' : 's'} in the next 6 weeks below a staffing minimum`}>
-                      {breaches.length} short
+                      {breaches.length} {breaches.length === 1 ? 'day' : 'days'} short
                     </span>
                   )}
                 </button>
@@ -499,7 +503,7 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
           {showingGrid && (
             <MonthGrid weeks={weeks} blankFrom={blankFrom} lastExported={lastExported} selectedDay={selectedDay}
               onToggleDay={toggleDay} onOpenWeek={openWeek} onUpload={() => setActiveSection?.('huddle-today')}
-              annotations={annotations} showStaffing={showStaffing} staffingFor={staffingFor} setStaffTip={setStaffTip}
+              annotations={annotations} showStaffing={showStaffing} staffingFor={staffingFor} setStaffTip={setStaffTip} sites={sites}
               teamClin={teamClin} rTarget={rTarget} reviews={reviews} onOpenReview={() => setActiveSection?.('week-review')} />
           )}
           {capView === 'month' && pane === 'clinicians' && (
@@ -523,7 +527,7 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
         )}
       </div>
 
-      <DayDrawer ref={drawerRef} day={capView === 'month' ? detailDay : null} clin={detailClin} convRate={convRate} teamClin={teamClin} siteCol={siteCol}
+      <DayDrawer ref={drawerRef} day={capView === 'month' ? detailDay : null} staffing={detailStaffing} clin={detailClin} convRate={convRate} teamClin={teamClin} siteCol={siteCol}
         onClose={closeDay} canEdit={canEdit}
         note={{
           annotations, editing: annEditing, draft: annDraft, setDraft: setAnnDraft, saving: annSaving, error: annError,
@@ -538,7 +542,7 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
             <div style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{staffTip.entry.site.name}</div>
             <div style={{ marginTop: 2, color: staffTip.entry.below ? 'var(--sl-tight-fg)' : 'var(--g-text-mid)' }}>
               {staffTip.entry.below
-                ? `Below minimum: ${staffTip.entry.counted.length} counted, minimum ${staffTip.entry.threshold}`
+                ? `Below minimum: ${staffTip.entry.worstCount ?? staffTip.entry.counted.length} counted, minimum ${staffTip.entry.threshold}`
                 : staffTip.entry.threshold != null
                   ? `${staffTip.entry.counted.length} counted (minimum ${staffTip.entry.threshold})`
                   : `${staffTip.entry.counted.length} counted (no minimum set)`}
@@ -546,18 +550,18 @@ export default function HuddleForward({ data, saveData, huddleData, setActiveSec
             {staffTip.entry.sessions && Object.keys(staffTip.entry.sessions).length > 0 && (
               <div style={{ marginTop: 2, color: 'var(--g-text-soft)' }}>
                 {['am','pm','eve'].filter((k) => k in staffTip.entry.sessions).map((k) => `${k.toUpperCase()} ${staffTip.entry.sessions[k]}`).join(' \u00b7 ')}
-                {staffTip.entry.worstSession && Object.keys(staffTip.entry.sessions).length > 1 ? ` \u2014 colour follows worst (${staffTip.entry.worstSession.toUpperCase()})` : ''}
+                {staffTip.entry.worstSession && Object.keys(staffTip.entry.sessions).length > 1 ? `, judged on the ${staffTip.entry.worstSession.toUpperCase()}` : ''}
               </div>
             )}
             {staffTip.entry.counted.length > 0 && (
               <div style={{ marginTop: 8 }}>
-                <div className="sl-k" style={{ fontSize: 11, marginBottom: 2 }}>Counted - routine slots here</div>
+                <div className="sl-k" style={{ fontSize: 11, marginBottom: 2 }}>Counted: routine slots here</div>
                 {staffTip.entry.counted.map((n) => <div key={n} style={{ color: 'var(--g-text-soft)', lineHeight: 1.45 }}>{n}</div>)}
               </div>
             )}
             {staffTip.entry.basedButOut.length > 0 && (
               <div style={{ marginTop: 8 }}>
-                <div className="sl-k" style={{ fontSize: 11, marginBottom: 2 }}>Based here - no routine slots today</div>
+                <div className="sl-k" style={{ fontSize: 11, marginBottom: 2 }}>Based here, no routine slots today</div>
                 {staffTip.entry.basedButOut.map((n) => <div key={n} className="sl-d" style={{ lineHeight: 1.45 }}>{n}</div>)}
               </div>
             )}

@@ -1,7 +1,7 @@
 'use client';
 
-// PerfOverlay — debug overlay showing where load time goes.
-// Activated by adding ?debug=perf to any URL.
+// PerfOverlay: a debug panel showing where load time goes.
+// Shown by adding ?debug=perf to any dashboard URL.
 //
 // Server-Timing headers get stripped by Vercel, so we pass timings as a
 // prop from the server component instead. Client-side timings come from
@@ -65,104 +65,95 @@ export default function PerfOverlay({ serverTimings }) {
   const isCold = serverTimings?.coldStart;
 
   const allMetrics = {
-    'SERVER (in-function timings)': {
+    'Server (inside the function)': {
       'Region': region,
-      'Cold start': isCold ? 'YES (first hit)' : 'no (warm)',
-      'Auth + 9 queries (parallel)': serverTimings?.queries != null ? `${serverTimings.queries} ms` : '—',
-      'Shape transform': serverTimings?.shape != null ? `${serverTimings.shape} ms` : '—',
-      'Total server time': serverTimings?.total != null ? `${serverTimings.total} ms` : '—',
+      'Cold start': isCold ? 'Yes (first hit)' : 'No (warm)',
+      'Auth + 9 queries (parallel)': serverTimings?.queries != null ? `${serverTimings.queries} ms` : 'not measured',
+      'Shape transform': serverTimings?.shape != null ? `${serverTimings.shape} ms` : 'not measured',
+      'Total server time': serverTimings?.total != null ? `${serverTimings.total} ms` : 'not measured',
     },
-    'NETWORK': {
-      'TTFB (server work + transit)': clientTimings?.ttfb != null ? `${clientTimings.ttfb} ms` : '—',
-      'Response download': clientTimings?.download != null ? `${clientTimings.download} ms` : '—',
-      'HTML size (transferred)': clientTimings?.transferSize ? `${(clientTimings.transferSize / 1024).toFixed(1)} KB` : '—',
-      'HTML size (decoded)': clientTimings?.decodedBodySize ? `${(clientTimings.decodedBodySize / 1024).toFixed(1)} KB` : '—',
+    'Network': {
+      'First byte (server work and transit)': clientTimings?.ttfb != null ? `${clientTimings.ttfb} ms` : 'not measured',
+      'Response download': clientTimings?.download != null ? `${clientTimings.download} ms` : 'not measured',
+      'HTML size (transferred)': clientTimings?.transferSize ? `${(clientTimings.transferSize / 1024).toFixed(1)} KB` : 'not measured',
+      'HTML size (decoded)': clientTimings?.decodedBodySize ? `${(clientTimings.decodedBodySize / 1024).toFixed(1)} KB` : 'not measured',
     },
-    'BROWSER (after HTML arrives)': {
-      'DOM interactive': clientTimings?.domInteractive != null ? `${clientTimings.domInteractive} ms` : '—',
-      'DOM content loaded': clientTimings?.domContentLoaded != null ? `${clientTimings.domContentLoaded} ms` : '—',
-      'First paint': clientTimings?.firstPaint != null ? `${clientTimings.firstPaint} ms` : '—',
-      'First contentful paint': clientTimings?.firstContentfulPaint != null ? `${clientTimings.firstContentfulPaint} ms` : '—',
-      'Largest contentful paint': clientTimings?.largestContentfulPaint != null ? `${clientTimings.largestContentfulPaint} ms` : '—',
-      'Load event done': clientTimings?.loadEvent != null ? `${clientTimings.loadEvent} ms` : '—',
-      'React hydrated (effect ran)': clientTimings?.hydrated != null ? `${clientTimings.hydrated} ms` : '—',
+    'Browser (after the HTML arrives)': {
+      'DOM interactive': clientTimings?.domInteractive != null ? `${clientTimings.domInteractive} ms` : 'not measured',
+      'DOM content loaded': clientTimings?.domContentLoaded != null ? `${clientTimings.domContentLoaded} ms` : 'not measured',
+      'First paint': clientTimings?.firstPaint != null ? `${clientTimings.firstPaint} ms` : 'not measured',
+      'First contentful paint': clientTimings?.firstContentfulPaint != null ? `${clientTimings.firstContentfulPaint} ms` : 'not measured',
+      'Largest contentful paint': clientTimings?.largestContentfulPaint != null ? `${clientTimings.largestContentfulPaint} ms` : 'not measured',
+      'Load event done': clientTimings?.loadEvent != null ? `${clientTimings.loadEvent} ms` : 'not measured',
+      'React hydrated (effect ran)': clientTimings?.hydrated != null ? `${clientTimings.hydrated} ms` : 'not measured',
     },
   };
 
   const copyAll = () => {
-    let text = `GPDash perf debug — ${new Date().toISOString()}\n`;
+    let text = `GPDash perf debug, ${new Date().toISOString()}\n`;
     text += `URL: ${window.location.href}\n\n`;
     for (const [section, metrics] of Object.entries(allMetrics)) {
       text += `${section}\n`;
       for (const [k, v] of Object.entries(metrics)) text += `  ${k}: ${v}\n`;
       text += '\n';
     }
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
+    const flash = (s) => { setCopied(s); setTimeout(() => setCopied(false), 1800); };
+    navigator.clipboard.writeText(text).then(() => flash('yes'), () => flash('failed'));
   };
+
+  // Sits above the phone's bottom bar and clear of the toasts' corner.
+  const place = 'fixed z-[9999] right-3 bottom-[calc(84px+env(safe-area-inset-bottom))] md:bottom-3';
 
   if (collapsed) {
     return (
-      <button
-        onClick={() => setCollapsed(false)}
-        style={{
-          position: 'fixed', bottom: 12, right: 12, zIndex: 9999,
-          background: 'rgba(15,23,42,0.95)', color: 'var(--c-cyan-3)',
-          border: '1px solid rgba(34,211,238,0.4)', borderRadius: 'var(--r-sm)',
-          padding: '6px 10px', fontFamily: 'monospace', fontSize: 11, cursor: 'pointer',
-        }}>⚡ perf</button>
+      <button type="button" onClick={() => setCollapsed(false)} aria-expanded="false" className={`sl-btn sl-btn-sm sl-m ${place}`} style={{ background: 'var(--g-panel)', boxShadow: '0 10px 30px rgba(0,0,0,0.4)' }}>
+        Load timings
+      </button>
     );
   }
 
   return (
-    <div style={{
-      position: 'fixed', bottom: 12, right: 12, zIndex: 9999,
-      width: 360, maxHeight: '70vh', overflow: 'auto',
-      background: 'rgba(15,23,42,0.97)', color: 'var(--g-text-hi)',
-      border: '1px solid rgba(34,211,238,0.4)', borderRadius: 'var(--r-md)',
-      padding: 12, fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11,
-      boxShadow: '0 10px 40px rgba(0,0,0,0.5)', backdropFilter: 'blur(8px)',
-    }}>
-      <div className="flex items-center justify-between mb-2">
-        <div className="text-cyan-400 font-semibold text-meta">⚡ Perf debug</div>
-        <div className="flex gap-1.5">
-          <button onClick={copyAll} style={{ background: copied ? '#10b981' : '#1e293b', color: copied ? 'white' : 'var(--g-text-soft)', border: 'none', borderRadius: 'var(--r-sm)', padding: '3px 8px', fontSize:11, cursor: 'pointer', fontFamily: 'inherit' }}>
-            {copied ? '✓ copied' : 'copy all'}
+    <aside aria-label="Load timings" className={`sl-panel ${place}`} style={{ width: 360, maxWidth: 'calc(100vw - 24px)', maxHeight: '70vh', overflow: 'auto', boxShadow: '0 16px 40px rgba(0,0,0,0.5)', fontSize: 12 }}>
+      <div className="sl-sb" style={{ padding: '10px 12px 10px 14px', borderBottom: '1px solid var(--sl-line)', position: 'sticky', top: 0, background: 'var(--g-panel)' }}>
+        <h2 className="sl-h" style={{ margin: 0, fontSize: 15, fontWeight: 500, color: 'var(--g-text-max)' }}>Load timings</h2>
+        <span className="sl-r" style={{ gap: 6 }}>
+          <button type="button" onClick={copyAll} className="sl-btn sl-btn-sm" style={{ minHeight: 30, fontSize: 12 }}>
+            {copied === 'yes' ? 'Copied' : copied === 'failed' ? 'Could not copy' : 'Copy all'}
           </button>
-          <button onClick={() => setCollapsed(true)} style={{ background: '#1e293b', color: 'var(--g-text-soft)', border: 'none', borderRadius: 'var(--r-sm)', padding: '3px 8px', fontSize:11, cursor: 'pointer', fontFamily: 'inherit' }}>
-            hide
-          </button>
-        </div>
+          <button type="button" onClick={() => setCollapsed(true)} className="sl-btn sl-btn-sm" style={{ minHeight: 30, fontSize: 12 }}>Hide</button>
+        </span>
       </div>
 
-      {Object.entries(allMetrics).map(([section, metrics]) => (
-        <div key={section} className="mb-2.5">
-          <div style={{ color: 'var(--meta)', fontSize:11, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 }}>{section}</div>
-          {Object.entries(metrics).map(([k, v]) => (
-            <div key={k} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0', borderBottom: '1px solid rgba(148,163,184,0.08)' }}>
-              <span className="text-slate-400">{k}</span>
-              <span style={{ color: highlightFor(v), fontWeight: 500 }}>{v}</span>
-            </div>
-          ))}
-        </div>
-      ))}
+      <div style={{ padding: '10px 14px 12px' }}>
+        {clientTimings?.error && <div role="alert" style={{ color: 'var(--sl-short-fg)', marginBottom: 8, overflowWrap: 'anywhere' }}>Could not read the browser timings: {clientTimings.error}</div>}
+        {Object.entries(allMetrics).map(([section, metrics]) => (
+          <div key={section} style={{ marginBottom: 12 }}>
+            <div className="sl-k" style={{ fontSize: 11, marginBottom: 4 }}>{section}</div>
+            {Object.entries(metrics).map(([k, v]) => (
+              <div key={k} className="sl-sb" style={{ padding: '3px 0', borderBottom: '1px solid var(--sl-line)', alignItems: 'baseline' }}>
+                <span className="sl-d">{k}</span>
+                <span className="sl-m" style={{ color: highlightFor(v), fontWeight: 700, whiteSpace: 'nowrap' }}>{v}</span>
+              </div>
+            ))}
+          </div>
+        ))}
 
-      <div style={{ marginTop: 6, padding: 8, background: 'rgba(6,182,212,0.08)', border: '1px solid rgba(6,182,212,0.2)', borderRadius: 'var(--r-sm)', color: 'var(--g-text-mid)', fontSize:11, lineHeight: 1.4 }}>
-        <strong className="text-cyan-400">Hint:</strong> TTFB &gt; ~400 ms usually means cold start or slow server. DOM ready &gt; ~1000 ms means JS bundle is heavy.
+        <p className="sl-d" style={{ margin: 0, lineHeight: 1.45 }}>
+          A first byte over about 400 ms usually means a cold start or a slow server. DOM ready over about 1,000 ms means the page script is heavy.
+        </p>
       </div>
-    </div>
+    </aside>
   );
 }
 
+// Fast is green, slow is red; anything that is not a time stays neutral.
 function highlightFor(v) {
-  if (typeof v !== 'string') return '#e2e8f0';
+  if (typeof v !== 'string') return 'var(--g-text-hi)';
   const m = v.match(/^(\d+)\s*ms/);
-  if (!m) return '#e2e8f0';
+  if (!m) return v === 'not measured' ? 'var(--g-text-mid)' : 'var(--g-text-hi)';
   const ms = parseInt(m[1]);
-  if (ms < 100) return '#10b981';
-  if (ms < 400) return '#84cc16';
-  if (ms < 1000) return '#f59e0b';
-  return '#ef4444';
+  if (ms < 100) return 'var(--sl-ok-fg)';
+  if (ms < 400) return 'var(--sl-over-fg)';
+  if (ms < 1000) return 'var(--sl-tight-fg)';
+  return 'var(--sl-short-fg)';
 }

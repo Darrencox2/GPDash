@@ -1,6 +1,7 @@
 'use client';
 import { useState, useMemo, useRef, useEffect } from 'react';
-import { EmptyState } from '@/components/ui';
+import { createPortal } from 'react-dom';
+import { Select, useToast } from '@/components/ui';
 import { Sq } from '@/components/ui/slate';
 import { DAYS, STAFF_GROUPS, matchesStaffMember, toLocalIso, toHuddleDateStr, manualStateFor } from '@/lib/data';
 import { getCliniciansForDate, getClinicianLocationsForDate, getClinicianSessionLocations, getSiteColour } from '@/lib/huddle';
@@ -8,8 +9,11 @@ import { labelReason } from '@/lib/briefing';
 import { canEditPracticeData } from '@/lib/permissions';
 import { createClient } from '@/utils/supabase/client';
 import { ClinicianDayPanel } from './HuddleShared';
-import SidePanel from './SidePanel';
+import SidePanel, { useModalFocus } from './SidePanel';
 import { Icon, ICONS } from './today/pieces';
+
+const CROSS = 'M18 6L6 18M6 6l12 12';
+const CHEVRON = 'M9 6l6 6-6 6';
 
 // Slot counts for the two sessions, tinted by the site each is worked at.
 function SlotChips({ am, pm, amColour, pmColour, amSite, pmSite }) {
@@ -62,8 +66,8 @@ function PersonCard({ name, sub, initials, colour, chips, onOpen, onOpenUrgent, 
               className="sl-btn sl-btn-sm" style={{ color: 'var(--sl-tight-fg)' }}>Off today</button>
           )}
           {onHide && (
-            <button type="button" onClick={onHide} title={`Hide ${name} from Who's In`} aria-label={`Hide ${name} from Who's In`}
-              className="sl-btn sl-btn-sm" style={{ padding: 0, width: 34 }}>✕</button>
+            <button type="button" onClick={onHide} title={`Hide ${name} from Who's in`} aria-label={`Hide ${name} from Who's in`}
+              className="sl-btn sl-btn-sm" style={{ padding: 0, width: 34 }}><Icon d={CROSS} size={14} /></button>
           )}
         </div>
       )}
@@ -81,8 +85,8 @@ function AwayCard({ name, dot, detail, onHide }) {
       </span>
       <span className="sl-d" style={{ fontSize: 13 }}>{detail}</span>
       {onHide && (
-        <button type="button" onClick={onHide} title={`Hide ${name} from Who's In`} aria-label={`Hide ${name} from Who's In`}
-          className="sl-btn sl-btn-sm absolute opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity" style={{ top: 6, right: 6, padding: 0, width: 28, minHeight: 28 }}>✕</button>
+        <button type="button" onClick={onHide} title={`Hide ${name} from Who's in`} aria-label={`Hide ${name} from Who's in`}
+          className="sl-btn sl-btn-sm absolute opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity" style={{ top: 6, right: 6, padding: 0, width: 34 }}><Icon d={CROSS} size={14} /></button>
       )}
     </div>
   );
@@ -93,6 +97,7 @@ function AwayCard({ name, dot, detail, onHide }) {
 // their urgent slots for the morning and the afternoon.
 export default function WhosInOut({ data, saveData, huddleData, onNavigate, viewingDate: viewingDateProp, urgent = null, urgentOverrides = null }) {
   const canEdit = canEditPracticeData(data);
+  const toast = useToast();
   const sites = useMemo(() => data?.roomAllocation?.sites || [], [data?.roomAllocation?.sites]);
   const siteCol = (name) => getSiteColour(name, sites);
   const [showSettings, setShowSettings] = useState(false);
@@ -362,7 +367,10 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
     const sb = supabaseRef.current;
     if (sb) {
       sb.from('clinicians').update({ show_whos_in: false }).eq('id', id).then(({ error }) => {
-        if (error) console.error('hidePerson DB write failed', error);
+        if (!error) return;
+        console.error('hidePerson DB write failed', error);
+        setFreshShowMap(prev => ({ ...(prev || {}), [id]: true }));
+        toast?.(`Could not hide them from Who's in: ${error.message}`, 'error');
       });
     }
   };
@@ -375,7 +383,10 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
     const sb = supabaseRef.current;
     if (sb) {
       sb.from('clinicians').update({ show_whos_in: true }).eq('id', id).then(({ error }) => {
-        if (error) console.error('showPerson DB write failed', error);
+        if (!error) return;
+        console.error('showPerson DB write failed', error);
+        setFreshShowMap(prev => ({ ...(prev || {}), [id]: false }));
+        toast?.(`Could not show them on Who's in: ${error.message}`, 'error');
       });
     }
   };
@@ -392,7 +403,7 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
   // recalc lives in a server-rendered tree above this component.
   const markOffToday = async (personId, reason, notes) => {
     const sb = supabaseRef.current;
-    if (!sb) return { error: 'No supabase client' };
+    if (!sb) return { error: 'This page is not connected to the database. Reload and try again.' };
     const today = toLocalIso(new Date());
     const { error } = await sb.from('absences').insert({
       clinician_id: personId,
@@ -416,8 +427,8 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
     return { ok: true };
   };
   const cog = (
-    <button type="button" onClick={() => setShowSettings(true)} title="Who's in settings" aria-label="Who's in settings"
-      className="sl-btn sl-btn-sm" style={{ padding: 0, width: 34 }}><Icon d={ICONS.cog} size={16} /></button>
+    <button type="button" onClick={() => setShowSettings(true)} title="Who's in settings" aria-label="Who's in settings" aria-haspopup="dialog"
+      className="sl-btn sl-btn-sm max-sm:!min-h-[44px] max-sm:!min-w-[44px]" style={{ padding: 0, minWidth: 34 }}><Icon d={ICONS.cog} size={16} /></button>
   );
 
   return (
@@ -428,7 +439,7 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
           <span className="sl-d">{categories.inPractice.length} in · {awayCount} away</span>
         </span>
         <span className="sl-r">
-          {urgent && <span className="sl-d hidden sm:inline" style={{ fontSize: 12 }}>top chip am, bottom chip pm</span>}
+          {urgent && <span className="sl-d hidden sm:inline" style={{ fontSize: 13 }}>Urgent slots: morning over afternoon</span>}
           {cog}
         </span>
       </div>
@@ -438,8 +449,8 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
             a different route. */}
         {unconfirmedCount > 0 && (
           <div className="sl-r" style={{ padding: '8px 12px', borderRadius: 10, background: 'var(--sl-tight-soft)', color: 'var(--sl-tight-fg)' }}>
-            <span aria-hidden="true" className="animate-pulse" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--sl-tight)', flex: 'none' }} />
-            <span style={{ flex: 1 }}>{unconfirmedCount} unconfirmed from CSV</span>
+            <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--sl-tight)', flex: 'none' }} />
+            <span style={{ flex: 1 }}>{unconfirmedCount} {unconfirmedCount === 1 ? 'person' : 'people'} from the EMIS export {unconfirmedCount === 1 ? 'is' : 'are'} not confirmed yet</span>
             {data?._v4?.practiceSlug && <a href={`/p/${data._v4.practiceSlug}?section=team-people`} className="sl-link" style={{ color: 'inherit', fontWeight: 600 }}>Review</a>}
           </div>
         )}
@@ -463,7 +474,7 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
                   onOpen={() => setSelectedPerson({ person: m.person, accent: g.colour || '#64748b' })}
                   onOpenUrgent={m.csvUrgent ? () => setSelectedPerson({ person: m.person, accent: g.colour || '#64748b', csvName: m.csvUrgent, urgentOnly: true }) : null}
                   onHide={canEdit ? () => hidePerson(m.person.id) : null}
-                  onMarkOffToday={canEdit ? () => setOffTodayCandidate(m.person) : null} />
+                  onMarkOffToday={canEdit && isViewingToday ? () => setOffTodayCandidate(m.person) : null} />
               ))}
             </div>
           </div>
@@ -506,7 +517,7 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
             {categories.dayOff.length > 0 && (
               <>
                 <button type="button" onClick={() => setShowAbsent(!showAbsent)} aria-expanded={showAbsent} className="sl-r sl-d text-left" style={{ gap: 7, background: 'none', border: 0, padding: 0, minHeight: 28, cursor: 'pointer', fontSize: 13 }}>
-                  <span aria-hidden="true" className={`transition-transform ${showAbsent ? 'rotate-90' : ''}`} style={{ fontSize: 10 }}>▶</span>
+                  <span aria-hidden="true" className={`transition-transform ${showAbsent ? 'rotate-90' : ''}`} style={{ display: 'flex' }}><Icon d={CHEVRON} size={14} /></span>
                   <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--sl-tight)' }} />
                   {categories.dayOff.length} on a day off
                 </button>
@@ -523,24 +534,18 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
         )}
       </div>
 
-      {/* Settings — unified right-side panel */}
-      <SidePanel
-        open={showSettings}
-        onClose={() => setShowSettings(false)}
-        title="Who's In settings"
-        subtitle="Hide / show people on this card"
-        accent="#06b6d4"
-        width="md"
-      >
+      {/* Who is shown on this card */}
+      <SidePanel open={showSettings} onClose={() => setShowSettings(false)} title="Who's in settings" subtitle="Choose who is shown on this card" width="md">
+        {!canEdit && <p className="sl-d" style={{ margin: 0, padding: '10px 20px', borderBottom: '1px solid var(--sl-line)', fontSize: 13 }}>You can look at this list. Only people who can edit the practice can change it.</p>}
         {hiddenPeople.length > 0 && (
-          <div className="px-4 py-3" style={{ borderBottom: '1px solid var(--border)' }}>
-            <div className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-2">Hidden — click to restore</div>
-            <div className="space-y-1">
+          <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--sl-line)' }}>
+            <div className="sl-k" style={{ marginBottom: 8 }}>Hidden from this card</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {hiddenPeople.map(c => (
-                <button key={c.id} onClick={() => showPerson(c.id)}
-                  className="w-full text-left px-3 py-1.5 rounded-lg text-sm text-slate-400 hover:text-emerald-400 transition-colors flex items-center justify-between" style={{background:"var(--surface-2)",border:"1px solid var(--border)"}}>
-                  <span>{c.name}</span><span className="text-sm text-slate-400">restore</span>
-                </button>
+                <div key={c.id} className="sl-in sl-sb" style={{ padding: '4px 4px 4px 12px', minHeight: 44 }}>
+                  <span className="truncate" style={{ minWidth: 0 }}>{fullName(c)}</span>
+                  {canEdit && <button type="button" className="sl-btn sl-btn-sm" onClick={() => showPerson(c.id)} aria-label={`Show ${c.name} on Who's in`}>Show</button>}
+                </div>
               ))}
             </div>
           </div>
@@ -549,16 +554,16 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
           const groupPeople = allClinicians.filter(c => c.group === groupKey && c.status !== 'left' && c.status !== 'administrative');
           if (groupPeople.length === 0) return null;
           return (
-            <div key={groupKey} className="px-4 py-3" style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-              <div className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-2">{groupInfo.label}</div>
-              <div className="space-y-1">
-                {groupPeople.map(c => (
-                  <button key={c.id} onClick={() => isShowWhosIn(c) ? hidePerson(c.id) : showPerson(c.id)}
-                    className="w-full text-left px-3 py-1.5 rounded-lg text-sm transition-colors flex items-center justify-between" style={{background: isShowWhosIn(c) ? 'rgba(16,185,129,0.15)' : 'rgba(255,255,255,0.04)', border: isShowWhosIn(c) ? '1px solid rgba(16,185,129,0.2)' : '1px solid var(--border)', color: isShowWhosIn(c) ? 'var(--c-green-2)' : 'var(--meta)'}}>
-                    <span>{c.name}</span><span className="text-sm opacity-60">{c.role}</span>
-                  </button>
-                ))}
-              </div>
+            <div key={groupKey} role="group" aria-label={groupInfo.label} style={{ padding: '14px 20px', borderBottom: '1px solid var(--sl-line)' }}>
+              <div className="sl-k" style={{ marginBottom: 6 }}>{groupInfo.label}</div>
+              {groupPeople.map(c => (
+                <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, margin: '0 -10px', padding: '2px 10px', borderRadius: 8, cursor: canEdit ? 'pointer' : 'default' }}>
+                  <input type="checkbox" checked={isShowWhosIn(c)} disabled={!canEdit} onChange={() => (isShowWhosIn(c) ? hidePerson(c.id) : showPerson(c.id))}
+                    style={{ width: 18, height: 18, flex: 'none', accentColor: '#6366f1', cursor: canEdit ? 'pointer' : 'default' }} />
+                  <span className="truncate" style={{ flex: 1, minWidth: 0, color: isShowWhosIn(c) ? 'var(--g-text-max)' : 'var(--g-text-mid)' }}>{fullName(c)}</span>
+                  <span className="sl-d truncate" style={{ fontSize: 13, flex: 'none', maxWidth: '45%' }}>{c.role}</span>
+                </label>
+              ))}
             </div>
           );
         })}
@@ -570,8 +575,11 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
       {selectedPerson && (() => {
         const csvName = selectedPerson.csvName || todayCsvClinicians.find(n => matchesStaffMember(n, selectedPerson.person));
         if (!csvName) return (
-          <SidePanel open={true} onClose={() => setSelectedPerson(null)} title={selectedPerson.person.name} accent={selectedPerson.accent}>
-            <EmptyState compact title="No slot data" description="No CSV slot data found for this person on this date." />
+          <SidePanel open onClose={() => setSelectedPerson(null)} title={fullName(selectedPerson.person)} subtitle={vd.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} accent={selectedPerson.accent}>
+            <div style={{ padding: '32px 20px', textAlign: 'center' }}>
+              <h3 className="sl-title" style={{ fontSize: 16, marginBottom: 4 }}>No slots in the EMIS export</h3>
+              <p className="sl-d" style={{ margin: 0, lineHeight: 1.5 }}>The export has no appointments under this person&apos;s name on this day. They are listed as in from the rota or a manual change.</p>
+            </div>
           </SidePanel>
         );
         return (
@@ -600,26 +608,29 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
 }
 
 
-// Quick "off today" modal — single-day absence for a clinician the
-// user just learned isn't coming in. Reason is a controlled enum
-// (matches absences.reason type); notes are optional and free-text.
-// On confirm we insert the absence and reload so the rest of the
-// dashboard picks up the change.
+// "Off today": a single-day absence for someone who has just turned out
+// not to be coming in. The reason is one of the absences table's own
+// values; the note is optional free text (no health details). Confirming
+// saves the absence and reloads, so the rest of the dashboard picks it up.
+const OFF_REASONS = [
+  { value: 'unwell', label: 'Unwell' },
+  { value: 'annual_leave', label: 'Annual leave' },
+  { value: 'training', label: 'Training' },
+  { value: 'study_leave', label: 'Study leave' },
+  { value: 'parental_leave', label: 'Parental leave' },
+  { value: 'compassionate', label: 'Compassionate' },
+  { value: 'other', label: 'Other' },
+];
+const fieldLabel = { display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--g-text-soft)', marginBottom: 6 };
+
 function OffTodayModal({ person, onClose, onConfirm }) {
   const [reason, setReason] = useState('unwell');
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-
-  const REASONS = [
-    { value: 'unwell', label: 'Unwell' },
-    { value: 'annual_leave', label: 'Annual leave' },
-    { value: 'training', label: 'Training' },
-    { value: 'study_leave', label: 'Study leave' },
-    { value: 'parental_leave', label: 'Parental leave' },
-    { value: 'compassionate', label: 'Compassionate' },
-    { value: 'other', label: 'Other' },
-  ];
+  const ref = useRef(null);
+  // Not closable while the save is on its way.
+  useModalFocus(ref, true, () => { if (!busy) onClose(); });
 
   const handle = async () => {
     setBusy(true);
@@ -629,118 +640,44 @@ function OffTodayModal({ person, onClose, onConfirm }) {
       setErr(res.error);
       setBusy(false);
     }
-    // On success the parent reloads — no need to clean up here.
+    // On success the page reloads, so there is nothing to tidy up here.
   };
+  const name = `${person.title ? `${person.title} ` : ''}${person.name}`;
 
-  return (
-    <div
-      onClick={busy ? undefined : onClose}
-      style={{
-        position: 'fixed', inset: 0, zIndex: 100,
-        background: 'rgba(0,0,0,0.6)',
-        backdropFilter: 'blur(2px)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        padding: 20,
-      }}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          background: 'var(--surface-solid)',
-          border: '1px solid var(--border-2)',
-          borderRadius: 'var(--r-lg)',
-          padding: 24,
-          maxWidth: 420,
-          width: '100%',
-          boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
-        }}
-      >
-        <div style={{ fontFamily: "var(--font-heading)", fontSize: 18, fontWeight: 600, color: 'var(--text-1)', marginBottom: 4 }}>
-          Mark off today
+  return createPortal(
+    <div className="sl-page" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}
+      style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(2,6,23,0.62)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <form ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="off-today-title" aria-describedby="off-today-text"
+        onSubmit={(e) => { e.preventDefault(); if (!busy) handle(); }}
+        className="outline-none" style={{ width: 'min(460px, 100%)', maxHeight: '100%', overflowY: 'auto', background: 'var(--g-panel)', border: '1px solid var(--sl-edge)', borderRadius: 16, padding: '22px 22px 18px', boxShadow: '0 24px 64px -16px rgba(0,0,0,0.6)' }}>
+        <h2 id="off-today-title" className="sl-title" style={{ marginBottom: 6 }}>Mark {name} off today</h2>
+        <p id="off-today-text" className="sl-d" style={{ margin: '0 0 16px', lineHeight: 1.5 }}>
+          {person.buddyCover
+            ? 'This saves an absence for today and takes you to Buddy cover, to check who picks up their results.'
+            : 'This saves an absence for today. They are not in buddy cover, so nobody needs to cover them.'}
+        </p>
+
+        <label style={{ display: 'block', marginBottom: 14 }}>
+          <span style={fieldLabel}>Reason</span>
+          <Select value={reason} onChange={(e) => setReason(e.target.value)} disabled={busy} autoFocus>
+            {OFF_REASONS.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+          </Select>
+        </label>
+
+        <label style={{ display: 'block', marginBottom: 16 }}>
+          <span style={fieldLabel}>Note <span className="sl-d" style={{ fontWeight: 400 }}>(optional, no health details)</span></span>
+          <textarea value={notes} onChange={(e) => setNotes(e.target.value)} disabled={busy} rows={2} placeholder="For example: covering an urgent home visit instead"
+            style={{ display: 'block', width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, fontSize: 14, fontFamily: 'inherit', lineHeight: 1.45, resize: 'vertical', background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }} />
+        </label>
+
+        {err && <p role="alert" style={{ margin: '0 0 14px', padding: '10px 12px', borderRadius: 10, background: 'var(--sl-short-soft)', color: 'var(--sl-short-fg)', lineHeight: 1.45 }}>The absence was not saved: {err}</p>}
+
+        <div className="sl-r" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          <button type="button" className="sl-btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="sl-btn sl-btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Mark off today'}</button>
         </div>
-        <div style={{ fontSize: 13, color: 'var(--text-3)', marginBottom: 16 }}>
-          {person.title ? `${person.title} ` : ''}{person.name} won&apos;t be in today.
-          {person.buddyCover ? ' This is saved as an absence, and you are taken to Buddy cover to check who picks up their results.' : ' This is saved as an absence for today.'}
-        </div>
-
-        <label style={{ display: 'block', fontSize: 11, color: 'var(--meta)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Reason</label>
-        <select
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          disabled={busy}
-          style={{
-            width: '100%', padding: '8px 10px', marginBottom: 14,
-            background: 'var(--surface-2)',
-            border: '1px solid var(--border)',
-            borderRadius: 'var(--r-sm)',
-            color: 'var(--text-1)',
-            fontSize: 14,
-          }}
-        >
-          {REASONS.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-        </select>
-
-        <label style={{ display: 'block', fontSize: 11, color: 'var(--meta)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Notes (optional)</label>
-        <textarea
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          disabled={busy}
-          rows={2}
-          placeholder="e.g. covering urgent home visit instead"
-          style={{
-            width: '100%', padding: '8px 10px', marginBottom: 16,
-            background: 'var(--surface-2)',
-            border: '1px solid var(--border)',
-            borderRadius: 'var(--r-sm)',
-            color: 'var(--text-1)',
-            fontSize: 14,
-            resize: 'vertical',
-            fontFamily: 'inherit',
-          }}
-        />
-
-        {err && (
-          <div style={{ fontSize: 12, color: 'var(--c-red)', marginBottom: 12 }}>
-            {err}
-          </div>
-        )}
-
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            style={{
-              padding: '8px 14px',
-              background: 'transparent',
-              border: '1px solid var(--border-2)',
-              borderRadius: 'var(--r-sm)',
-              color: 'var(--text-3)',
-              fontSize: 13,
-              cursor: busy ? 'not-allowed' : 'pointer',
-            }}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handle}
-            disabled={busy}
-            style={{
-              padding: '8px 14px',
-              background: busy ? 'rgba(245, 158, 11, 0.3)' : '#f59e0b',
-              border: 'none',
-              borderRadius: 'var(--r-sm)',
-              color: 'var(--g-text-max)',
-              fontSize: 13,
-              fontWeight: 500,
-              cursor: busy ? 'wait' : 'pointer',
-            }}
-          >
-            {busy ? 'Saving…' : 'Mark off today'}
-          </button>
-        </div>
-      </div>
-    </div>
+      </form>
+    </div>,
+    document.body
   );
 }

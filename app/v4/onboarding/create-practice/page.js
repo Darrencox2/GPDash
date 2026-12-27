@@ -23,13 +23,17 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
-import { AuthCard, formStyles as f } from '../../_lib/auth-ui';
+import { AuthCard, primaryButton, quietButton } from '../../_lib/auth-ui';
+import { Notice, Spinner, TextField, plural } from '@/app/_lib/public-ui';
+import { useErrorFocus } from '@/app/_lib/useErrorFocus';
+import { Seg } from '@/components/ui/slate';
 
 export default function CreatePracticePage() {
   const router = useRouter();
   const supabase = createClient();
   const [mode, setMode] = useState('name'); // 'name' | 'ods' | 'manual'
   const [error, setError] = useState('');
+  const errorRef = useErrorFocus(error);
   // Asking to join a practice that already exists.
   const [joinState, setJoinState] = useState(null); // null | 'requested' | 'already_pending' | 'already_member'
   const [joinMessage, setJoinMessage] = useState('');
@@ -43,7 +47,7 @@ export default function CreatePracticePage() {
       p_message: joinMessage.trim() || null,
     });
     setJoinBusy(false);
-    if (err) { setJoinError(err.message || 'Could not send that request. Try again in a moment.'); return; }
+    if (err) { setJoinError(err.message ? `The request could not be sent: ${err.message}` : 'The request could not be sent. Try again in a moment.'); return; }
     setJoinState(data?.status || 'requested');
   };
 
@@ -98,8 +102,8 @@ export default function CreatePracticePage() {
       } catch (e) {
         setSearchResults([]);
         setError(e?.name === 'AbortError'
-          ? 'The NHS practice lookup is taking too long to respond right now. Please try again in a moment, or use the ODS code option.'
-          : 'Could not reach the NHS practice lookup. Please try again in a moment.');
+          ? 'The NHS practice lookup is taking too long to respond. Try again in a moment, or look the practice up by its ODS code.'
+          : 'The NHS practice lookup could not be reached. Try again in a moment, or enter the details yourself.');
       } finally {
         clearTimeout(to);
         setSearching(false);
@@ -126,14 +130,14 @@ export default function CreatePracticePage() {
       const json = await res.json();
       const exact = (json.practices || []).find(p => p.odsCode?.toUpperCase() === code);
       if (!exact) {
-        setError(`No NHS practice found with ODS code "${code}". Try a name search instead.`);
+        setError(`No NHS practice has the ODS code ${code}. Check the code, or search by name instead.`);
       } else {
         await pickPractice(exact);
       }
     } catch (e) {
       setError(e?.name === 'AbortError'
-        ? 'The NHS practice lookup is taking too long to respond right now. Please try again in a moment.'
-        : 'Lookup failed. Try again or use the name search.');
+        ? 'The NHS practice lookup is taking too long to respond. Try again in a moment.'
+        : 'The NHS practice lookup could not be reached. Try again in a moment, or search by name.');
     } finally {
       clearTimeout(to);
       setOdsLookupBusy(false);
@@ -175,7 +179,7 @@ export default function CreatePracticePage() {
     supabase.rpc('check_practice_exists_by_ods', { ods: practice.odsCode })
       .then(({ data, error: err }) => {
         setDupCheckBusy(false);
-        if (err) { setError(err.message); return; }
+        if (err) { setError(`Could not check whether this practice is already on GPDash: ${err.message}`); return; }
         setDupCheck(data || { exists: false });
       });
 
@@ -199,7 +203,7 @@ export default function CreatePracticePage() {
   // skip both (pickPractice handles that) and the setup wizard asks later.
   const submitManual = () => {
     const name = manualName.trim();
-    if (!name) { setError('Please enter your practice name.'); return; }
+    if (!name) { setError('Enter your practice name.'); return; }
     const ods = manualOds.trim().toUpperCase();
     const sizeNum = parseInt(manualListSize.replace(/[^0-9]/g, ''), 10);
     setError('');
@@ -236,7 +240,7 @@ export default function CreatePracticePage() {
       online_consult_tool: null,
     });
     if (err) {
-      setError(err.message);
+      setError(`The practice could not be created: ${err.message}`);
       setCreating(false);
       return;
     }
@@ -254,287 +258,200 @@ export default function CreatePracticePage() {
   if (!picked) {
     return (
       <AuthCard
-        title="What's your practice?"
-        subtitle="We'll match it against NHS Digital so you don't have to type it all in"
+        title="Find your practice"
+        subtitle="We match it against the NHS list of practices so you do not have to type the details in."
+        width={480}
       >
-        {error && <div style={f.errorBox}>{error}</div>}
+        {error && <Notice tone="short" id="practice-error" ref={errorRef} style={{ marginBottom: 16 }}>{error}</Notice>}
 
-        {/* Mode toggle */}
-        <div style={{ display: 'flex', gap: 4, padding: 4, background: 'rgba(0,0,0,0.3)', borderRadius: 'var(--r-md)', marginBottom: 16 }}>
-          <ModeButton active={mode === 'name'} onClick={() => setMode('name')}>Search by name</ModeButton>
-          <ModeButton active={mode === 'ods'} onClick={() => setMode('ods')}>Enter ODS code</ModeButton>
-          <ModeButton active={mode === 'manual'} onClick={() => setMode('manual')}>Enter manually</ModeButton>
+        <div style={{ marginBottom: 16 }}>
+          <Seg
+            label="How to find your practice" value={mode} onChange={setMode}
+            options={[{ id: 'name', label: 'By name' }, { id: 'ods', label: 'By ODS code' }, { id: 'manual', label: 'Enter it myself' }]}
+          />
         </div>
 
         {mode === 'name' && (
           <div>
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="e.g. Winscombe & Banwell"
-              style={f.input}
-              autoFocus
+            <TextField
+              id="practice-search" label="Practice name" type="search" autoComplete="off"
+              value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder="For example, Winscombe" autoFocus style={{ marginBottom: 0 }}
+              describedBy="practice-search-status"
             />
-            {searching && <div className="text-caption text-slate-400 mt-2">Searching NHS Digital…</div>}
-            {!searching && query.trim().length >= 2 && searchResults.length === 0 && (
-              <div className="text-caption text-slate-400 mt-2">
-                No NHS practices match "{query}". Try a different spelling, or{' '}
-                <button type="button" onClick={() => { setManualName(query.trim()); setMode('manual'); }} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--c-green-2)', cursor: 'pointer', font: 'inherit', textDecoration: 'underline' }}>enter details manually</button>.
-              </div>
-            )}
+            <div id="practice-search-status" role="status" className="sl-d" style={{ fontSize: 13, lineHeight: 1.5, marginTop: 8, minHeight: 20 }}>
+              {searching && 'Searching the NHS list…'}
+              {!searching && query.trim().length >= 2 && searchResults.length === 0 && !error && (
+                <>
+                  No NHS practice matches &ldquo;{query}&rdquo;. Try a different spelling, or{' '}
+                  <button type="button" className="sl-link" onClick={() => { setManualName(query.trim()); setMode('manual'); }}>enter the details yourself</button>.
+                </>
+              )}
+              {!searching && searchResults.length > 0 && `${plural(Math.min(searchResults.length, 8), 'match', 'matches')}${searchResults.length > 8 ? ', keep typing to narrow it down' : ''}`}
+            </div>
             {searchResults.length > 0 && (
-              <div className="mt-3 flex flex-col gap-1.5">
+              <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {searchResults.slice(0, 8).map(p => (
-                  <ResultButton key={p.odsCode} practice={p} onClick={() => pickPractice(p)} />
+                  <li key={p.odsCode}><ResultButton practice={p} onClick={() => pickPractice(p)} /></li>
                 ))}
-              </div>
+              </ul>
             )}
           </div>
         )}
 
         {mode === 'ods' && (
-          <div>
-            <input
-              type="text"
-              value={odsInput}
-              onChange={(e) => setOdsInput(e.target.value.toUpperCase())}
-              placeholder="e.g. L83012"
-              style={f.input}
-              maxLength={10}
-              autoFocus
-              onKeyDown={(e) => { if (e.key === 'Enter') lookupByOds(); }}
+          <form onSubmit={(e) => { e.preventDefault(); lookupByOds(); }}>
+            <TextField
+              id="practice-ods" label="ODS code" type="text" autoComplete="off" autoCapitalize="characters" spellCheck={false}
+              value={odsInput} onChange={(e) => setOdsInput(e.target.value.toUpperCase())}
+              placeholder="For example, L83012" maxLength={10} autoFocus
+              inputStyle={{ fontFamily: 'var(--font-mono)' }}
+              hint={<>Not sure of it? Search by name instead, or look it up on the <a href="https://www.odsportal.digital.nhs.uk/" target="_blank" rel="noopener noreferrer" className="sl-link">NHS ODS Portal</a> (opens in a new tab).</>}
             />
-            <button
-              type="button"
-              onClick={lookupByOds}
-              disabled={!odsInput.trim() || odsLookupBusy}
-              style={{
-                ...f.button,
-                marginTop: 12,
-                opacity: (!odsInput.trim() || odsLookupBusy) ? 0.5 : 1,
-              }}
-            >
+            <button type="submit" disabled={!odsInput.trim() || odsLookupBusy} aria-busy={odsLookupBusy || undefined} className={primaryButton}>
               {odsLookupBusy ? 'Looking up…' : 'Look up practice'}
             </button>
-            <div className="text-caption text-slate-400 mt-2">
-              Don't know your ODS code? Switch to "Search by name" above, or find it on{' '}
-              <a href="https://www.odsportal.digital.nhs.uk/" target="_blank" rel="noopener noreferrer" className="text-emerald-400">NHS ODS Portal</a>.
-            </div>
-          </div>
+          </form>
         )}
 
         {mode === 'manual' && (
-          <div>
-            <div className="text-meta text-slate-400 mb-3 leading-normal">
-              Use this if the NHS lookup is not finding your practice or is unavailable. Only the
-              name is required — you can add or correct the rest later in settings.
-            </div>
-            <label style={f.label}>Practice name <span className="text-red-400">*</span></label>
-            <input
-              type="text"
-              value={manualName}
-              onChange={(e) => setManualName(e.target.value)}
-              placeholder="e.g. Winscombe & Banwell Family Practice"
-              style={f.input}
-              autoFocus
-              onKeyDown={(e) => { if (e.key === 'Enter') submitManual(); }}
+          <form onSubmit={(e) => { e.preventDefault(); submitManual(); }}>
+            <p className="sl-d" style={{ fontSize: 14, lineHeight: 1.5, margin: '0 0 16px' }}>
+              Use this if the NHS lookup cannot find your practice or is not responding. Only the
+              name is needed now; you can add or correct the rest later in Practice settings.
+            </p>
+            <TextField
+              id="practice-manual-name" label="Practice name" type="text" required autoComplete="organization"
+              value={manualName} onChange={(e) => setManualName(e.target.value)}
+              placeholder="For example, Winscombe & Banwell Family Practice" autoFocus
             />
-            <label style={{ ...f.label, marginTop: 12 }}>ODS code <span className="text-slate-400">(optional)</span></label>
-            <input
-              type="text"
-              value={manualOds}
-              onChange={(e) => setManualOds(e.target.value.toUpperCase())}
-              placeholder="e.g. L83012"
-              style={f.input}
-              maxLength={10}
+            <TextField
+              id="practice-manual-ods" label="ODS code" optional type="text" autoComplete="off" autoCapitalize="characters" spellCheck={false}
+              value={manualOds} onChange={(e) => setManualOds(e.target.value.toUpperCase())}
+              placeholder="For example, L83012" maxLength={10} inputStyle={{ fontFamily: 'var(--font-mono)' }}
             />
-            <label style={{ ...f.label, marginTop: 12 }}>List size <span className="text-slate-400">(optional)</span></label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={manualListSize}
-              onChange={(e) => setManualListSize(e.target.value)}
-              placeholder="e.g. 11000"
-              style={f.input}
-              onKeyDown={(e) => { if (e.key === 'Enter') submitManual(); }}
+            <TextField
+              id="practice-manual-size" label="List size" optional type="text" inputMode="numeric" autoComplete="off"
+              value={manualListSize} onChange={(e) => setManualListSize(e.target.value)}
+              placeholder="For example, 11000" hint="The number of registered patients."
             />
-            <button
-              type="button"
-              onClick={submitManual}
-              disabled={!manualName.trim()}
-              style={{ ...f.button, marginTop: 14, opacity: manualName.trim() ? 1 : 0.5 }}
-            >
-              Continue
-            </button>
-          </div>
+            <button type="submit" disabled={!manualName.trim()} className={primaryButton}>Continue</button>
+          </form>
         )}
 
-        <div style={f.footerLink}>
-          <Link href="/v4/dashboard" style={f.link}>← Back to dashboard</Link>
+        <div style={{ textAlign: 'center', marginTop: 8 }}>
+          <Link href="/v4/dashboard" className="sl-link" style={linkRow}>Back to your practices</Link>
         </div>
       </AuthCard>
     );
   }
 
   // ─── Render: practice picked → show confirm or duplicate warning ─────
+  const asked = joinState === 'requested' || joinState === 'already_pending';
   return (
-    <AuthCard title="Confirm your practice">
-      {error && <div style={f.errorBox}>{error}</div>}
+    <AuthCard title={dupCheck?.exists ? 'This practice is already on GPDash' : 'Is this your practice?'} width={480}>
+      {error && <Notice tone="short" ref={errorRef} style={{ marginBottom: 16 }}>{error}</Notice>}
 
       {/* Practice card */}
-      <div style={{
-        padding: 14,
-        background: 'rgba(255,255,255,0.04)',
-        border: '1px solid rgba(255,255,255,0.08)',
-        borderRadius: 'var(--r-md)',
-        marginBottom: 16,
-      }}>
-        <div style={{ fontSize: 15, color: 'var(--g-text-hi)', fontWeight: 500, marginBottom: 4 }}>{picked.name}</div>
+      <div className="sl-in" style={{ padding: '12px 14px', marginBottom: 16 }}>
+        <div style={{ fontSize: 16, color: 'var(--g-text-max)', fontWeight: 500, overflowWrap: 'anywhere' }}>{picked.name}</div>
         {(picked.pcnName || picked.icbName) && (
-          <div className="text-meta text-slate-300 mb-1">
-            {[picked.pcnName, picked.icbName].filter(Boolean).join(' · ')}
+          <div style={{ fontSize: 13, color: 'var(--g-text-soft)', marginTop: 4 }}>
+            {[picked.pcnName, picked.icbName].filter(Boolean).join(', ')}
           </div>
         )}
         {picked.odsCode && (
-          <div className="text-meta text-slate-400">
-            ODS: <span style={{ fontFamily: 'ui-monospace, Menlo, monospace' }}>{picked.odsCode}</span>
-            {picked.listSize ? <> · {picked.listSize.toLocaleString('en-GB')} patients</> : null}
+          <div className="sl-d" style={{ fontSize: 13, marginTop: 4 }}>
+            ODS code <span className="sl-m" style={{ color: 'var(--g-text-hi)' }}>{picked.odsCode}</span>
+            {picked.listSize ? `, ${picked.listSize.toLocaleString('en-GB')} patients` : null}
           </div>
         )}
         {/* Postcode auto-lookup result. We don't block creation on it —
             it's purely informational: lets the user see the system
             already knows where they are, so the setup wizard won't
-            need to ask. */}
-        {postcodeBusy && (
-          <div className="text-meta text-slate-400 mt-1">
-            Looking up postcode…
-          </div>
-        )}
-        {!postcodeBusy && postcodeLookup && (
-          <div className="text-meta text-emerald-400 mt-1">
-            ✓ Postcode: <span style={{ fontFamily: 'ui-monospace, Menlo, monospace' }}>{postcodeLookup}</span>
+            need to ask. Space is reserved so the card does not jump. */}
+        {picked.odsCode && (
+          <div className="sl-d" role="status" style={{ fontSize: 13, marginTop: 4, minHeight: 20 }}>
+            {postcodeBusy && 'Looking up the postcode…'}
+            {!postcodeBusy && postcodeLookup && <>Postcode <span className="sl-m" style={{ color: 'var(--g-text-hi)' }}>{postcodeLookup}</span></>}
           </div>
         )}
       </div>
 
       {dupCheckBusy && (
-        <div className="text-meta text-slate-400 mb-4">Checking…</div>
+        <div className="sl-r sl-d" role="status" style={{ marginBottom: 16, minHeight: 44 }}>
+          <Spinner size={18} label="Checking" /> Checking whether this practice is already on GPDash…
+        </div>
       )}
 
       {!dupCheckBusy && dupCheck?.exists && (
-        // Duplicate — explain and don't allow creation. Show the original
-        // owner's name so the user knows who to contact, rather than the
-        // generic "ask your practice owner".
-        <div style={{
-          padding: 14,
-          background: 'rgba(245,158,11,0.1)',
-          border: '1px solid rgba(245,158,11,0.25)',
-          borderRadius: 'var(--r-md)',
-          marginBottom: 16,
-          fontSize: 13,
-          color: 'var(--c-sand)',
-          lineHeight: 1.5,
-        }}>
-          <strong className="text-amber-400">This practice is already on GPDash.</strong>
-          {' '}
-          {joinState === 'requested' || joinState === 'already_pending' ? (
-            <>Your request to join has been sent{dupCheck.owner_name ? <> to <strong style={{ color: 'var(--c-sand)' }}>{dupCheck.owner_name}</strong></> : null}.
-              {' '}They will see it on their Users page and you will be let in once they approve it.</>
+        // Duplicate: explain and do not allow creation. Show the owner's
+        // name so the user knows who will see the request.
+        <div style={{ marginBottom: 16 }}>
+          {asked ? (
+            <Notice tone="ok" title={joinState === 'already_pending' ? 'You have already asked to join' : 'Request sent'}>
+              Your request to join has gone{dupCheck.owner_name ? <> to <strong>{dupCheck.owner_name}</strong></> : ' to the people who run this practice'}.
+              They will see it on their Users page, and the practice will appear in your list once they approve it.
+            </Notice>
           ) : joinState === 'already_member' ? (
-            <>You are already a member of this practice &mdash; <a href="/v4/dashboard" style={{ color: 'var(--c-sand)', textDecoration: 'underline' }}>go to your dashboard</a>.</>
+            <Notice tone="over" title="You are already a member">
+              This practice is already in your list. <Link href="/v4/dashboard" className="sl-link">Go to your practices</Link>.
+            </Notice>
           ) : (
             <>
-              {dupCheck.owner_name
-                ? <>It is run by <strong style={{ color: 'var(--c-sand)' }}>{dupCheck.owner_name}</strong>. Ask to join and they can approve you from the practice&rsquo;s Users page.</>
-                : <>Ask to join and whoever set it up can approve you from the practice&rsquo;s Users page.</>}
+              <p style={{ fontSize: 14, color: 'var(--g-text-soft)', lineHeight: 1.55, margin: '0 0 14px' }}>
+                {dupCheck.owner_name
+                  ? <>It is run by <strong style={{ color: 'var(--g-text-max)' }}>{dupCheck.owner_name}</strong>. Ask to join and they can approve you from the practice&rsquo;s Users page.</>
+                  : <>Ask to join and whoever set it up can approve you from the practice&rsquo;s Users page.</>}
+              </p>
               {/* Asking used to be impossible from here: the screen told
                   people to go and find the owner themselves, with no way
                   to make contact and nothing on the owner's side to see. */}
-              <div style={{ marginTop: 10 }}>
-                <textarea
-                  value={joinMessage}
-                  onChange={(e) => setJoinMessage(e.target.value)}
-                  placeholder="Optional: say who you are, e.g. new salaried GP starting in October"
-                  rows={2}
-                  style={{ ...f.input, width: '100%', resize: 'vertical', marginBottom: 8 }}
-                />
-                <button
-                  type="button"
-                  onClick={askToJoin}
-                  disabled={joinBusy || !dupCheck.practice_id}
-                  style={{ ...f.button, opacity: joinBusy || !dupCheck.practice_id ? 0.6 : 1 }}
-                >
-                  {joinBusy ? 'Sending…' : 'Ask to join this practice'}
-                </button>
-                {!dupCheck.practice_id && (
-                  <div style={{ marginTop: 8, fontSize: 12 }}>
-                    Ask whoever set it up to invite you from the practice&rsquo;s Users page. They will need the email address you signed up with.
-                  </div>
-                )}
-                {joinError && <div style={{ marginTop: 8, fontSize: 12, color: 'var(--c-red)' }}>{joinError}</div>}
-              </div>
+              {dupCheck.practice_id ? (
+                <form onSubmit={(e) => { e.preventDefault(); askToJoin(); }}>
+                  <TextField
+                    id="join-message" label="Message" optional textarea rows={2}
+                    value={joinMessage} onChange={(e) => setJoinMessage(e.target.value)}
+                    placeholder="Say who you are, for example: new salaried GP starting in October"
+                    error={joinError || undefined}
+                  />
+                  <button type="submit" disabled={joinBusy} aria-busy={joinBusy || undefined} className={primaryButton}>
+                    {joinBusy ? 'Sending…' : 'Ask to join this practice'}
+                  </button>
+                </form>
+              ) : (
+                <Notice tone="tight">
+                  Ask whoever set it up to invite you from the practice&rsquo;s Users page. They will need the email address you signed up with.
+                </Notice>
+              )}
             </>
           )}
         </div>
       )}
 
       {!dupCheckBusy && dupCheck && !dupCheck.exists && (
-        // New practice — confirm + create
-        <button
-          type="button"
-          onClick={create}
-          disabled={creating}
-          style={{ ...f.button, marginBottom: 12, opacity: creating ? 0.5 : 1 }}
-        >
-          {creating ? 'Creating…' : 'Create this practice'}
-        </button>
+        // New practice: confirm and create
+        <>
+          <p className="sl-d" style={{ fontSize: 14, lineHeight: 1.5, margin: '0 0 14px' }}>
+            You will be its owner on GPDash. Next you are taken through setting it up.
+          </p>
+          <button type="button" onClick={create} disabled={creating} aria-busy={creating || undefined} className={primaryButton} style={{ marginBottom: 10 }}>
+            {creating ? 'Creating…' : 'Create this practice'}
+          </button>
+        </>
       )}
 
-      <button
-        type="button"
-        onClick={reset}
-        style={{
-          ...f.button,
-          background: 'rgba(255,255,255,0.04)',
-          border: '1px solid rgba(255,255,255,0.08)',
-          color: 'var(--g-text-soft)',
-        }}
-      >
-        ← Pick a different practice
-      </button>
+      <button type="button" onClick={reset} className={quietButton}>Pick a different practice</button>
     </AuthCard>
   );
 }
 
-// ─── Small helpers ────────────────────────────────────────────────────
-function ModeButton({ active, onClick, children }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      style={{
-        flex: 1,
-        padding: '8px 12px',
-        fontSize: 12,
-        fontWeight: 500,
-        color: active ? 'var(--g-text-max)' : 'var(--g-text-mid)',
-        background: active ? 'rgba(34,211,238,0.15)' : 'transparent',
-        border: active ? '1px solid rgba(34,211,238,0.3)' : '1px solid transparent',
-        borderRadius: 'var(--r-sm)',
-        cursor: 'pointer',
-        transition: 'all 0.15s',
-      }}
-    >
-      {children}
-    </button>
-  );
-}
+const linkRow = { display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 14 };
 
+// ─── Small helpers ────────────────────────────────────────────────────
 function ResultButton({ practice, onClick }) {
-  // Practices already in the DB show greyed out — selecting one will
-  // surface the "Already on GPDash, contact owner" message but the user
-  // needs to click to find that out, hence we still allow the click.
+  // Practices already on GPDash can still be chosen: choosing one leads
+  // to the "ask to join" screen.
 
   // Disambiguation line — handles the case where multiple practices
   // share a name (e.g. several "Horizon Health Centre"s across the
@@ -546,34 +463,15 @@ function ResultButton({ practice, onClick }) {
   if (practice.regionName && !contextBits.length) contextBits.push(practice.regionName);
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      style={{
-        textAlign: 'left',
-        padding: '10px 12px',
-        background: 'rgba(255,255,255,0.03)',
-        border: '1px solid rgba(255,255,255,0.06)',
-        borderRadius: 'var(--r-sm)',
-        cursor: 'pointer',
-        color: 'var(--g-text-hi)',
-        fontSize: 13,
-        fontFamily: 'inherit',
-      }}
-      onMouseOver={(e) => e.currentTarget.style.background = 'rgba(34,211,238,0.08)'}
-      onMouseOut={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.03)'}
-    >
-      <div className="font-medium">{practice.name}</div>
+    <button type="button" onClick={onClick} className="sl-in hover:brightness-110" style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 12px', cursor: 'pointer', color: 'var(--g-text-hi)', fontSize: 14, fontFamily: 'inherit' }}>
+      <span style={{ display: 'block', fontWeight: 500, color: 'var(--g-text-max)', overflowWrap: 'anywhere' }}>{practice.name}</span>
       {contextBits.length > 0 && (
-        <div style={{ fontSize: 11, color: 'var(--g-text-soft)', marginTop: 3 }}>
-          {contextBits.join(' · ')}
-        </div>
+        <span style={{ display: 'block', fontSize: 13, color: 'var(--g-text-soft)', marginTop: 2 }}>{contextBits.join(', ')}</span>
       )}
-      <div style={{ fontSize: 11, color: 'var(--g-text-mid)', marginTop: 3 }}>
-        ODS: <span style={{ fontFamily: 'ui-monospace, Menlo, monospace' }}>{practice.odsCode}</span>
-        {practice.listSize ? <> · {practice.listSize.toLocaleString('en-GB')} patients</> : null}
-        {practice.existsInDatabase && <span className="text-amber-400 ml-2">· Already on GPDash</span>}
-      </div>
+      <span className="sl-d" style={{ display: 'flex', alignItems: 'center', gap: '4px 8px', flexWrap: 'wrap', fontSize: 13, marginTop: 4 }}>
+        <span>ODS code <span className="sl-m">{practice.odsCode}</span>{practice.listSize ? `, ${practice.listSize.toLocaleString('en-GB')} patients` : null}</span>
+        {practice.existsInDatabase && <span className="sl-chip sl-chip-tight">Already on GPDash</span>}
+      </span>
     </button>
   );
 }

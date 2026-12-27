@@ -1,6 +1,6 @@
 'use client';
 
-// SlugEditor — lets practice owners/admins customise their URL slug.
+// SlugEditor — lets practice owners/admins change the practice's web address.
 // Slug is the user-facing identifier in /p/[slug] URLs and also the
 // path parameter on /v4/practice/[id] (which accepts both UUID and slug).
 //
@@ -17,6 +17,8 @@
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
+import { markSaved } from './settingsStore';
+import { FIELD_MONO, FieldError } from './parts';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$|^[a-z0-9]$/;
 
@@ -64,11 +66,11 @@ export default function SlugEditor({ practiceId, currentSlug, canEdit }) {
 
   const save = async () => {
     if (!isValid) {
-      setStatus({ kind: 'error', message: 'Slug must be 1-50 chars, lowercase letters, digits, and dashes only.' });
+      setStatus({ kind: 'error', message: 'Use 1 to 50 lowercase letters, digits and dashes, starting and ending with a letter or digit.' });
       return;
     }
     if (avail.state === 'taken') {
-      setStatus({ kind: 'error', message: 'That URL is already taken by another practice.' });
+      setStatus({ kind: 'error', message: 'That address is already used by another practice.' });
       return;
     }
     setStatus({ kind: 'saving', message: 'Saving…' });
@@ -80,20 +82,21 @@ export default function SlugEditor({ practiceId, currentSlug, canEdit }) {
 
     if (error) {
       if (error.code === '23505') {
-        setStatus({ kind: 'error', message: 'That URL is already taken. Try another.' });
+        setStatus({ kind: 'error', message: 'That address is already used by another practice. Try another.' });
         setAvail({ state: 'taken' });
       } else if (error.code === '23514') {
-        setStatus({ kind: 'error', message: 'Invalid slug format. Use lowercase letters, digits, and dashes only.' });
+        setStatus({ kind: 'error', message: 'Use lowercase letters, digits and dashes only.' });
       } else {
-        setStatus({ kind: 'error', message: error.message || 'Save failed.' });
+        setStatus({ kind: 'error', message: `The address was not saved. ${error.message || ''}`.trim() });
       }
       return;
     }
     if (!data || data.length === 0) {
-      setStatus({ kind: 'error', message: 'Save was blocked — only owners and admins can change the practice URL.' });
+      setStatus({ kind: 'error', message: 'The address was not saved. Only an owner, partner, practice manager or admin of this practice can change it.' });
       return;
     }
-    setStatus({ kind: 'saved', message: 'Saved.' });
+    markSaved();
+    setStatus({ kind: 'saved', message: 'Saved. Taking you to the new address…' });
     // Navigate to the new URL preserving query string. The previous
     // implementation called router.refresh() which leaves the URL
     // pointing at the OLD slug — the page then re-fetches and 404s
@@ -106,85 +109,60 @@ export default function SlugEditor({ practiceId, currentSlug, canEdit }) {
 
   if (!canEdit) {
     return (
-      <div className="text-body-sm text-mid">
-        URL: <code className="text-cyan-400">/p/{currentSlug}</code>
-        <div className="text-caption text-mid mt-1">Only owners and admins can change this.</div>
+      <div>
+        <code className="sl-m" style={{ color: 'var(--g-text-hi)' }}>/p/{currentSlug}</code>
+        <div className="sl-d" style={{ fontSize: 13, marginTop: 4 }}>Only owners and admins can change this.</div>
       </div>
     );
   }
 
-  // Decide whether to allow saving. Block if format invalid, not dirty,
-  // currently saving, or live-check says taken.
+  // Saving is blocked while the format is wrong, nothing has changed, a
+  // save is under way, or the live check says the address is taken.
   const saveBlocked = !isDirty || !isValid || status.kind === 'saving' || isPending || avail.state === 'taken';
+  const formatWrong = isDirty && value !== '' && !isValid;
 
   return (
     <div>
-      <div className="text-meta text-mid mb-1.5">
-        URL: <code className="text-cyan-400">/p/{value || '…'}</code>
-      </div>
-      <div className="flex gap-2">
-        <input
-          type="text"
-          value={value}
-          onChange={(e) => { setValue(normalise(e.target.value)); setStatus({ kind: 'idle', message: '' }); }}
-          placeholder="winscombe"
-          maxLength={50}
-          style={{
-            flex: 1,
-            padding: '6px 10px',
-            background: 'var(--g-tile)',
-            border: '1px solid var(--g-border-2)',
-            borderRadius: 'var(--r-sm)',
-            color: 'var(--g-text-hi)',
-            fontSize: 13,
-            fontFamily: 'ui-monospace, Menlo, monospace',
-          }}
-        />
-        <button
-          onClick={save}
-          disabled={saveBlocked}
-          style={{
-            padding: '6px 14px',
-            background: !saveBlocked ? '#0891b2' : 'var(--g-border)',
-            color: !saveBlocked ? 'var(--g-text-max)' : 'var(--g-text-mid)',
-            border: 'none',
-            borderRadius: 'var(--r-sm)',
-            fontSize: 12,
-            cursor: !saveBlocked ? 'pointer' : 'not-allowed',
-            fontWeight: 500,
-          }}>
-          {status.kind === 'saving' ? 'Saving…' : 'Save'}
+      <div className="sl-r" style={{ flexWrap: 'wrap' }}>
+        <span className="sl-in sl-r" style={{ flex: '1 1 220px', gap: 0, minWidth: 0, background: 'var(--g-field)', border: '1px solid var(--sl-btn-bd)', borderRadius: 10 }}>
+          <span className="sl-m sl-d" aria-hidden="true" style={{ padding: '0 0 0 12px', fontSize: 14 }}>/p/</span>
+          <input
+            id="practice-slug"
+            type="text"
+            value={value}
+            onChange={(e) => { setValue(normalise(e.target.value)); setStatus({ kind: 'idle', message: '' }); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !saveBlocked) save(); }}
+            placeholder="winscombe"
+            maxLength={50}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            aria-invalid={formatWrong || avail.state === 'taken'}
+            aria-describedby="practice-slug-help"
+            style={{ ...FIELD_MONO, flex: 1, minWidth: 0, width: 'auto', border: 0, background: 'transparent', padding: '0 12px 0 2px' }}
+          />
+        </span>
+        <button type="button" className="sl-btn sl-btn-primary" onClick={save} disabled={saveBlocked}>
+          {status.kind === 'saving' ? 'Saving…' : 'Save address'}
         </button>
       </div>
 
-      {/* Live availability hint — only shown when the slug is dirty and
-          valid (no point asking "is the existing slug available?"). */}
-      {isDirty && isValid && (
-        <div style={{
-          fontSize: 11,
-          marginTop: 6,
-          color: avail.state === 'available' ? 'var(--c-green-2)'
-            : avail.state === 'taken' ? '#fca5a5'
-            : avail.state === 'checking' ? 'var(--g-text-mid)'
-            : 'var(--g-text-mid)',
-        }}>
-          {avail.state === 'checking' && 'Checking availability…'}
-          {avail.state === 'available' && '✓ Available'}
-          {avail.state === 'taken' && '✕ Already taken — try another'}
-          {avail.state === 'error' && 'Couldn\'t check — Save will still verify'}
+      <div id="practice-slug-help" className="sl-d" style={{ fontSize: 13, lineHeight: 1.5, marginTop: 6, maxWidth: '70ch' }}>
+        Lowercase letters, digits and dashes. Changing it changes the link everyone uses to open this practice, so old bookmarks stop working.
+      </div>
+
+      {/* Whether the address is free: asked only once it has changed and is well formed. */}
+      {isDirty && isValid && avail.state !== 'idle' && (
+        <div role="status" style={{ fontSize: 13, marginTop: 6, color: avail.state === 'available' ? 'var(--sl-ok-fg)' : avail.state === 'taken' ? 'var(--sl-short-fg)' : 'var(--g-text-mid)' }}>
+          {avail.state === 'checking' && 'Checking whether it is free…'}
+          {avail.state === 'available' && 'Available'}
+          {avail.state === 'taken' && 'Already used by another practice. Try another.'}
+          {avail.state === 'error' && 'Could not check whether it is free. Saving will still check.'}
         </div>
       )}
-
-      {status.message && (
-        <div style={{
-          fontSize: 11,
-          marginTop: 6,
-          color: status.kind === 'error' ? 'var(--c-red)' : status.kind === 'saved' ? 'var(--c-green-2)' : 'var(--g-text-mid)',
-        }}>{status.message}</div>
-      )}
-      <div className="text-caption text-mid mt-1.5 leading-normal">
-        Lowercase letters, digits, and dashes. Must be unique across all practices.
-      </div>
+      {formatWrong && <FieldError>It must start and end with a letter or digit.</FieldError>}
+      {status.message && status.kind === 'error' && <FieldError>{status.message}</FieldError>}
+      {status.message && status.kind === 'saved' && <div role="status" style={{ fontSize: 13, marginTop: 6, color: 'var(--sl-ok-fg)' }}>{status.message}</div>}
     </div>
   );
 }

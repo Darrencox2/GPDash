@@ -1,22 +1,17 @@
-// Layout for all /v4/* pages — dark glass theme, consistent with existing app.
-//
-// We set the background on this wrapper rather than relying on globals.css
-// because globals.css ships a light slate (#f1f5f9) for the legacy v3 dashboard
-// body. Without an opaque dark background here, the v4 auth cards floated
-// over a pale grey body and looked off.
+// Layout for all /v4/* pages: sign in, the practice list, platform admin,
+// practice settings. The ground and ink are the theme tokens, so these
+// pages follow the reader's saved theme exactly as the dashboard does (the
+// root layout sets data-theme before first paint).
 
+// `absolute` so the root layout's "%s · GPDash" template is not applied to
+// the bare name; pages that set their own title still get the template.
 export const metadata = {
-  title: 'GPDash v4',
+  title: { absolute: 'GPDash' },
 };
 
 export default function V4Layout({ children }) {
   return (
-    <div style={{
-      minHeight: '100vh',
-      color: 'var(--g-text-hi)',
-      fontFamily: "'DM Sans', system-ui, sans-serif",
-      background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0f172a 100%)',
-    }}>
+    <div className="min-h-screen" style={{ color: 'var(--g-text-hi)', background: 'var(--app-bg)' }}>
       {children}
     </div>
   );

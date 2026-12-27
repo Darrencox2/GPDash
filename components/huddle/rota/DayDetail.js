@@ -32,12 +32,12 @@ function SessionTile({ label, sess, slots, siteCol }) {
 }
 
 export default function DayDetail({ day, dd, detail, siteCol, note, canEditNotes, editing, noteDraft, setNoteDraft, onEdit, onSave, onCancel, onClose }) {
-  const title = day.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const title = day.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '');
   return (
-    <div data-rota-day={day.isoKey} style={{ borderTop: '1px solid var(--sl-line)', padding: '10px 16px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div data-rota-day={day.isoKey} role="region" aria-label={title} style={{ borderTop: '1px solid var(--sl-line)', padding: '10px 20px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div className="sl-sb">
-        <b style={{ color: 'var(--g-text-max)' }}>{title}</b>
-        <button type="button" className="sl-link" onClick={onClose} style={{ minHeight: 32 }}>Close</button>
+        <h3 className="sl-h" style={{ margin: 0, fontSize: 16, fontWeight: 500, color: 'var(--g-text-max)' }}>{title}</h3>
+        <button type="button" className="sl-link inline-flex items-center min-h-[44px] md:min-h-[32px]" onClick={onClose}>Close</button>
       </div>
 
       {dd?.isBH ? (
@@ -46,7 +46,7 @@ export default function DayDetail({ day, dd, detail, siteCol, note, canEditNotes
         <span className="sl-d">No EMIS data has been uploaded for this day.</span>
       ) : (
         <>
-          {dd.absence && <span style={{ color: 'var(--sl-tight-fg)', fontSize: 13 }}>Absence recorded: {dd.absence}</span>}
+          {dd.absence && <span><Chip tone="tight">Absence recorded: {dd.absence}</Chip></span>}
           {detail ? (
             <div className="flex flex-wrap" style={{ gap: 8 }}>
               <SessionTile label="Morning" sess={detail.am} slots={dd.amSlots} siteCol={siteCol} />
@@ -64,29 +64,35 @@ export default function DayDetail({ day, dd, detail, siteCol, note, canEditNotes
       )}
 
       {/* The note for the day */}
-      <div className="sl-in" style={{ padding: '8px 12px' }}>
+      <div>
+        <div className="sl-k" style={{ marginBottom: 6 }}>Note</div>
         {!canEditNotes ? (
-          <span className="sl-d" style={{ fontSize: 13, fontStyle: 'italic' }}>{note || 'No note'}</span>
+          <div className="sl-in sl-d" style={{ padding: '10px 12px', fontSize: 14, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{note || 'No note for this day. Notes can be added by the person themselves or a practice admin.'}</div>
         ) : editing ? (
           <div>
             <textarea
               value={noteDraft}
               onChange={(e) => setNoteDraft(e.target.value)}
-              placeholder="Note for this day..."
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') { e.stopPropagation(); onCancel(); }
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); onSave(noteDraft); }
+              }}
+              placeholder="A note for this day"
               aria-label={`Note for ${title}`}
               autoFocus
-              className="w-full resize-none focus:outline-none"
-              style={{ background: 'var(--g-panel)', border: '1px solid var(--sl-btn-bd)', borderRadius: 8, color: 'var(--g-text-hi)', minHeight: 64, padding: 8, fontSize: 14 }}
+              rows={3}
+              className="w-full resize-y"
+              style={{ display: 'block', background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', borderRadius: 10, color: 'var(--g-text-hi)', minHeight: 72, padding: '10px 12px', fontSize: 14, lineHeight: 1.5 }}
             />
-            <div className="flex flex-wrap items-center" style={{ gap: 8, marginTop: 6 }}>
-              <button type="button" className="sl-btn sl-btn-sm sl-btn-primary" onClick={() => onSave(noteDraft)}>Save</button>
-              <button type="button" className="sl-btn sl-btn-sm" onClick={onCancel}>Cancel</button>
-              {note && <button type="button" className="sl-link" onClick={() => onSave('')} style={{ marginLeft: 'auto', color: 'var(--sl-short-fg)', minHeight: 34 }}>Delete</button>}
+            <div className="flex flex-wrap items-center" style={{ gap: 8, marginTop: 8 }}>
+              <button type="button" className="sl-btn sl-btn-sm sl-btn-primary min-h-[44px] md:min-h-[36px]" onClick={() => onSave(noteDraft)} disabled={noteDraft.trim() === (note || '')}>Save note</button>
+              <button type="button" className="sl-btn sl-btn-sm min-h-[44px] md:min-h-[36px]" onClick={onCancel}>Cancel</button>
+              {note && <button type="button" className="sl-btn sl-btn-sm min-h-[44px] md:min-h-[36px]" onClick={() => onSave('')} style={{ marginLeft: 'auto', color: 'var(--sl-short-fg)' }}>Delete note</button>}
             </div>
           </div>
         ) : (
-          <button type="button" onClick={onEdit} className="w-full text-left" style={{ background: 'none', border: 0, padding: 0, minHeight: 28, cursor: 'pointer', fontSize: 13, color: 'var(--g-text-mid)', fontStyle: note ? 'italic' : 'normal' }}>
-            {note || 'Add a note...'}
+          <button type="button" onClick={onEdit} className="sl-in w-full text-left" aria-label={note ? `Edit the note for ${title}: ${note}` : `Add a note for ${title}`} style={{ padding: '10px 12px', minHeight: 44, cursor: 'pointer', fontSize: 14, lineHeight: 1.5, overflowWrap: 'anywhere', color: note ? 'var(--g-text-hi)' : 'var(--g-text-mid)' }}>
+            {note || 'Add a note'}
           </button>
         )}
       </div>

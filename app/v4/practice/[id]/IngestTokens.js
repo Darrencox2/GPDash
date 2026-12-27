@@ -1,10 +1,12 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { Button } from '@/components/ui';
+import { confirmDialog } from '@/components/ui';
+import { FIELD, Note, PROSE, Row, fmtDateTime } from './parts';
 
 // Manage tokens for automated demand-CSV import (Power Automate).
 // Tokens are leadership-only and shown in full exactly once at creation.
+// Drawn as the body of a panel; SettingsBody supplies the panel.
 export default function IngestTokens({ practiceId }) {
   const [tokens, setTokens] = useState(null);
   const [error, setError] = useState('');
@@ -45,7 +47,15 @@ export default function IngestTokens({ practiceId }) {
     setCreating(false);
   };
 
-  const revoke = async (id) => {
+  const revoke = async (t) => {
+    const ok = await confirmDialog({
+      title: 'Revoke this token?',
+      message: `Anything still sending files with "${t.label || 'this token'}" will be refused from now on. This cannot be undone; you would need to create a new token and update the automation.`,
+      confirmLabel: 'Revoke token',
+      danger: true,
+    });
+    if (!ok) return;
+    const id = t.id;
     try {
       const res = await fetch(`/api/v4/ingest/tokens?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (!res.ok) { const d = await res.json(); throw new Error(d?.error || 'Could not revoke'); }
@@ -53,95 +63,87 @@ export default function IngestTokens({ practiceId }) {
     } catch (e) { setError(e.message); }
   };
 
-  const copy = async (text) => {
-    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { /* */ }
+  const copy = async (text, what) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(what);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError('This browser would not copy to the clipboard. Select the text and copy it by hand.');
+    }
   };
 
   return (
-    <div className="mt-7">
-      <h3 className="text-subhead font-semibold text-hi m-0 mb-1">Automated import</h3>
-      <p className="text-body-sm text-mid mt-0 mb-3.5 max-w-[620px]">
-        Create a token so an automation (such as Power Automate) can send your demand CSV
-        to GPDash automatically. The token is shown once — copy it somewhere safe.
-        Re-importing a date replaces that day, so running it daily is safe.
+    <div>
+      <p className="sl-d" style={PROSE}>
+        A token lets an automation such as Power Automate send your demand CSV to GPDash by itself.
+        Sending a date again replaces that day, so running it daily is safe.
       </p>
 
-      {error && (
-        <div className="mb-3 px-3.5 py-2.5 rounded-lg text-body-sm" style={statusError}>{error}</div>
-      )}
+      {error && <Note tone="short" style={{ marginTop: 12 }}>{error}</Note>}
 
-      {/* Freshly created token — shown once */}
+      {/* A new token: shown once */}
       {freshToken && (
-        <div className="mb-4 p-3.5 rounded-xl" style={statusSuccess}>
-          <div className="text-body-sm font-semibold mb-2" style={{ color: 'var(--c-mint)' }}>
-            Token created — copy it now, you will not see it again
-          </div>
-          <div className="flex gap-2 items-center flex-wrap">
-            <code className="flex-1 min-w-[240px] text-body-sm font-mono bg-field border border-edge rounded-md px-2.5 py-2 text-hi break-all">
+        <Note tone="ok" style={{ marginTop: 12 }}>
+          <strong style={{ fontWeight: 600 }}>Token created. Copy it now: it is not shown again.</strong>
+          <div className="sl-r" style={{ flexWrap: 'wrap', marginTop: 8 }}>
+            <code className="sl-in sl-m" style={{ flex: '1 1 240px', padding: '10px 12px', fontSize: 13, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>
               {freshToken.token}
             </code>
-            <Button size="sm" onClick={() => copy(freshToken.token)}>{copied ? 'Copied' : 'Copy token'}</Button>
+            <button type="button" className="sl-btn" onClick={() => copy(freshToken.token, 'token')}>{copied === 'token' ? 'Copied' : 'Copy token'}</button>
           </div>
-        </div>
+        </Note>
       )}
 
-      {/* Create */}
-      <div className="flex gap-2 items-end flex-wrap mb-4">
-        <div>
-          <label className="block text-body-sm font-semibold text-mid mb-1">Token label</label>
+      <Row label="Token label" htmlFor="ingest-label" help="A name so you can tell tokens apart later.">
+        <div className="sl-r" style={{ flexWrap: 'wrap' }}>
           <input
+            id="ingest-label"
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             placeholder="e.g. Power Automate"
-            className="px-3 py-2 rounded-lg text-body bg-field border border-edge text-hi min-w-[200px]"
+            maxLength={80}
+            style={{ ...FIELD, flex: '1 1 200px', width: 'auto', maxWidth: 320 }}
           />
+          <button type="button" className="sl-btn" onClick={createToken} disabled={creating}>{creating ? 'Creating…' : 'Create token'}</button>
         </div>
-        <Button size="sm" onClick={createToken} disabled={creating}>{creating ? 'Creating…' : 'Create token'}</Button>
-      </div>
+      </Row>
 
-      {/* Endpoint reference */}
-      <div className="mb-4 p-3 rounded-lg bg-tile border border-edge">
-        <div className="text-meta font-semibold text-mid mb-1.5">Send the CSV to this URL (HTTP POST)</div>
-        <div className="flex gap-2 items-center flex-wrap">
-          <code className="flex-1 min-w-[240px] text-body-sm font-mono text-hi break-all">{endpointUrl}</code>
-          <Button size="sm" variant="ghost" onClick={() => copy(endpointUrl)}>Copy URL</Button>
+      <Row label="Where to send the file" top
+        help={<>Send the raw CSV as the body of an HTTP POST, with the header <code className="sl-m" style={{ color: 'var(--g-text-hi)' }}>X-Ingest-Token: your-token</code> and content type <code className="sl-m" style={{ color: 'var(--g-text-hi)' }}>text/csv</code>.</>}>
+        <div className="sl-r" style={{ flexWrap: 'wrap' }}>
+          <code className="sl-in sl-m" style={{ flex: '1 1 240px', padding: '10px 12px', fontSize: 13, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>{endpointUrl}</code>
+          <button type="button" className="sl-btn" onClick={() => copy(endpointUrl, 'url')}>{copied === 'url' ? 'Copied' : 'Copy address'}</button>
         </div>
-        <div className="text-meta text-mid mt-2 leading-normal">
-          Header <code className="text-caption font-mono bg-field px-1 rounded text-hi">X-Ingest-Token: your-token</code> · Body: the raw CSV file content ·
-          Content-Type <code className="text-caption font-mono bg-field px-1 rounded text-hi">text/csv</code>
-        </div>
-      </div>
+      </Row>
 
-      {/* Existing tokens */}
-      {tokens === null && <div className="text-body-sm text-mid">Loading…</div>}
-      {tokens && tokens.length === 0 && (
-        <div className="text-body-sm text-mid">No tokens yet.</div>
-      )}
-      {tokens && tokens.length > 0 && (
-        <div className="flex flex-col gap-2">
-          {tokens.map((t) => (
-            <div key={t.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-card border border-edge">
-              <div className="min-w-0">
-                <div className="text-body font-semibold text-hi">
-                  {t.label || 'Token'} {!t.enabled && <span className="font-normal" style={{ color: 'var(--c-red)' }}>(disabled)</span>}
+      {/* Tokens that exist */}
+      <div style={{ marginTop: 14 }}>
+        <div className="sl-k" style={{ marginBottom: 6 }}>Tokens</div>
+        {tokens === null && <p className="sl-d" role="status" style={{ margin: 0 }}>Loading…</p>}
+        {tokens && tokens.length === 0 && (
+          <p className="sl-d" style={{ margin: 0 }}>No tokens yet. Create one above to set up an automated import.</p>
+        )}
+        {tokens && tokens.length > 0 && (
+          <div>
+            {tokens.map((t) => (
+              <div key={t.id} className="sl-row" style={{ flexWrap: 'wrap', gap: '6px 12px' }}>
+                <div style={{ flex: '1 1 200px', minWidth: 0, lineHeight: 1.4 }}>
+                  <div style={{ fontWeight: 500, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>
+                    {t.label || 'Token'} {!t.enabled && <span className="sl-chip sl-chip-short">Disabled</span>}
+                  </div>
+                  <div className="sl-d" style={{ fontSize: 13 }}>
+                    {t.last_used_at
+                      ? `Last used ${fmtDateTime(t.last_used_at)}${t.last_used_count != null ? `, ${t.last_used_count} ${t.last_used_count === 1 ? 'row' : 'rows'}` : ''}`
+                      : 'Never used'}
+                  </div>
                 </div>
-                <div className="text-meta text-mid mt-0.5">
-                  {t.last_used_at
-                    ? `Last used ${new Date(t.last_used_at).toLocaleString('en-GB')}${t.last_used_count != null ? ` · ${t.last_used_count} rows` : ''}`
-                    : 'Never used'}
-                </div>
+                <button type="button" className="sl-btn" style={{ color: 'var(--sl-short-fg)' }} onClick={() => revoke(t)}>Revoke</button>
               </div>
-              <Button size="sm" variant="danger" onClick={() => revoke(t.id)}>Revoke</Button>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
-
-
-// Status colours (semantic red/green alphas) stay inline — the one sanctioned
-// use of inline style in the unified system is dynamic/status values.
-const statusError = { background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', color: 'var(--c-red)' };
-const statusSuccess = { background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.3)' };

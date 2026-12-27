@@ -16,90 +16,79 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import { confirmDialog } from '@/components/ui';
+import { markSaved } from './settingsStore';
+import { DANGER_QUIET, FieldError, fmtDate } from './parts';
 
 export default function JoinRequestsCard({ requests, canManage }) {
   if (!requests || requests.length === 0) return null;
   return (
-    <div style={{
-      background: 'var(--g-tile-2)',
-      border: '1px solid rgba(245,158,11,0.35)',
-      borderRadius: 'var(--r-lg)',
-      padding: 20,
-    }}>
-      <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: 14, fontWeight: 600, color: 'var(--g-text-hi)', marginBottom: 4 }}>
-        Requests to join
-        <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 500, color: 'var(--c-amber-2)' }}>
-          {requests.length} waiting
+    <section className="sl-panel" style={{ borderColor: 'var(--sl-tight)' }}>
+      <div className="sl-head">
+        <span style={{ lineHeight: 1.3 }}>
+          <h3 className="sl-title">Requests to join</h3>
+          <span className="sl-d" style={{ fontSize: 13, display: 'block', maxWidth: '70ch' }}>
+            People who found this practice when signing up and asked to be let in. Approving adds them as a user; raise their role in Members afterwards if needed.
+          </span>
         </span>
-      </h3>
-      <p className="text-caption text-mid mb-3 leading-normal">
-        These people found this practice when signing up and asked to be let in. Approving adds them
-        on the lowest role &mdash; change it above once they are in.
-      </p>
-      {requests.map(r => <RequestRow key={r.id} request={r} canManage={canManage} />)}
-    </div>
+        <span className="sl-chip sl-chip-tight">{requests.length} waiting</span>
+      </div>
+      <div style={{ padding: '2px 20px 6px' }}>
+        {requests.map((r) => <RequestRow key={r.id} request={r} canManage={canManage} />)}
+      </div>
+    </section>
   );
 }
 
 function RequestRow({ request: r, canManage }) {
   const router = useRouter();
   const supabase = createClient();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(null); // 'approve' | 'decline' | null
   const [error, setError] = useState('');
+  const who = r.name || r.email;
 
   const decide = async (approve) => {
     if (!approve) {
       const ok = await confirmDialog({
-        message: `Decline the request from ${r.email}? They will not be added, and they can ask again.`,
+        title: `Decline ${who}?`,
+        message: 'They are not added to the practice. They can ask again.',
+        confirmLabel: 'Decline',
         danger: true,
       });
       if (!ok) return;
     }
-    setBusy(true); setError('');
+    setBusy(approve ? 'approve' : 'decline'); setError('');
     const { error: err } = await supabase.rpc('decide_join_request', {
       p_request_id: r.id,
       p_approve: approve,
     });
-    setBusy(false);
-    if (err) { setError(err.message || 'That did not work. Try again in a moment.'); return; }
+    setBusy(null);
+    if (err) { setError(`The request was not ${approve ? 'approved' : 'declined'}. ${err.message || 'Try again in a moment.'}`); return; }
+    markSaved();
     router.refresh();
   };
 
   return (
-    <div style={{ padding: '12px 0', borderBottom: '1px solid var(--g-tile)' }}>
-      <div className="flex justify-between items-center gap-3 flex-wrap">
-        <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-          <div className="text-body text-hi">{r.name || r.email}</div>
-          <div className="text-caption text-mid mt-0.5">
-            {r.name ? <>{r.email}{' · '}</> : null}
-            asked {new Date(r.requested_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
-          </div>
-          {r.message && (
-            <div className="text-caption mt-1" style={{ color: 'var(--g-text-hi)', fontStyle: 'italic' }}>
-              &ldquo;{r.message}&rdquo;
-            </div>
-          )}
-          {error && <div className="text-caption mt-1" style={{ color: 'var(--c-red)' }}>{error}</div>}
+    <div className="sl-row" style={{ flexWrap: 'wrap', gap: '8px 16px' }}>
+      <div style={{ minWidth: 0, flex: '1 1 240px', lineHeight: 1.4 }}>
+        <div style={{ fontWeight: 500, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>{who}</div>
+        <div className="sl-d" style={{ fontSize: 13, overflowWrap: 'anywhere' }}>
+          {r.name ? `${r.email}, asked ` : 'Asked '}{fmtDate(r.requested_at)}
         </div>
-        {canManage && (
-          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-            <button
-              onClick={() => decide(false)} disabled={busy}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium disabled:opacity-40"
-              style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--meta)' }}
-            >
-              Decline
-            </button>
-            <button
-              onClick={() => decide(true)} disabled={busy}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-40"
-              style={{ background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.5)', color: 'var(--link)' }}
-            >
-              {busy ? 'Working…' : 'Approve'}
-            </button>
-          </div>
+        {r.message && (
+          <div style={{ fontSize: 13, marginTop: 2, color: 'var(--g-text-soft)', overflowWrap: 'anywhere' }}>&ldquo;{r.message}&rdquo;</div>
         )}
+        {error && <FieldError>{error}</FieldError>}
       </div>
+      {canManage && (
+        <div className="sl-r" style={{ gap: 8, flex: 'none' }}>
+          <button type="button" className="sl-btn" style={DANGER_QUIET} onClick={() => decide(false)} disabled={!!busy} aria-label={`Decline ${who}`}>
+            {busy === 'decline' ? 'Declining…' : 'Decline'}
+          </button>
+          <button type="button" className="sl-btn" style={{ fontWeight: 600 }} onClick={() => decide(true)} disabled={!!busy} aria-label={`Approve ${who}`}>
+            {busy === 'approve' ? 'Approving…' : 'Approve'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

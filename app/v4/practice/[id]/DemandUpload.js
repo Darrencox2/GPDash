@@ -14,6 +14,8 @@ import { parseDemandFile, SUPPORTED_SOURCES } from '@/lib/demand-parsers';
 import { recalibrateDemandModel } from '@/lib/demand-recalibration';
 import { getSchoolHolidaysForLEA } from '@/lib/school-holidays-by-lea';
 import DemandComparisonPanel from './DemandComparisonPanel';
+import { markSaved } from './settingsStore';
+import { Facts, Note, fmtDate } from './parts';
 
 export default function DemandUpload({ practiceId, demandSettings, history, onUploadSuccess, listSize }) {
   const supabase = createClient();
@@ -150,6 +152,7 @@ export default function DemandUpload({ practiceId, demandSettings, history, onUp
       // demand data — so it can flip its "step done" indicator without
       // waiting for a page refresh. No-op for the standard practice
       // management page since it doesn't pass this prop.
+      markSaved();
       onUploadSuccess?.();
       router.refresh();
     } catch (e) {
@@ -166,118 +169,99 @@ export default function DemandUpload({ practiceId, demandSettings, history, onUp
     if (file) handleFile(file);
   }
 
+  const fmt = (n) => (n == null ? 'none' : n > 0 ? `+${n}` : String(n));
+  const days = (history || []).reduce((n, h) => n + (Number(h.row_count) || 0), 0);
+
   return (
     <div>
-      {/* Existing data summary */}
+      {/* What is already on file */}
       {history && history.length > 0 && (
-        <div style={{ padding: 10, background: 'var(--g-tile-2)', border: '1px solid var(--g-border)', borderRadius: 'var(--r-md)', fontSize: 12, color: 'var(--g-text-mid)', marginBottom: 12 }}>
-          <strong className="text-hi">Already uploaded:</strong>{' '}
-          {history.length} day{history.length === 1 ? '' : 's'} of data
-          {history[0]?.earliest_date && (
-            <> · {formatDate(history[0].earliest_date)} → {formatDate(history[0].latest_date)}</>
-          )}
-          {history.length > 1 && <> · sources: {history.map(h => h.source).join(', ')}</>}
-        </div>
+        <Note tone="mute" style={{ marginBottom: 12 }}>
+          <strong style={{ fontWeight: 600, color: 'var(--g-text-hi)' }}>Already uploaded:</strong>{' '}
+          {days > 0 ? `${days.toLocaleString('en-GB')} ${days === 1 ? 'day' : 'days'} of data` : 'demand history'}
+          {history[0]?.earliest_date && <>, {fmtDate(history[0].earliest_date)} to {fmtDate(history[0].latest_date)}</>}
+          {history.length > 1 && <>. Sources: {history.map((h) => h.source).join(', ')}</>}
+        </Note>
       )}
 
-      {/* Drop zone */}
-      <div
+      {/* Drop zone: a button, so it can be reached and pressed from the keyboard */}
+      <button
+        type="button"
+        disabled={busy}
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
         onDragLeave={() => setDrag(false)}
         onDrop={onDrop}
         onClick={() => fileInput.current?.click()}
         style={{
-          padding: 24,
-          background: drag ? 'rgba(34,211,238,0.08)' : 'var(--g-field)',
-          border: `2px dashed ${drag ? 'rgba(34,211,238,0.5)' : 'var(--g-line)'}`,
-          borderRadius: 'var(--r-md)',
-          textAlign: 'center',
-          cursor: 'pointer',
-          opacity: busy ? 0.6 : 1,
+          display: 'block', width: '100%', padding: '22px 16px', textAlign: 'center', fontFamily: 'inherit',
+          background: drag ? 'var(--sl-over-soft)' : 'var(--g-tile)',
+          border: `2px dashed ${drag ? 'var(--sl-over)' : 'var(--sl-btn-bd)'}`,
+          borderRadius: 12, cursor: busy ? 'wait' : 'pointer', color: 'var(--g-text-hi)',
         }}
       >
-        <div className="text-body-sm text-hi mb-1">
-          {busy ? 'Uploading and recalibrating…' : 'Drop CSV here or click to browse'}
-        </div>
-        <div className="text-caption text-mid">
-          Supports: {SUPPORTED_SOURCES.map(s => s.label).join(' · ')}
-        </div>
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".csv,.txt,text/csv"
-          onChange={(e) => handleFile(e.target.files?.[0])}
-          className="hidden"
-        />
-      </div>
+        <span style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>
+          {busy ? 'Uploading and recalibrating…' : 'Drop a CSV here, or choose a file'}
+        </span>
+        <span className="sl-d" style={{ display: 'block', fontSize: 13, marginTop: 4 }}>
+          Works with {SUPPORTED_SOURCES.map((s) => s.label).join(' and ')} exports
+        </span>
+      </button>
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".csv,.txt,text/csv"
+        aria-label="Demand history CSV file"
+        onChange={(e) => { handleFile(e.target.files?.[0]); e.target.value = ''; }}
+        className="hidden"
+      />
 
-      {/* Results */}
-      {error && (
-        <div style={{ marginTop: 12, padding: 12, background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--c-red)', borderRadius: 'var(--r-md)', fontSize: 12 }}>
-          {error}
-        </div>
-      )}
+      {error && <Note tone="short" style={{ marginTop: 12 }}>The upload did not go through. {error}</Note>}
+
       {result && !error && (
-        <div style={{ marginTop: 12, padding: 14, background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.2)', borderRadius: 'var(--r-md)', fontSize: 12, color: 'var(--g-text-hi)' }}>
-          <div className="text-emerald-400 font-semibold mb-1.5">
-            ✓ Uploaded
-            {result.sourceLabel && (
-              <span className="ml-2 font-normal text-mid text-caption">
-                detected as {result.sourceLabel}
-              </span>
-            )}
+        <div className="sl-in" style={{ marginTop: 12, padding: '14px 16px' }}>
+          <div className="sl-r" style={{ flexWrap: 'wrap', marginBottom: 10 }}>
+            <span className="sl-chip sl-chip-ok">Uploaded</span>
+            {result.sourceLabel && <span className="sl-d" style={{ fontSize: 13 }}>Recognised as {result.sourceLabel}</span>}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: 4, marginBottom: 8 }}>
-            <span className="text-mid">Days in this file</span><span>{result.rowsInFile.toLocaleString()}</span>
-            <span className="text-mid">Date range</span><span>{formatDate(result.earliest)} → {formatDate(result.latest)}</span>
-            <span className="text-mid">Total days on file</span><span>{result.rowsTotal.toLocaleString()}</span>
-            {result.totalEvents != null && (
-              <>
-                <span className="text-mid">Submissions</span>
-                <span>
-                  {result.totalEvents.toLocaleString()} total
-                  {result.proxyEvents != null && result.directEvents != null && (
-                    <span className="text-mid">
-                      {' '}— {result.directEvents.toLocaleString()} direct + {result.proxyEvents.toLocaleString()} via staff
-                    </span>
-                  )}
-                </span>
-              </>
-            )}
-          </div>
+          <Facts items={[
+            ['Days in this file', result.rowsInFile.toLocaleString('en-GB')],
+            ['Date range', `${fmtDate(result.earliest)} to ${fmtDate(result.latest)}`],
+            ['Total days on file', result.rowsTotal.toLocaleString('en-GB')],
+            ['Submissions', result.totalEvents != null
+              ? `${result.totalEvents.toLocaleString('en-GB')} in total${result.proxyEvents != null && result.directEvents != null ? ` (${result.directEvents.toLocaleString('en-GB')} direct, ${result.proxyEvents.toLocaleString('en-GB')} entered by staff)` : ''}`
+              : null],
+          ]} />
           {result.calibration?.sufficient ? (
-            <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--g-border)' }}>
-              <div className="text-cyan-300 font-medium mb-1.5">Calibration applied</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: 4 }}>
-                <span className="text-mid">Baseline</span><span>{result.calibration.baseline} requests/day</span>
-                <span className="text-mid">Growth</span><span>{(result.calibration.growthPerDay * 365).toFixed(1)} requests/year</span>
-                <span className="text-mid">Day-of-week effects</span>
-                <span>Mon {fmt(result.calibration.dowEffects[0])} · Tue {fmt(result.calibration.dowEffects[1])} · Wed {fmt(result.calibration.dowEffects[2])} · Thu {fmt(result.calibration.dowEffects[3])} · Fri {fmt(result.calibration.dowEffects[4])}</span>
-                <span className="text-mid">Seasonal effects</span>
-                <span>{result.calibration.monthEffectsAvailable
-                  ? '✓ Fitted (≥9 months data)'
-                  : `Not yet (need ≥9 months — have ${(result.calibration.spanDays / 30).toFixed(0)} months)`}</span>
-              </div>
+            <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--sl-line)' }}>
+              <div className="sl-k" style={{ marginBottom: 8 }}>Calibration applied</div>
+              <Facts items={[
+                ['Baseline', `${result.calibration.baseline} requests a day`],
+                ['Growth', `${(result.calibration.growthPerDay * 365).toFixed(1)} requests a year`],
+                ['By weekday', ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((d, i) => `${d} ${fmt(result.calibration.dowEffects[i])}`).join(', ')],
+                ['Seasonal effects', result.calibration.monthEffectsAvailable
+                  ? 'Fitted (nine months of data or more)'
+                  : `Not yet: needs nine months of data, has ${(result.calibration.spanDays / 30).toFixed(0)}`],
+              ]} />
             </div>
           ) : (
-            <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--g-border)', color: 'var(--c-amber)' }}>
-              Not enough data to calibrate yet — keep uploading. ({result.calibration?.reason})
-            </div>
+            <Note tone="tight" style={{ marginTop: 12 }}>
+              Not enough data to calibrate yet. Keep uploading{result.calibration?.reason ? ` (${result.calibration.reason})` : ''}.
+            </Note>
           )}
           {result.parseErrors.length > 0 && (
-            <details className="mt-2 text-caption text-mid">
-              <summary className="cursor-pointer">{result.parseErrors.length} parse warning(s)</summary>
-              <ul style={{ marginTop: 6, paddingLeft: 18 }}>
+            <details className="sl-d" style={{ marginTop: 10, fontSize: 13 }}>
+              <summary className="cursor-pointer" style={{ minHeight: 32 }}>
+                {result.parseErrors.length} {result.parseErrors.length === 1 ? 'row' : 'rows'} could not be read
+              </summary>
+              <ul style={{ marginTop: 6, paddingLeft: 18, lineHeight: 1.5 }}>
                 {result.parseErrors.slice(0, 10).map((e, i) => <li key={i}>{e}</li>)}
-                {result.parseErrors.length > 10 && <li>… and {result.parseErrors.length - 10} more</li>}
+                {result.parseErrors.length > 10 && <li>and {result.parseErrors.length - 10} more</li>}
               </ul>
             </details>
           )}
 
-          {/* Predict-vs-actual comparison using the pre-upload model.
-              Skips itself silently on first-ever upload (no prior model
-              to compare against) — DemandComparisonPanel renders an
-              explanatory message in that case. */}
+          {/* How well the model as it stood before this upload predicted
+              the days in it. Says so itself on a first upload. */}
           <DemandComparisonPanel
             uploadedRows={result.uploadedRows}
             preUploadSettings={result.preUploadSettings}
@@ -288,16 +272,4 @@ export default function DemandUpload({ practiceId, demandSettings, history, onUp
       )}
     </div>
   );
-}
-
-function fmt(n) {
-  if (n == null) return '—';
-  return n > 0 ? `+${n}` : String(n);
-}
-
-function formatDate(iso) {
-  if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-  } catch { return iso; }
 }

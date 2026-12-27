@@ -1,4 +1,7 @@
 'use client';
+// Capacity planning, Clinicians: routine slots per clinician over the next
+// 28 days. Everyone ranked by what they have free; pick one person for
+// their next free slots, their weeks, and how they sit against the practice.
 import { useState, useMemo } from 'react';
 import { Sq, Stat, Chip, DateBlock } from '@/components/ui/slate';
 import { getHuddleCapacity, getSiteColour, getCliniciansForDate } from '@/lib/huddle';
@@ -42,7 +45,7 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
             if (maxLoc) locMap[name] = maxLoc;
           }
         });
-      } catch (e) {}
+      } catch { /* no location data for the day: slots are listed without a site */ }
 
       ['am', 'pm'].forEach(session => {
         (cap[session]?.byClinician || []).forEach(c => {
@@ -68,7 +71,7 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
                   });
                 });
               });
-            } catch (e) {}
+            } catch { /* slot type unknown: listed as Routine */ }
             const topSlotType = slotTypes[0] || 'Routine';
 
             if (entry.nextSlots.length < 6) {
@@ -131,21 +134,21 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
     if (!cd || !selected) return null;
     const parts = [];
     const diff = comparison.avg > 0 ? Math.round(((cd.total - comparison.avg) / comparison.avg) * 100) : 0;
-    if (diff > 5) parts.push({ text: `+${diff}% above average`, colour: 'var(--c-green-2)' });
-    else if (diff < -5) parts.push({ text: `${diff}% below average`, colour: 'var(--c-red-2)' });
+    if (diff > 5) parts.push({ text: `${diff}% above average`, colour: 'var(--sl-ok-fg)' });
+    else if (diff < -5) parts.push({ text: `${Math.abs(diff)}% below average`, colour: 'var(--sl-short-fg)' });
     else parts.push({ text: 'Near average', colour: 'var(--g-text-mid)' });
 
-    parts.push({ text: `Booking rate ${bookingRate}%`, colour: bookingRate > 85 ? 'var(--c-red-2)' : bookingRate > 70 ? 'var(--c-amber-2)' : 'var(--c-green-2)' });
+    parts.push({ text: `Booking rate ${bookingRate}%`, colour: bookingRate > 85 ? 'var(--sl-short-fg)' : bookingRate > 70 ? 'var(--sl-tight-fg)' : 'var(--sl-ok-fg)' });
 
     const minWeek = cd.weeks.indexOf(Math.min(...cd.weeks));
-    if (cd.weeks[minWeek] < cd.total / 6) parts.push({ text: `Week ${minWeek + 1} has fewest slots`, colour: 'var(--c-amber-2)' });
+    if (cd.weeks[minWeek] < cd.total / 6) parts.push({ text: `Week ${minWeek + 1} has fewest slots`, colour: 'var(--sl-tight-fg)' });
 
     if (nextAll.length > 0) {
       const first = nextAll[0];
       const isToday = first.date.toDateString() === new Date().toDateString();
       const isTomorrow = (() => { const t = new Date(); t.setDate(t.getDate() + 1); return first.date.toDateString() === t.toDateString(); })();
       const when = isToday ? 'today' : isTomorrow ? 'tomorrow' : first.date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
-      parts.push({ text: `Next slot: ${when}`, colour: first.type === 'available' ? 'var(--c-green-2)' : 'var(--c-amber-2)' });
+      parts.push({ text: `Next slot: ${when}`, colour: first.type === 'available' ? 'var(--sl-ok-fg)' : 'var(--sl-tight-fg)' });
     }
     return parts;
   }, [cd, selected, comparison, bookingRate, nextAll]);
@@ -153,7 +156,6 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
   if (!huddleData) return null;
 
   const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th'}`;
-  const tone = { 'var(--c-green-2)': 'var(--sl-ok-fg)', 'var(--c-amber-2)': 'var(--sl-tight-fg)', 'var(--c-red-2)': 'var(--sl-short-fg)' };
   const rateFg = bookingRate > 85 ? 'var(--sl-short-fg)' : bookingRate > 70 ? 'var(--sl-tight-fg)' : 'var(--sl-over-fg)';
   const siteOf = (c) => (c?.site ? siteCol(c.site) : null);
   const avgW = comparison.max > 0 ? (comparison.avg / comparison.max) * 100 : 0;
@@ -169,8 +171,8 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
         const barW = comparison.max > 0 ? (e.total / comparison.max) * 100 : 0;
         const person = clinicians.find((c) => c.id === e.id);
         return (
-          <button key={e.id} type="button" onClick={() => selectClinician(person)} aria-pressed={isSel}
-            className="sl-row w-full text-left" style={{ padding: '7px 8px', borderRadius: 8, background: isSel ? 'var(--accent-soft)' : 'transparent', cursor: 'pointer', color: 'var(--g-text-hi)', font: 'inherit', borderLeft: 0, borderRight: 0, borderTop: 0 }}>
+          <button key={e.id} type="button" onClick={() => selectClinician(person)} aria-pressed={isSel} aria-label={`${e.name}: ${e.total} available, ${above ? 'at or above' : 'below'} the practice average. Open.`}
+            className="sl-row w-full text-left" style={{ padding: '7px 8px', minHeight: 44, borderRadius: 8, background: isSel ? 'var(--accent-soft)' : 'transparent', cursor: 'pointer', color: 'var(--g-text-hi)', font: 'inherit', borderLeft: 0, borderRight: 0, borderTop: 0 }}>
             <span className="sl-d" style={{ width: 20, flex: 'none', fontSize: 12, textAlign: 'right' }}>{i + 1}</span>
             <Sq colour={siteOf(person)} size={30}>{e.initials}</Sq>
             <span className="truncate" style={{ flex: '0 1 170px', minWidth: 0 }}>{e.name}</span>
@@ -195,9 +197,9 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
       {/* Search */}
       <div className="relative" style={{ zIndex: 20, maxWidth: 420, marginBottom: 14 }}>
         <input
-          type="text" value={search} aria-label="Search clinician"
+          type="search" value={search} aria-label="Search for a clinician"
           onChange={e => { setSearch(e.target.value); setSelectedId(null); }}
-          placeholder="Search clinician..."
+          placeholder="Search for a clinician"
           style={{ width: '100%', minHeight: 44, padding: '0 14px', borderRadius: 10, fontSize: 14, background: 'var(--g-field)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-hi)' }}
         />
         {showList && (
@@ -235,7 +237,7 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
       )}
 
       {selected && !cd && (
-        <div className="sl-in sl-sb" style={{ padding: '12px 14px' }}>
+        <div className="sl-in sl-sb" style={{ padding: '12px 14px', flexWrap: 'wrap' }}>
           <span><strong style={{ color: 'var(--g-text-max)' }}>{selected.title ? `${selected.title} ${selected.name}` : selected.name}</strong> <span className="sl-d">has no routine slots on the export in the next 28 days.</span></span>
           <button type="button" onClick={clearSelection} className="sl-btn sl-btn-sm">Back to everyone</button>
         </div>
@@ -243,19 +245,19 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
 
       {selected && cd && (
         <div className="flex flex-col" style={{ gap: 14 }}>
-          <div className="sl-r" style={{ gap: 12 }}>
+          <div className="sl-r" style={{ gap: 12, flexWrap: 'wrap' }}>
             <Sq colour={siteOf(selected)} size={44}>{selected.initials}</Sq>
-            <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ flex: '1 1 180px', minWidth: 0 }}>
               <div className="sl-h" style={{ fontSize: 20, fontWeight: 500, color: 'var(--g-text-max)', lineHeight: 1.2 }}>{selected.title ? `${selected.title} ${selected.name}` : selected.name}</div>
-              <div className="sl-d" style={{ fontSize: 13 }}>{selected.role}{selected.sessions ? ` · ${selected.sessions} sessions/week` : ''}</div>
+              <div className="sl-d" style={{ fontSize: 13 }}>{selected.role}{selected.sessions ? ` · ${selected.sessions} ${selected.sessions === 1 ? 'session' : 'sessions'} a week` : ''}</div>
             </div>
-            <button type="button" onClick={clearSelection} className="sl-btn sl-btn-sm">Back to everyone</button>
+            <button type="button" onClick={clearSelection} className="sl-btn">Back to everyone</button>
           </div>
 
           {insight && (
             <div className="flex flex-wrap" style={{ gap: 6 }}>
               {insight.map((p, i) => (
-                <span key={i} className="sl-chip sl-chip-mute" style={{ color: tone[p.colour] || undefined }}>{p.text}</span>
+                <span key={i} className="sl-chip sl-chip-mute" style={{ color: p.colour }}>{p.text}</span>
               ))}
             </div>
           )}
@@ -273,7 +275,7 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
           <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 14 }}>
             <section>
               <h3 className="sl-k" style={{ marginBottom: 6 }}>Next available routine slots</h3>
-              {nextAll.length === 0 && <p className="sl-d" style={{ margin: 0, padding: '10px 0' }}>No available slots in the next 28 days</p>}
+              {nextAll.length === 0 && <p className="sl-d" style={{ margin: 0, padding: '10px 0' }}>No free or embargoed routine slots in the next 28 days.</p>}
               {nextAll.map((slot, i) => (
                 <div key={i} className="sl-row" style={{ padding: '9px 0' }}>
                   <DateBlock day={slot.date.getDate()} month={slot.date.toLocaleDateString('en-GB', { month: 'short' })} size={44} />

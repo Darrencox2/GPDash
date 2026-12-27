@@ -1,33 +1,58 @@
 'use client';
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { autoAllocateRooms, getRoomTypes, GRID_SIZES, RECURRENCE_LABELS, DAY_LABELS, describeRecurrence } from '@/lib/roomAllocation';
+import { autoAllocateRooms, getRoomTypes, GRID_SIZES, RECURRENCE_LABELS, DAY_LABELS, describeRecurrence, matchesRecurrence } from '@/lib/roomAllocation';
 import { matchesStaffMember, toLocalIso, toHuddleDateStr } from '@/lib/data';
 import { getCliniciansForSession } from '@/lib/huddle';
 import { predictDemand } from '@/lib/demandPredictor';
 import { canEditPracticeData } from '@/lib/permissions';
-import { onKeyActivate } from '@/lib/a11y';
-import { ClosedDayInline } from '@/components/ui/ClosedDay';
-import { PageTop } from '@/components/ui/slate';
+import { confirmDialog } from '@/components/ui';
+import { ClosedDayIcon } from '@/components/ui/ClosedDay';
+import { PageTop, Panel, Seg, Sq, Chip } from '@/components/ui/slate';
+import { FIELD, LABEL, Modal, TypeDots, TypeToggle, layoutRooms, shortDate, plural, siteInk, ROOM_CSS } from './parts';
+
+const EMPTY = { assignments: {}, conflicts: [], flags: [] };
+const GROUPS = [
+  { id: 'gp', label: 'GPs' },
+  { id: 'nursing', label: 'Nursing' },
+  { id: 'allied', label: 'Allied health' },
+  { id: 'other', label: 'Other' },
+  { id: 'booking', label: 'Bookings' },
+];
+const SOURCE_LABEL = { recurring: 'Recurring', adhoc: 'One-off' };
+const noon = (d) => { const x = new Date(d); x.setHours(12, 0, 0, 0); return x; };
+// The allocator writes its reasons with a long dash; the page shows a colon.
+const tidy = (s) => String(s || '').replace(/\s+—\s+/g, ': ');
+
+// Print: white paper, dark ink, no shadows, whatever the theme on screen.
+const PRINT_CSS = `
+.rm-print-only { display: none; }
+@media print {
+  :root { --app-bg: #fff; }
+  html, body, main, #main-content { background: #fff !important; }
+  [role="status"], footer { display: none !important; }
+  .rm-root { --g-panel: #fff; --g-tile: #fff; --g-field: #fff; --g-text-max: #000; --g-text-hi: #111; --g-text-soft: #222; --g-text-mid: #444;
+    --sl-line: #d4d4d4; --sl-edge: #bbb; --sl-btn-bd: #999; --sl-shadow: none; --sl-mute-soft: #eee;
+    --sl-ok-fg: #065f46; --sl-short-fg: #991b1b; --sl-tight-fg: #7c4a03; --sl-over-fg: #1e40af;
+    --sl-ok-soft: #e6f4ee; --sl-short-soft: #fbe9e9; --sl-tight-soft: #fbf1dc; --sl-over-soft: #e6eefb;
+    color: #111; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .rm-root .sl-panel { box-shadow: none; break-inside: avoid; }
+  .rm-print-only { display: block; }
+  .rm-plan { min-width: 0 !important; }
+  .rm-scroll { overflow: visible !important; }
+}
+.rm-tile { container-type: inline-size; }
+@container (max-width: 112px) { .rm-tile .sl-sq { display: none; } }
+`;
 
 export default function RoomDashboard({ data, saveData, huddleData, toast, setActiveSection }) {
   const canEdit = canEditPracticeData(data);
   const ra = useMemo(() => data?.roomAllocation || {}, [data?.roomAllocation]);
-  const sites = ra.sites || [];
+  const sites = useMemo(() => ra.sites || [], [ra.sites]);
   const [selectedSiteId, setSelectedSiteId] = useState(sites[0]?.id || null);
   const [session, setSession] = useState('am');
   const [editMode, setEditMode] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
-  const [viewingDate, setViewingDate] = useState(() => { const d = new Date(); d.setHours(12,0,0,0); return d; });
-  const gridRef = useRef(null);
-  const [gridWidth, setGridWidth] = useState(600);
-
-  useEffect(() => {
-    const el = gridRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(entries => { if (entries[0]) setGridWidth(entries[0].contentRect.width); });
-    ro.observe(el); setGridWidth(el.offsetWidth);
-    return () => ro.disconnect();
-  }, [selectedSiteId]);
+  const [viewingDate, setViewingDate] = useState(() => noon(new Date()));
 
   // Drag state
   const [dragPerson, setDragPerson] = useState(null);
@@ -36,14 +61,18 @@ export default function RoomDashboard({ data, saveData, huddleData, toast, setAc
   const [isDragging, setIsDragging] = useState(false);
   const roomRefs = useRef({});
 
-  const selectedSite = sites.find(s => s.id === selectedSiteId);
+  // A site that has been deleted elsewhere falls back to the first one.
+  const selectedSite = sites.find(s => s.id === selectedSiteId) || sites[0] || null;
+  const siteId = selectedSite?.id || null;
   const dateStr = toLocalIso(viewingDate);
   const pred = predictDemand(viewingDate, null);
   const isBH = pred?.isBankHoliday || false;
   const isToday = dateStr === toLocalIso(new Date());
+  const sessionWord = session === 'am' ? 'morning' : 'afternoon';
+  const sessionTag = session.toUpperCase();
 
   const navigateDay = (dir) => {
-    const d = new Date(viewingDate); d.setDate(d.getDate() + dir); d.setHours(12,0,0,0);
+    const d = noon(viewingDate); d.setDate(d.getDate() + dir);
     while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + dir);
     setViewingDate(d);
   };
@@ -51,8 +80,10 @@ export default function RoomDashboard({ data, saveData, huddleData, toast, setAc
   const csvDateStr = useMemo(() => toHuddleDateStr(new Date(dateStr + 'T12:00:00')), [dateStr]);
 
   const allClinicians = useMemo(() => Array.isArray(data?.clinicians) ? data.clinicians : Object.values(data?.clinicians || {}), [data?.clinicians]);
+  const clinById = useMemo(() => new Map(allClinicians.map(c => [c.id, c])), [allClinicians]);
 
-  // Debug info
+  // The allocation check: every name in the export for this date, who it
+  // matched, where they are, and whether they count for this site and session.
   const debugInfo = useMemo(() => {
     if (!huddleData || !showDebug) return [];
     const info = [];
@@ -75,79 +106,100 @@ export default function RoomDashboard({ data, saveData, huddleData, toast, setAc
       });
       if (amTotal > 0 || pmTotal > 0) {
         const locData = huddleData.locationData?.[csvDateStr]?.[idx];
-        const locations = locData ? Object.entries(locData).sort((a,b) => b[1]-a[1]).map(([l,c]) => `${l}(${c})`) : [];
-        const location = locData ? Object.entries(locData).sort((a,b) => b[1]-a[1])[0]?.[0] : null;
-        info.push({ csvName, matchedTo: clin?.name || '⚠ UNMATCHED', isAdmin: clin ? (clin.status === 'administrative' || clin.group === 'admin') : false, location, locations: locations.join(', '), amTotal, pmTotal, amSlots, pmSlots });
+        const sorted = locData ? Object.entries(locData).sort((a,b) => b[1]-a[1]) : [];
+        info.push({ csvName, matchedTo: clin?.name || null, isAdmin: clin ? (clin.status === 'administrative' || clin.group === 'admin') : false, location: sorted[0]?.[0] || null, locations: sorted.map(([l,c]) => `${l} (${c})`).join(', '), amTotal, pmTotal, amSlots, pmSlots });
       }
     });
     return info;
   }, [huddleData, csvDateStr, allClinicians, showDebug]);
 
-  // Session-filtered clinicians at this site (strict location matching)
-  const cliniciansAtSite = useMemo(() => {
-    if (!huddleData || !selectedSite) return [];
-    const csvClinicians = getCliniciansForSession(huddleData, csvDateStr, session);
-    if (csvClinicians.length === 0) return [];
-    const locData = huddleData.locationData?.[csvDateStr] || {};
+  // Who is in this session, site by site (strict location matching), and
+  // which nurses have a slot type that needs a procedure room.
+  const peopleBySite = useMemo(() => {
+    const out = {};
+    const csvClinicians = huddleData ? getCliniciansForSession(huddleData, csvDateStr, session) : [];
+    const locData = huddleData?.locationData?.[csvDateStr] || {};
     const hasAnyLocationData = Object.keys(locData).length > 0;
-    const matched = [];
-    csvClinicians.forEach(csvName => {
-      const clin = allClinicians.find(c => matchesStaffMember(csvName, c));
-      if (!clin || clin.status === 'administrative' || clin.group === 'admin') return;
-      const clinIdx = huddleData.clinicians.indexOf(csvName);
-      const clinLocations = locData[clinIdx];
-      if (clinLocations) {
-        if (Object.keys(clinLocations).includes(selectedSite.name)) matched.push({ id: clin.id, csvName });
-      } else if (!hasAnyLocationData) {
-        matched.push({ id: clin.id, csvName });
-      }
-    });
-    return matched;
-  }, [huddleData, csvDateStr, session, selectedSite, allClinicians]);
-
-  // Detect which nurses need procedure rooms this session
-  const procedureFlags = useMemo(() => {
     const procSlots = ra.procedureSlotTypes || [];
-    if (procSlots.length === 0 || !huddleData) return {};
-    const flags = {}; // { clinicianId: [matchingSlotType, ...] }
-    cliniciansAtSite.forEach(c => {
-      const clin = allClinicians.find(cl => cl.id === c.id);
-      if (!clin || clin.group !== 'nursing') return;
-      const clinIdx = huddleData.clinicians.indexOf(c.csvName);
-      if (clinIdx < 0) return;
-      const matchedSlots = [];
-      [huddleData.dateData, huddleData.bookedData, huddleData.embargoedData].forEach(store => {
-        const sessData = store?.[csvDateStr]?.[session]?.[clinIdx];
-        if (!sessData) return;
-        Object.keys(sessData).forEach(st => { if (procSlots.some(ps => st.toLowerCase().includes(ps.toLowerCase())) && !matchedSlots.includes(st)) matchedSlots.push(st); });
+    sites.forEach(site => {
+      const people = [];
+      csvClinicians.forEach(csvName => {
+        const clin = allClinicians.find(c => matchesStaffMember(csvName, c));
+        if (!clin || clin.status === 'administrative' || clin.group === 'admin') return;
+        const clinIdx = huddleData.clinicians.indexOf(csvName);
+        const clinLocations = locData[clinIdx];
+        if (clinLocations) {
+          if (Object.keys(clinLocations).includes(site.name)) people.push({ id: clin.id, csvName });
+        } else if (!hasAnyLocationData) {
+          people.push({ id: clin.id, csvName });
+        }
       });
-      if (matchedSlots.length > 0) flags[c.id] = matchedSlots;
+      const flags = {}; // { clinicianId: [matchingSlotType, ...] }
+      if (procSlots.length > 0) people.forEach(c => {
+        const clin = clinById.get(c.id);
+        if (!clin || clin.group !== 'nursing') return;
+        const clinIdx = huddleData.clinicians.indexOf(c.csvName);
+        if (clinIdx < 0) return;
+        const matchedSlots = [];
+        [huddleData.dateData, huddleData.bookedData, huddleData.embargoedData].forEach(store => {
+          const sessData = store?.[csvDateStr]?.[session]?.[clinIdx];
+          if (!sessData) return;
+          Object.keys(sessData).forEach(st => { if (procSlots.some(ps => st.toLowerCase().includes(ps.toLowerCase())) && !matchedSlots.includes(st)) matchedSlots.push(st); });
+        });
+        if (matchedSlots.length > 0) flags[c.id] = matchedSlots;
+      });
+      out[site.id] = { people, flags };
     });
-    return flags;
-  }, [cliniciansAtSite, ra.procedureSlotTypes, huddleData, csvDateStr, session, allClinicians]);
+    return out;
+  }, [huddleData, csvDateStr, session, sites, allClinicians, clinById, ra.procedureSlotTypes]);
 
-  // Allocation — always recompute for today, use history only for past dates
-  const historyKey = `${dateStr}-${session}-${selectedSiteId}`;
+  const recurringBookings = useMemo(() => ra.recurringBookings || [], [ra.recurringBookings]);
+  const adHocBookings = useMemo(() => ra.adHocBookings || [], [ra.adHocBookings]);
+
+  // Every site's allocation for this date and session. Today is always
+  // worked out fresh; a past or future date uses what was saved for it.
+  const bySite = useMemo(() => {
+    const out = {};
+    sites.forEach(site => {
+      const { people, flags } = peopleBySite[site.id] || { people: [], flags: {} };
+      let allocation = EMPTY;
+      if (!isBH) {
+        const saved = !isToday ? ra.allocationHistory?.[`${dateStr}-${session}-${site.id}`] : null;
+        allocation = saved || autoAllocateRooms(site, session, people, recurringBookings, adHocBookings, dateStr, allClinicians, ra.clinicianPriority || [], ra.dailyOverrides || {}, flags);
+      }
+      const bookings = isBH ? [] : [
+        ...recurringBookings.filter(b => b.siteId === site.id && b.session === session && matchesRecurrence(b.recurrence, dateStr)).map(b => ({ id: `rec_${b.id}`, name: b.name, initials: (b.name || '').slice(0, 2).toUpperCase(), source: 'recurring', preferredRoom: b.preferredRoom })),
+        ...adHocBookings.filter(b => b.siteId === site.id && b.session === session && b.date === dateStr && !b.removed).map(b => ({ id: `adhoc_${b.id}`, name: b.name, initials: (b.name || '').slice(0, 2).toUpperCase(), source: 'adhoc', preferredRoom: b.preferredRoom })),
+      ];
+      const clinicalRooms = (site.rooms || []).filter(r => r.isClinical !== false);
+      const roomOf = {};
+      clinicalRooms.forEach(r => { const a = allocation.assignments?.[r.id]; if (a?.id) roomOf[a.id] = r; });
+      const noRoom = [
+        ...people.filter(p => !roomOf[p.id]).map(p => clinById.get(p.id)?.name).filter(Boolean),
+        ...bookings.filter(b => !roomOf[b.id]).map(b => b.name),
+      ];
+      out[site.id] = { people, flags, allocation, bookings, roomOf, noRoom, total: clinicalRooms.length, used: Object.keys(roomOf).length, present: people.length + bookings.length };
+    });
+    return out;
+  }, [sites, peopleBySite, isBH, isToday, ra.allocationHistory, ra.clinicianPriority, ra.dailyOverrides, dateStr, session, recurringBookings, adHocBookings, allClinicians, clinById]);
+
+  const here = (siteId && bySite[siteId]) || { people: [], flags: {}, allocation: EMPTY, bookings: [], roomOf: {}, noRoom: [], total: 0, used: 0, present: 0 };
+  const cliniciansAtSite = here.people;
+  const procedureFlags = here.flags;
+  const allocation = here.allocation;
+  const assignments = allocation.assignments || {};
+  const conflicts = allocation.conflicts || [];
+  const flagNotes = allocation.flags || [];
+
+  const historyKey = `${dateStr}-${session}-${siteId}`;
   const overrideKey = `${dateStr}-${session}`;
-  const siteOverrides = ra.dailyOverrides?.[selectedSiteId]?.[overrideKey];
-
-  const allocation = useMemo(() => {
-    if (!selectedSite || isBH) return { assignments: {}, conflicts: [], flags: [] };
-    // For today: always fresh compute (unless manual overrides exist)
-    // For past dates: use saved history if available
-    if (!isToday) {
-      const saved = ra.allocationHistory?.[historyKey];
-      if (saved) return saved;
-    }
-    return autoAllocateRooms(selectedSite, session, cliniciansAtSite, ra.recurringBookings || [], ra.adHocBookings || [], dateStr, allClinicians, ra.clinicianPriority || [], ra.dailyOverrides || {}, procedureFlags);
-  }, [selectedSite, session, cliniciansAtSite, ra, dateStr, isBH, allClinicians, isToday, historyKey, procedureFlags]);
 
   // Auto-save today's allocation
   useEffect(() => {
-    if (!isToday || !selectedSite || isBH) return;
-    if (Object.keys(allocation.assignments).length === 0 && allocation.conflicts.length === 0) return;
+    if (!canEdit || !isToday || !selectedSite || isBH) return;
+    if (Object.keys(assignments).length === 0 && conflicts.length === 0) return;
     const existing = ra.allocationHistory?.[historyKey];
-    if (existing && JSON.stringify(existing.assignments) === JSON.stringify(allocation.assignments)) return;
+    if (existing && JSON.stringify(existing.assignments) === JSON.stringify(assignments)) return;
     saveData({ ...data, roomAllocation: { ...ra, allocationHistory: { ...(ra.allocationHistory || {}), [historyKey]: allocation } } }, false);
     // Same shape as the huddle autosave: this effect writes through saveData,
     // so listing data / ra / saveData would loop. The guard above already
@@ -159,7 +211,8 @@ export default function RoomDashboard({ data, saveData, huddleData, toast, setAc
   const roomTypes = getRoomTypes(ra);
   const grid = selectedSite ? GRID_SIZES[selectedSite.gridSize] || GRID_SIZES.small : GRID_SIZES.small;
 
-  const cropBounds = useMemo(() => {
+  // The plan is cropped to the rooms plus one square of margin.
+  const crop = useMemo(() => {
     if (!selectedSite || !selectedSite.rooms?.length) return { x: 0, y: 0, w: grid.cols, h: grid.rows };
     const rooms = selectedSite.rooms;
     const minX = Math.max(0, Math.min(...rooms.map(r => r.x)) - 1);
@@ -168,18 +221,12 @@ export default function RoomDashboard({ data, saveData, huddleData, toast, setAc
     const maxY = Math.min(grid.rows - 1, Math.max(...rooms.map(r => r.y + (r.h || 1) - 1)) + 1);
     return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
   }, [selectedSite, grid]);
-
-  const cellSize = Math.max(36, Math.min(100, Math.floor((gridWidth - 4) / cropBounds.w)));
-
-  const assignedIds = useMemo(() => {
-    const s = new Set();
-    Object.values(allocation.assignments).forEach(a => { if (a?.id) s.add(a.id); });
-    return s;
-  }, [allocation]);
+  const placed = useMemo(() => layoutRooms(selectedSite?.rooms || [], grid.cols), [selectedSite, grid.cols]);
 
   // ── Pointer-based drag ──────────────────────────────────────
   const startDrag = useCallback((person, e) => {
     if (!canEdit) return;  // read-only for non-admin users
+    if (e.button > 0) return;
     if (!editMode) setEditMode(true);
     e.preventDefault();
     setDragPerson(person);
@@ -201,19 +248,23 @@ export default function RoomDashboard({ data, saveData, huddleData, toast, setAc
       });
       setHoveredRoom(found);
     };
+    const end = () => { setIsDragging(false); setDragPerson(null); setHoveredRoom(null); };
     const onUp = () => {
       if (hoveredRoom === '__unallocate__') {
         doUnallocate();
       } else if (hoveredRoom && dragPerson) {
         doPlace(hoveredRoom);
       }
-      setIsDragging(false);
-      setDragPerson(null);
-      setHoveredRoom(null);
+      end();
     };
+    const onKey = (e) => { if (e.key === 'Escape') end(); };
     document.addEventListener('pointermove', onMove);
     document.addEventListener('pointerup', onUp);
-    return () => { document.removeEventListener('pointermove', onMove); document.removeEventListener('pointerup', onUp); };
+    // A touch the browser turns into a scroll never sends pointerup; without
+    // this the drag would stay stuck to the finger's last position.
+    document.addEventListener('pointercancel', end);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointermove', onMove); document.removeEventListener('pointerup', onUp); document.removeEventListener('pointercancel', end); document.removeEventListener('keydown', onKey); };
     // doPlace and doUnallocate are declared below this effect and rebuilt on
     // every render. Depending on them would tear down and re-register the
     // pointer listeners mid-drag, which drops the drag.
@@ -223,386 +274,498 @@ export default function RoomDashboard({ data, saveData, huddleData, toast, setAc
   // Compute natural allocation (without overrides) for override comparison
   const naturalAllocation = useMemo(() => {
     if (!selectedSite || isBH) return { assignments: {} };
-    return autoAllocateRooms(selectedSite, session, cliniciansAtSite, ra.recurringBookings || [], ra.adHocBookings || [], dateStr, allClinicians, ra.clinicianPriority || [], {}, procedureFlags);
-  }, [selectedSite, session, cliniciansAtSite, ra.recurringBookings, ra.adHocBookings, dateStr, allClinicians, ra.clinicianPriority, isBH, procedureFlags]);
+    return autoAllocateRooms(selectedSite, session, cliniciansAtSite, recurringBookings, adHocBookings, dateStr, allClinicians, ra.clinicianPriority || [], {}, procedureFlags);
+  }, [selectedSite, session, cliniciansAtSite, recurringBookings, adHocBookings, dateStr, allClinicians, ra.clinicianPriority, isBH, procedureFlags]);
 
   const doPlace = (roomId) => {
     if (!dragPerson || !selectedSite) return;
-    const cur = { ...(allocation.assignments) };
+    const cur = { ...assignments };
     Object.keys(cur).forEach(rId => { if (cur[rId]?.id === dragPerson.id) delete cur[rId]; });
     // Check if this is where auto-allocation would have put them
-    const naturalRoom = Object.entries(naturalAllocation.assignments).find(([_, a]) => a?.id === dragPerson.id)?.[0];
+    const naturalRoom = Object.entries(naturalAllocation.assignments).find(([, a]) => a?.id === dragPerson.id)?.[0];
     const isBackToNatural = naturalRoom === roomId;
     cur[roomId] = { ...dragPerson, isOverride: !isBackToNatural };
     const newOverrides = { ...ra.dailyOverrides, [selectedSite.id]: { ...(ra.dailyOverrides?.[selectedSite.id] || {}), [overrideKey]: cur } };
     const newHistory = { ...(ra.allocationHistory || {}), [historyKey]: { ...allocation, assignments: cur } };
     saveData({ ...data, roomAllocation: { ...ra, dailyOverrides: newOverrides, allocationHistory: newHistory } });
-    toast('Room assigned', 'success');
+    const roomName = selectedSite.rooms?.find(r => r.id === roomId)?.name;
+    toast(roomName ? `${dragPerson.name} moved to ${roomName}` : 'Room assigned', 'success');
   };
 
   const doUnallocate = () => {
     if (!dragPerson || !selectedSite) return;
-    const cur = { ...(allocation.assignments) };
+    const cur = { ...assignments };
     Object.keys(cur).forEach(rId => { if (cur[rId]?.id === dragPerson.id) delete cur[rId]; });
     const newOverrides = { ...ra.dailyOverrides, [selectedSite.id]: { ...(ra.dailyOverrides?.[selectedSite.id] || {}), [overrideKey]: cur } };
     const newHistory = { ...(ra.allocationHistory || {}), [historyKey]: { ...allocation, assignments: cur } };
     saveData({ ...data, roomAllocation: { ...ra, dailyOverrides: newOverrides, allocationHistory: newHistory } });
-    toast('Clinician unallocated', 'success');
+    toast(`${dragPerson.name} taken out of their room`, 'success');
   };
 
+  const dateLabel = shortDate(viewingDate, true);
+
   // Reset overrides — all sites for this date+session
-  const resetAll = () => {
+  const resetAll = async () => {
+    const ok = await confirmDialog({ title: 'Reset the rooms?', message: `Everyone goes back to the room the automatic allocation gives them. The moves made by hand for ${dateLabel}, ${sessionTag}, at every site will be lost.`, confirmLabel: 'Reset all', danger: true });
+    if (!ok) return;
     const newOverrides = { ...ra.dailyOverrides };
     const newHistory = { ...(ra.allocationHistory || {}) };
     sites.forEach(s => {
-      const key = `${dateStr}-${session}`;
-      if (newOverrides[s.id]) { delete newOverrides[s.id][key]; }
+      if (newOverrides[s.id]) { const copy = { ...newOverrides[s.id] }; delete copy[overrideKey]; newOverrides[s.id] = copy; }
       delete newHistory[`${dateStr}-${session}-${s.id}`];
     });
     saveData({ ...data, roomAllocation: { ...ra, dailyOverrides: newOverrides, allocationHistory: newHistory } });
-    toast('All overrides reset', 'success');
+    toast('Rooms reset to the automatic allocation', 'success');
   };
 
   // Bookings management
   const [editBooking, setEditBooking] = useState(null);
-  const [showBookings, setShowBookings] = useState(false);
-  const recurringBookings = ra.recurringBookings || [];
-  const adHocBookings = ra.adHocBookings || [];
   const save = (newRA) => saveData({ ...data, roomAllocation: newRA });
   const saveBooking = (b) => {
     if (b.type === 'recurring') { const list = recurringBookings.find(x => x.id === b.id) ? recurringBookings.map(x => x.id === b.id ? b : x) : [...recurringBookings, { ...b, id: 'rec_' + Date.now() }]; save({ ...ra, recurringBookings: list }); }
     else { const list = adHocBookings.find(x => x.id === b.id) ? adHocBookings.map(x => x.id === b.id ? b : x) : [...adHocBookings, { ...b, id: 'adhoc_' + Date.now() }]; save({ ...ra, adHocBookings: list }); }
     setEditBooking(null); toast('Booking saved', 'success');
   };
-  const deleteBooking = (id, type) => { save(type === 'recurring' ? { ...ra, recurringBookings: recurringBookings.filter(b => b.id !== id) } : { ...ra, adHocBookings: adHocBookings.filter(b => b.id !== id) }); toast('Deleted', 'success'); };
+  const deleteBooking = async (b, type) => {
+    const when = type === 'recurring' ? describeRecurrence(b.recurrence) : shortDate(b.date, true);
+    if (!(await confirmDialog({ title: `Remove ${b.name}?`, message: `This ${type === 'recurring' ? 'recurring' : 'one-off'} booking (${when}, ${String(b.session).toUpperCase()}) will no longer be given a room.`, confirmLabel: 'Remove', danger: true }))) return;
+    save(type === 'recurring' ? { ...ra, recurringBookings: recurringBookings.filter(x => x.id !== b.id) } : { ...ra, adHocBookings: adHocBookings.filter(x => x.id !== b.id) });
+    toast('Booking removed', 'success');
+  };
 
-  const hasAnyOverrides = sites.some(s => ra.dailyOverrides?.[s.id]?.[`${dateStr}-${session}`]);
+  const hasAnyOverrides = sites.some(s => ra.dailyOverrides?.[s.id]?.[overrideKey]);
 
   if (sites.length === 0) return (
-    <div><PageTop headline="Capacity planning" sub="Rooms" />
-    <div className="sl-panel p-12 text-center"><div className="text-2xl mb-2">🏥</div><h3 className="text-sm font-semibold text-slate-400 mb-1">Room allocation not configured</h3><p className="text-xs text-slate-400">{setActiveSection ? 'Sites and rooms have not been set up yet.' : 'Set up sites and rooms in Settings → Room Allocation'}</p>{setActiveSection && canEditPracticeData(data) && <button type="button" onClick={() => setActiveSection('room-settings')} className="mt-3 px-3 py-1.5 rounded-lg text-xs font-medium" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>Set up rooms</button>}</div>
+    <div>
+      <PageTop headline="Rooms. No sites or rooms set up yet." sub="Draw each site as a floor plan and the page gives everyone a room, session by session" />
+      <Panel>
+        <div style={{ padding: '44px 20px', textAlign: 'center' }}>
+          <h2 className="sl-title">Start by adding a site</h2>
+          <p className="sl-d" style={{ margin: '6px auto 0', maxWidth: '56ch', lineHeight: 1.5 }}>
+            {canEdit
+              ? 'Add a site, draw its rooms on the grid and say what each room is suitable for. The people in the appointment export are then placed automatically.'
+              : 'Nobody has set up the rooms for this practice yet. Someone who manages the practice can do it.'}
+          </p>
+          {setActiveSection && canEdit && <button type="button" onClick={() => setActiveSection('room-settings')} className="sl-btn sl-btn-primary" style={{ marginTop: 16 }}>Set up rooms</button>}
+        </div>
+      </Panel>
     </div>
   );
 
+  // ── The sentence the page opens with ────────────────────────
+  const declaredClosed = data?.closedDays?.[dateStr] || null;
+  const totals = sites.reduce((t, s) => { const x = bySite[s.id]; return { used: t.used + x.used, total: t.total + x.total, present: t.present + x.present, noRoom: [...t.noRoom, ...x.noRoom] }; }, { used: 0, total: 0, present: 0, noRoom: [] });
+  const closed = isBH || (!!declaredClosed && totals.present === 0);
+  const closedReason = isBH ? 'Bank holiday' : declaredClosed;
+  const when = isToday ? `this ${sessionWord}` : `on ${shortDate(viewingDate)}, ${sessionTag}`;
+  let headline;
+  if (closed) headline = { state: 'none', title: `Rooms. Closed ${isToday ? 'today' : `on ${shortDate(viewingDate)}`}.` };
+  else if (totals.present === 0) headline = { state: 'none', title: `Rooms. Nobody is booked in ${when}.` };
+  else if (totals.noRoom.length > 0) headline = { state: 'short', title: `Rooms. ${totals.noRoom.length === 1 ? '1 person has' : `${totals.noRoom.length} people have`} no room ${when}.` };
+  else headline = { state: 'ok', title: `Rooms. Everyone has a room ${when}.` };
+  const sub = closed ? closedReason
+    : totals.noRoom.length > 0 ? `Without a room: ${totals.noRoom.slice(0, 4).join(', ')}${totals.noRoom.length > 4 ? ` and ${totals.noRoom.length - 4} more` : ''}`
+    : [`${totals.used} of ${plural(totals.total, 'room', 'rooms')} in use`, ...(sites.length > 1 ? sites.map(s => `${s.name} ${bySite[s.id].used} of ${bySite[s.id].total}`) : [])].join(' · ');
+
+  // People listed beside the plan, grouped by role, then the bookings.
+  const listed = [
+    ...cliniciansAtSite.map(c => {
+      const clin = clinById.get(c.id);
+      if (!clin) return null;
+      const group = ['gp', 'nursing', 'allied'].includes(clin.group) ? clin.group : 'other';
+      return { id: c.id, name: clin.name, initials: clin.initials, detail: clin.role, group, drag: { id: c.id, name: clin.name, initials: clin.initials, source: 'csv' } };
+    }).filter(Boolean),
+    ...here.bookings.map(b => ({ id: b.id, name: b.name, initials: b.initials, detail: `${SOURCE_LABEL[b.source]} booking`, group: 'booking', drag: null })),
+  ];
+  const hasPreference = (a) => {
+    if (a.source === 'csv') return !!clinById.get(a.id)?.roomPreferences?.[siteId]?.preferred;
+    return !!here.bookings.find(b => b.id === a.id)?.preferredRoom;
+  };
+  const noData = !closed && listed.length === 0 && Object.keys(assignments).length === 0 && conflicts.length === 0;
+
   return (
-    <div>
-      <PageTop headline="Capacity planning" sub="Rooms: who is in which room, session by session" className="print:hidden" actions={<>
-        <button type="button" onClick={() => setShowDebug(!showDebug)} className="sl-btn" aria-pressed={showDebug}>{showDebug ? 'Debug on' : 'Debug'}</button>
+    <div className="rm-root">
+      <style>{ROOM_CSS + PRINT_CSS}</style>
+      <PageTop headline={headline} sub={sub} className="print:hidden" actions={<>
         <button type="button" onClick={() => window.print()} className="sl-btn">Print</button>
         {canEdit && hasAnyOverrides && <button type="button" onClick={resetAll} className="sl-btn">Reset all</button>}
-        {canEdit && <button type="button" onClick={() => { setEditMode(!editMode); setDragPerson(null); }} className={`sl-btn ${editMode ? '' : 'sl-btn-primary'}`}>{editMode ? 'Done' : 'Edit rooms'}</button>}
+        {canEdit && !closed && <button type="button" onClick={() => { setEditMode(!editMode); setDragPerson(null); }} aria-pressed={editMode} className={`sl-btn ${editMode ? '' : 'sl-btn-primary'}`}>{editMode ? 'Done' : 'Move people'}</button>}
       </>} />
-      <div className="space-y-6">
-      <div className="sl-panel print:shadow-none print:border-0">
-        <div className="px-5 py-2 flex items-center justify-center gap-3 print:bg-white print:border-slate-200">
-          <button onClick={() => navigateDay(-1)} className="text-ink-max/60 hover:text-white text-sm font-bold px-2 print:hidden">◀</button>
-          <span className="text-sm font-semibold text-ink-max min-w-[200px] text-center print:text-slate-900">{viewingDate.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })}</span>
-          <button onClick={() => navigateDay(1)} className="text-ink-max/60 hover:text-white text-sm font-bold px-2 print:hidden">▶</button>
-          {!isToday && <button onClick={() => { const d = new Date(); d.setHours(12,0,0,0); setViewingDate(d); }} className="text-xs px-2 py-0.5 rounded bg-white/20 text-ink-max hover:bg-white/30 ml-2 print:hidden">Today</button>}
-        </div>
 
-        <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
-          <div className="flex gap-1">{sites.map(s => (
-            <button key={s.id} onClick={() => setSelectedSiteId(s.id)} className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-colors ${selectedSiteId === s.id ? 'text-white' : 'bg-slate-100 text-slate-400 hover:bg-slate-200'}`} style={selectedSiteId === s.id ? {background: s.colour || '#6366f1'} : undefined}>{s.name}</button>
-          ))}</div>
-          <div className="flex gap-1 bg-slate-100 rounded-lg p-0.5">
-            <button onClick={() => setSession('am')} className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors ${session === 'am' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-400'}`}>AM</button>
-            <button onClick={() => setSession('pm')} className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors ${session === 'pm' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-400'}`}>PM</button>
+      {/* What a printed sheet is headed with */}
+      <div className="rm-print-only" style={{ marginBottom: 12 }}>
+        <div className="sl-h" style={{ fontSize: 22, fontWeight: 500, color: 'var(--g-text-max)' }}>{selectedSite?.name} rooms</div>
+        <div style={{ fontSize: 14 }}>{dateLabel} · {session === 'am' ? 'Morning' : 'Afternoon'} · {here.used} of {plural(here.total, 'room', 'rooms')} in use</div>
+      </div>
+
+      <div className="sl-grid">
+        {/* Date, site and session */}
+        <div className="sl-panel print:hidden" style={{ padding: '10px 14px' }}>
+          <div className="flex items-center justify-between flex-wrap" style={{ gap: 10 }}>
+            <div className="flex items-center" style={{ gap: 6 }}>
+              <button type="button" onClick={() => navigateDay(-1)} className="sl-btn" style={{ width: 44, padding: 0 }} aria-label="Previous working day"><span aria-hidden="true" style={{ fontSize: 22, lineHeight: 1 }}>‹</span></button>
+              <div aria-live="polite" style={{ minWidth: 150, textAlign: 'center', fontWeight: 600, color: 'var(--g-text-max)' }}>{dateLabel}</div>
+              <button type="button" onClick={() => navigateDay(1)} className="sl-btn" style={{ width: 44, padding: 0 }} aria-label="Next working day"><span aria-hidden="true" style={{ fontSize: 22, lineHeight: 1 }}>›</span></button>
+              {!isToday && <button type="button" onClick={() => setViewingDate(noon(new Date()))} className="sl-btn">Back to today</button>}
+            </div>
+            <div className="flex items-center flex-wrap" style={{ gap: 10 }}>
+              {sites.length > 1 && <Seg label="Site" value={siteId} onChange={setSelectedSiteId} options={sites.map(s => ({ id: s.id, label: (
+                <span className="inline-flex items-center" style={{ gap: 7 }}>
+                  <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 99, background: s.colour || '#6366f1' }} />
+                  {s.name}
+                  {bySite[s.id].noRoom.length > 0 && <span className="sl-chip sl-chip-solid-short" style={{ padding: '0 6px', fontSize: 12 }} title={`${plural(bySite[s.id].noRoom.length, 'person', 'people')} without a room`}>{bySite[s.id].noRoom.length}<span className="sr-only"> without a room</span></span>}
+                </span>
+              ) }))} />}
+              <Seg label="Session" value={session} onChange={setSession} options={[{ id: 'am', label: 'AM' }, { id: 'pm', label: 'PM' }]} />
+            </div>
           </div>
         </div>
 
-        {isBH ? <div className="p-12 flex justify-center"><ClosedDayInline label="Bank holiday — practice closed" /></div>
-        : !selectedSite ? <div className="p-12 text-center text-sm text-slate-400">Select a site</div>
-        : (
-          <div className="p-5">
-            {/* Unallocate drop zone — visible during drag */}
-            {isDragging && (
-              <div ref={el => roomRefs.current['__unallocate__'] = el}
-                className={`mb-3 py-3 rounded-xl border-2 border-dashed text-center transition-colors ${hoveredRoom === '__unallocate__' ? 'border-red-500 bg-red-100' : 'border-red-300 bg-red-50'}`}>
-                <span className={`text-sm ${hoveredRoom === '__unallocate__' ? 'text-red-600 font-semibold' : 'text-red-400'}`}>Drop to remove from room</span>
-              </div>
-            )}
-
-            {/* Main layout: rooms left, clinicians right */}
-            <div className="flex gap-5">
-              {/* LEFT — Spatial room grid with mini-cards */}
-              <div className="flex-1 min-w-0" ref={gridRef}>
-                <div className="relative rounded-xl" style={{background:'#f8fafc', border:'1px solid #e2e8f0'}}>
-                  <div style={{display:'grid',gridTemplateColumns:`repeat(${cropBounds.w}, ${cellSize}px)`,gridTemplateRows:`repeat(${cropBounds.h}, ${cellSize}px)`}}>
-                    {Array.from({length: cropBounds.h * cropBounds.w}).map((_, i) => <div key={i} style={{width:cellSize,height:cellSize,border:'0.5px solid #f1f5f9'}} />)}
+        {closed ? (
+          <Panel>
+            <div style={{ padding: '48px 20px', textAlign: 'center' }}>
+              <div className="flex justify-center" style={{ marginBottom: 10 }}><ClosedDayIcon color="var(--g-text-mid)" /></div>
+              <h2 className="sl-title">Practice closed</h2>
+              <p className="sl-d" style={{ margin: '4px 0 0' }}>{closedReason}. No rooms are allocated.</p>
+            </div>
+          </Panel>
+        ) : (
+          <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: listed.length > 0 ? 'minmax(0, 1fr) 320px' : 'minmax(0, 1fr)', alignItems: 'start' }}>
+            {/* The floor plan */}
+            <Panel
+              title={<span className="inline-flex items-center" style={{ gap: 9 }}><span aria-hidden="true" style={{ width: 4, height: 18, borderRadius: 2, background: siteColour }} />{selectedSite.name}</span>}
+              sub={`${here.used} of ${plural(here.total, 'room', 'rooms')} in use`}
+              right={declaredClosed ? <Chip tone="tight" title={declaredClosed}>Marked closed: {declaredClosed}</Chip> : !isToday && ra.allocationHistory?.[historyKey] ? <Chip tone="mute" title="This is the allocation that was saved for this date, not a fresh one">Saved allocation</Chip> : null}
+            >
+              <div style={{ padding: 14 }}>
+                {editMode && (
+                  <div ref={el => { roomRefs.current['__unallocate__'] = el; }} className="print:hidden"
+                    style={{ marginBottom: 10, minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '6px 12px', borderRadius: 10, fontSize: 13,
+                      border: `1.5px dashed ${hoveredRoom === '__unallocate__' ? 'var(--sl-short)' : 'var(--sl-btn-bd)'}`,
+                      background: hoveredRoom === '__unallocate__' ? 'var(--sl-short-soft)' : 'transparent',
+                      color: hoveredRoom === '__unallocate__' ? 'var(--sl-short-fg)' : 'var(--g-text-mid)', fontWeight: hoveredRoom === '__unallocate__' ? 600 : 400 }}>
+                    {isDragging ? 'Drop here to take them out of their room' : 'Drag a person onto a room. Drop them here to take them out of their room.'}
                   </div>
-                  {(() => {
-                    const rooms = selectedSite.rooms || [];
-                    const occupied = new Set();
-                    rooms.forEach(r => { for (let dx = 0; dx < (r.w||1); dx++) for (let dy = 0; dy < (r.h||1); dy++) occupied.add(`${r.x+dx},${r.y+dy}`); });
-                    const ncSet = new Set();
-                    rooms.filter(r => r.isClinical === false).forEach(r => { for (let dx = 0; dx < (r.w||1); dx++) for (let dy = 0; dy < (r.h||1); dy++) ncSet.add(`${r.x+dx},${r.y+dy}`); });
-                    const minCardCells = 2;
-                    return rooms.map(room => {
-                      const w = room.w || 1, h = room.h || 1, nc = room.isClinical === false;
-                      const assigned = nc ? null : allocation.assignments[room.id];
-                      const isOv = assigned?.isOverride;
-                      const typeDots = nc ? [] : (room.types || []).map(t => roomTypes.find(rt => rt.id === t)).filter(Boolean);
-                      const isHovered = hoveredRoom === room.id;
-                      const beingDraggedFrom = isDragging && assigned && dragPerson?.id === assigned.id;
-                      const procSlots = assigned ? procedureFlags[assigned.id] : null;
-                      const rx = room.x - cropBounds.x, ry = room.y - cropBounds.y;
-                      let visW = w, visX = rx;
-                      if (!nc && w < minCardCells) {
-                        const ncLeft = ncSet.has(`${room.x-1},${room.y}`);
-                        const ncRight = ncSet.has(`${room.x+w},${room.y}`);
-                        let expandRight = 0, expandLeft = 0;
-                        for (let dx = 1; dx <= minCardCells - w; dx++) { if (!occupied.has(`${room.x+w+dx-1},${room.y}`) && room.x+w+dx-1 < grid.cols) expandRight++; else break; }
-                        for (let dx = 1; dx <= minCardCells - w; dx++) { if (!occupied.has(`${room.x-dx},${room.y}`) && room.x-dx >= 0) expandLeft++; else break; }
-                        const need = minCardCells - w;
-                        if (ncLeft && expandRight >= need) { visW = minCardCells; }
-                        else if (ncRight && expandLeft >= need) { visW = minCardCells; visX = rx - need; }
-                        else if (expandRight >= need) { visW = minCardCells; }
-                        else if (expandLeft >= need) { visW = minCardCells; visX = rx - need; }
-                      }
+                )}
 
-                      if (nc) return (
-                        <div key={room.id} className="absolute rounded-lg flex items-center justify-center text-center" style={{left: rx * cellSize + 2, top: ry * cellSize + 2, width: w * cellSize - 4, height: h * cellSize - 4, background:'#e2e8f0', opacity:0.7}}>
-                          <span className="text-[11px] font-semibold text-slate-400 leading-tight px-1">{room.name}</span>
-                        </div>
-                      );
-
-                      return (
-                        <div key={room.id}
-                          ref={el => { roomRefs.current[room.id] = el; }}
-                          onPointerDown={editMode && assigned ? (e) => startDrag(assigned, e) : undefined}
-                          className={`absolute rounded-lg overflow-hidden transition-all duration-150
-                            ${editMode && assigned ? 'cursor-grab active:cursor-grabbing' : ''}
-                            ${isHovered ? 'ring-2 ring-indigo-500 ring-offset-1 scale-[1.03] shadow-lg' : ''}`}
-                          style={{left: visX * cellSize + 2, top: ry * cellSize + 2, width: visW * cellSize - 4, height: h * cellSize - 4, background: assigned && !beingDraggedFrom ? '#fff' : '#fafafa', border: isOv ? '2px solid #f59e0b' : assigned ? `2px solid ${siteColour}40` : '2px dashed #e2e8f0', opacity: beingDraggedFrom ? 0.25 : 1}}>
-                          <div className="flex items-center gap-1 px-2 py-1" style={{background: assigned && !beingDraggedFrom ? siteColour + '15' : '#f8fafc', borderBottom:'1px solid #f1f5f9'}}>
-                            <span className="text-[11px] font-bold truncate flex-1" style={{color: assigned && !beingDraggedFrom ? siteColour : 'var(--g-text-mid)'}}>{room.name}</span>
-                            {typeDots.map(rt => <span key={rt.id} className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{background:rt.colour}} title={rt.label} />)}
+                {(selectedSite.rooms || []).length === 0 ? (
+                  <div style={{ padding: '36px 12px', textAlign: 'center' }}>
+                    <div style={{ fontWeight: 600, color: 'var(--g-text-hi)' }}>{selectedSite.name} has no rooms yet</div>
+                    <p className="sl-d" style={{ margin: '4px 0 0' }}>{canEdit ? 'Draw them on the grid in room setup.' : 'Someone who manages the practice can add them.'}</p>
+                    {canEdit && setActiveSection && <button type="button" className="sl-btn" style={{ marginTop: 12 }} onClick={() => setActiveSection('room-settings')}>Room setup</button>}
+                  </div>
+                ) : (
+                  <div className="rm-scroll" style={{ overflowX: 'auto' }}>
+                    <div className="rm-plan" role="group" aria-label={`${selectedSite.name} floor plan, ${dateLabel}, ${sessionTag}`}
+                      style={{ position: 'relative', width: '100%', minWidth: crop.w * 56, maxWidth: crop.w * 104, margin: '0 auto', aspectRatio: `${crop.w} / ${crop.h}`,
+                        background: 'var(--g-tile)', border: '1px solid var(--sl-line)', borderRadius: 12, overflow: 'hidden',
+                        backgroundImage: 'linear-gradient(var(--sl-line) 1px, transparent 1px), linear-gradient(90deg, var(--sl-line) 1px, transparent 1px)',
+                        backgroundSize: `${100 / crop.w}% ${100 / crop.h}%` }}>
+                      {placed.map(({ room, nc, w, h, visW, visX }) => {
+                        const box = { position: 'absolute', left: `${((nc ? room.x : visX) - crop.x) / crop.w * 100}%`, top: `${(room.y - crop.y) / crop.h * 100}%`, width: `${(nc ? w : visW) / crop.w * 100}%`, height: `${h / crop.h * 100}%`, padding: 2, boxSizing: 'border-box' };
+                        if (nc) return (
+                          <div key={room.id} style={box}>
+                            <div className="flex items-center justify-center text-center" style={{ height: '100%', borderRadius: 10, background: 'var(--sl-mute-soft)', color: 'var(--g-text-mid)', fontSize: 12, fontWeight: 500, lineHeight: 1.2, padding: 4, overflow: 'hidden' }}>{room.name}</div>
                           </div>
-                          <div className="px-2 py-1 flex items-center gap-2" style={{minHeight: h * cellSize - 30}}>
-                            {assigned && !beingDraggedFrom ? (<>
-                              <div className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white flex-shrink-0" style={{background: siteColour}}>{assigned.initials || '?'}</div>
-                              <div className="flex-1 min-w-0">
-                                <div className="text-xs font-semibold text-slate-900 truncate">{assigned.name}</div>
-                                <div className="flex items-center gap-1 mt-0.5 flex-wrap">
-                                  {isOv && <span className="text-[11px] px-1 py-px rounded bg-amber-50 text-amber-600 font-medium">Override</span>}
-                                  {procSlots && <span className="text-[11px] px-1 py-px rounded bg-sky-50 text-sky-600 font-medium" title={procSlots.join(', ')}>Procedure</span>}
-                                  {assigned.isPreferred === false && <span className="text-[11px] px-1 py-px rounded bg-orange-50 text-orange-600 font-medium">Not pref</span>}
-                                </div>
+                        );
+                        const assigned = assignments[room.id];
+                        const isOv = assigned?.isOverride;
+                        const types = (room.types || []).map(t => roomTypes.find(rt => rt.id === t)).filter(Boolean);
+                        const isHovered = hoveredRoom === room.id;
+                        const lifted = isDragging && assigned && dragPerson?.id === assigned.id;
+                        const shown = assigned && !lifted;
+                        const procSlots = assigned ? procedureFlags[assigned.id] : null;
+                        const notPreferred = assigned && assigned.isPreferred === false && hasPreference(assigned);
+                        const canDrag = canEdit && editMode && assigned;
+                        const summary = shown ? `${room.name}: ${assigned.name}${isOv ? ', moved by hand' : ''}${procSlots ? `, procedure room needed for ${procSlots.join(', ')}` : ''}${notPreferred ? ', not their preferred room' : ''}${SOURCE_LABEL[assigned.source] ? `, ${SOURCE_LABEL[assigned.source].toLowerCase()} booking` : ''}` : `${room.name}: vacant`;
+                        return (
+                          <div key={room.id} style={box}>
+                            <div ref={el => { roomRefs.current[room.id] = el; }} className="rm-tile"
+                              role="group" aria-label={summary} title={summary}
+                              onPointerDown={canDrag ? (e) => startDrag(assigned, e) : undefined}
+                              style={{ height: '100%', display: 'flex', flexDirection: 'column', borderRadius: 10, overflow: 'hidden', boxSizing: 'border-box',
+                                background: shown ? 'var(--g-panel)' : 'transparent',
+                                border: isOv && shown ? '1.5px solid var(--sl-tight)' : shown ? `1.5px solid color-mix(in srgb, ${siteColour} 55%, transparent)` : '1.5px dashed var(--sl-btn-bd)',
+                                outline: isHovered ? '2px solid var(--accent, #6366f1)' : undefined, outlineOffset: 1,
+                                opacity: lifted ? 0.45 : 1, cursor: canDrag ? 'grab' : undefined, touchAction: canDrag ? 'none' : undefined, userSelect: editMode ? 'none' : undefined,
+                                transition: 'outline-color 0.12s, opacity 0.12s' }}>
+                              <div className="flex items-center" style={{ gap: 5, padding: '4px 8px', background: shown ? `color-mix(in srgb, ${siteColour} 14%, transparent)` : undefined, borderBottom: '1px solid var(--sl-line)' }}>
+                                <span className="truncate flex-1" style={{ fontSize: 12, fontWeight: 600, color: shown ? siteInk(siteColour) : 'var(--g-text-mid)' }}>{room.name}</span>
+                                <TypeDots types={types} />
                               </div>
-                            </>) : (
-                              <span className="text-[11px] text-slate-300 w-full text-center">{isDragging ? 'Drop here' : 'Vacant'}</span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    });
-                  })()}
-                </div>
-              </div>
-
-              {/* RIGHT — Clinician cards sorted by role */}
-              {cliniciansAtSite.length > 0 && (
-                <div className="w-52 flex-shrink-0">
-                  <div className="text-xs text-slate-400 font-medium mb-2">{session.toUpperCase()} · {cliniciansAtSite.length} at {selectedSite.name}</div>
-                  <div className="space-y-3">
-                    {[{group:'gp',label:'Clinicians',col:'#3b82f6'},{group:'nursing',label:'Nursing',col:'#10b981'},{group:'allied',label:'Allied',col:'#8b5cf6'}].map(g => {
-                      const members = cliniciansAtSite.map(c => {
-                        const clin = allClinicians.find(cl => cl.id === c.id);
-                        return clin?.group === g.group ? { ...c, clin } : null;
-                      }).filter(Boolean);
-                      if (members.length === 0) return null;
-                      return (
-                        <div key={g.group}>
-                          <div className="text-[11px] text-slate-400 uppercase tracking-wider font-semibold mb-1 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{background:g.col}}/>{g.label}</div>
-                          <div className="space-y-1">
-                            {members.map(({clin, ...c}) => {
-                              const hasRoom = assignedIds.has(c.id);
-                              const beingDragged = isDragging && dragPerson?.id === c.id;
-                              const procSlots = procedureFlags[c.id];
-                              return (
-                                <div key={c.id}
-                                  onPointerDown={(e) => startDrag({ id: c.id, name: clin.name, initials: clin.initials, source: 'csv' }, e)}
-                                  className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs transition-all duration-150 select-none cursor-grab active:cursor-grabbing hover:shadow-md
-                                    ${hasRoom ? 'bg-emerald-50 border border-emerald-200' : 'bg-red-50 border border-red-200'}
-                                    ${beingDragged ? 'opacity-30 scale-95' : ''}`}>
-                                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${hasRoom ? 'bg-emerald-500' : 'bg-red-400'}`} />
-                                  <div className="flex-1 min-w-0">
-                                    <div className="font-semibold text-slate-800 truncate">{clin.name}</div>
-                                    <div className="text-[11px] text-slate-400">{clin.role}</div>
+                              <div className="flex items-center" style={{ flex: 1, minHeight: 0, gap: 8, padding: '3px 8px' }}>
+                                {shown ? (<>
+                                  {h > 1 && <Sq colour={siteColour} size={30}>{assigned.initials || '?'}</Sq>}
+                                  <div className="min-w-0 flex-1">
+                                    <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.2, color: 'var(--g-text-max)', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: h > 1 ? 2 : 1, WebkitBoxOrient: 'vertical', overflowWrap: 'anywhere' }}>{assigned.name}</div>
+                                    {h > 1 && (isOv || procSlots || notPreferred || SOURCE_LABEL[assigned.source]) && (
+                                      <div className="flex flex-wrap" style={{ gap: 3, marginTop: 3 }}>
+                                        {isOv && <span className="sl-chip sl-chip-tight" style={{ fontSize: 11, padding: '0 6px' }}>Moved</span>}
+                                        {procSlots && <span className="sl-chip sl-chip-over" style={{ fontSize: 11, padding: '0 6px' }}>Procedure</span>}
+                                        {notPreferred && <span className="sl-chip sl-chip-mute" style={{ fontSize: 11, padding: '0 6px' }}>Not preferred</span>}
+                                        {SOURCE_LABEL[assigned.source] && <span className="sl-chip sl-chip-mute" style={{ fontSize: 11, padding: '0 6px' }}>{SOURCE_LABEL[assigned.source]}</span>}
+                                      </div>
+                                    )}
                                   </div>
-                                  {procSlots && (
-                                    <span className="w-5 h-5 rounded flex items-center justify-center text-[11px] font-bold bg-sky-500 text-white flex-shrink-0 cursor-default" title={`Procedure room needed: ${procSlots.join(', ')}`}>P</span>
-                                  )}
-                                </div>
-                              );
-                            })}
+                                </>) : (
+                                  <span className="sl-d w-full text-center" style={{ fontSize: 12 }}>{isDragging ? 'Drop here' : 'Vacant'}</span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
+                )}
+
+                {noData && (selectedSite.rooms || []).length > 0 && (
+                  <p className="sl-d" style={{ margin: '12px 0 0', textAlign: 'center' }}>
+                    Nobody is booked in at {selectedSite.name} {when}. {huddleData ? 'The appointment export has no sessions here for this date.' : 'There is no appointment export loaded yet: upload one on Today.'}
+                  </p>
+                )}
+
+                {/* People the allocator could not place */}
+                {conflicts.length > 0 && (
+                  <div role="alert" style={{ marginTop: 12, padding: '10px 12px', borderRadius: 12, background: 'var(--sl-short-soft)', border: '1px solid color-mix(in srgb, var(--sl-short) 45%, transparent)' }}>
+                    <div style={{ fontWeight: 600, color: 'var(--sl-short-fg)', marginBottom: 4 }}>{conflicts.length === 1 ? '1 person has no room' : `${conflicts.length} people have no room`}</div>
+                    <ul style={{ margin: 0, padding: 0, listStyle: 'none' }}>
+                      {conflicts.map((c, i) => (
+                        <li key={c.id || i} className="flex items-center flex-wrap" style={{ gap: 8, padding: '4px 0', fontSize: 14 }}>
+                          <Sq size={26}>{c.initials || '?'}</Sq>
+                          <span style={{ color: 'var(--g-text-max)', fontWeight: 500 }}>{c.name}</span>
+                          <span style={{ color: 'var(--g-text-soft)' }}>{tidy(c.message)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {flagNotes.length > 0 && (
+                  <div style={{ marginTop: 12 }}>
+                    <div className="sl-k" style={{ marginBottom: 4 }}>Why people are where they are</div>
+                    <ul style={{ margin: 0, padding: 0, listStyle: 'none', fontSize: 13, lineHeight: 1.5, color: 'var(--g-text-soft)' }}>
+                      {flagNotes.map((f, i) => <li key={i}><span style={{ color: 'var(--g-text-hi)', fontWeight: 600 }}>{f.name}:</span> {tidy(f.message)}</li>)}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="flex items-center flex-wrap sl-d" style={{ gap: '6px 14px', marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--sl-line)', fontSize: 13 }}>
+                  <span>Suitable for:</span>
+                  {roomTypes.map(rt => <span key={rt.id} className="inline-flex items-center" style={{ gap: 5 }}><span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 99, background: rt.colour }} />{rt.label}</span>)}
+                  {canEdit && (
+                    <span className="flex items-center print:hidden" style={{ gap: 14, marginLeft: 'auto' }}>
+                      {setActiveSection && <button type="button" className="sl-link" style={{ minHeight: 32 }} onClick={() => setActiveSection('room-settings')}>Room setup</button>}
+                      <button type="button" className="sl-link" style={{ minHeight: 32 }} aria-expanded={showDebug} onClick={() => setShowDebug(!showDebug)}>{showDebug ? 'Hide allocation check' : 'Allocation check'}</button>
+                    </span>
+                  )}
                 </div>
+              </div>
+            </Panel>
+
+            {/* Who is in this session */}
+            {listed.length > 0 && (
+              <Panel title={`In ${sessionWord === 'morning' ? 'the morning' : 'the afternoon'}`} sub={`${plural(listed.length, 'person', 'people')}${here.noRoom.length > 0 ? `, ${here.noRoom.length} without a room` : ''}`}>
+                <div style={{ padding: '6px 14px 14px' }}>
+                  {GROUPS.map(g => {
+                    const members = listed.filter(p => p.group === g.id);
+                    if (members.length === 0) return null;
+                    return (
+                      <div key={g.id}>
+                        <div className="sl-k" style={{ margin: '10px 0 6px' }}>{g.label}</div>
+                        <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 6 }}>
+                          {members.map(p => {
+                            const room = here.roomOf[p.id];
+                            const lifted = isDragging && dragPerson?.id === p.id;
+                            const procSlots = procedureFlags[p.id];
+                            const canDrag = canEdit && !!p.drag;
+                            return (
+                              <li key={p.id}
+                                onPointerDown={canDrag ? (e) => startDrag(p.drag, e) : undefined}
+                                title={canDrag ? 'Drag onto a room to move them' : undefined}
+                                className="sl-in flex items-center"
+                                style={{ gap: 10, padding: '8px 10px', minHeight: 52, opacity: lifted ? 0.4 : 1, cursor: canDrag ? 'grab' : undefined, userSelect: canDrag ? 'none' : undefined, touchAction: canDrag && editMode ? 'none' : undefined,
+                                  borderColor: room ? undefined : 'color-mix(in srgb, var(--sl-short) 50%, transparent)' }}>
+                                <Sq colour={siteColour} size={32}>{p.initials || '?'}</Sq>
+                                <div className="min-w-0" style={{ flex: '1 1 96px' }}>
+                                  <div style={{ fontWeight: 600, color: 'var(--g-text-max)', lineHeight: 1.25, overflowWrap: 'break-word' }}>{p.name}</div>
+                                  {p.detail && <div className="sl-d" style={{ fontSize: 12 }}>{p.detail}</div>}
+                                </div>
+                                <div className="flex flex-col items-end" style={{ gap: 3, maxWidth: '50%' }}>
+                                  {room ? <Chip tone="ok" style={{ whiteSpace: 'normal', textAlign: 'right', lineHeight: 1.3, paddingBlock: 3 }}>{room.name}</Chip> : <Chip tone="solid-short">No room</Chip>}
+                                  {procSlots && <Chip tone="over" title={`Procedure room needed: ${procSlots.join(', ')}`} style={{ fontSize: 12 }}>Procedure</Chip>}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Panel>
+            )}
+          </div>
+        )}
+
+        {/* Floating drag element */}
+        {isDragging && dragPerson && (
+          <div className="fixed z-50 pointer-events-none" style={{ left: dragPos.x - 30, top: dragPos.y - 22 }}>
+            <div className="flex items-center" style={{ gap: 8, padding: '6px 12px 6px 6px', borderRadius: 12, background: 'var(--g-panel)', border: '1px solid var(--accent, #6366f1)', boxShadow: '0 16px 32px -12px rgba(0,0,0,0.6)' }}>
+              <Sq colour={siteColour} size={32}>{dragPerson.initials || '?'}</Sq>
+              <span style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{dragPerson.name}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Allocation check */}
+        {showDebug && canEdit && (
+          <Panel className="print:hidden" title="Allocation check" sub={`What the appointment export says for ${csvDateStr}, judged for ${selectedSite?.name} ${sessionTag}`}
+            right={<button type="button" className="sl-btn sl-btn-sm" onClick={() => setShowDebug(false)}>Close</button>}>
+            <div style={{ padding: '4px 20px 14px', overflowX: 'auto' }}>
+              {debugInfo.length === 0 ? <p className="sl-d" style={{ margin: '14px 0 4px' }}>The appointment export has nobody with slots on this date.</p> : (
+                <table className="sl-table" style={{ minWidth: 860, fontSize: 13 }}>
+                  <thead><tr>
+                    <th scope="col">Name in export</th>
+                    <th scope="col">Matched to</th>
+                    <th scope="col">Sites (slots)</th>
+                    <th scope="col" style={{ textAlign: 'right' }}>AM</th>
+                    <th scope="col" style={{ textAlign: 'right' }}>PM</th>
+                    <th scope="col">AM slots</th>
+                    <th scope="col">PM slots</th>
+                    <th scope="col">Result</th>
+                  </tr></thead>
+                  <tbody>{debugInfo.map((d, i) => {
+                    const inSession = session === 'am' ? d.amTotal > 0 : d.pmTotal > 0;
+                    const matchesSite = d.location && d.location === selectedSite?.name;
+                    const detail = (slots) => Object.entries(slots).map(([k, v]) => `${k}: ${v}`).join(', ') || '–';
+                    return (
+                      <tr key={i}>
+                        <th scope="row" className="sl-m" style={{ fontSize: 12, color: 'var(--g-text-hi)' }}>{d.csvName}</th>
+                        <td>{d.matchedTo || <Chip tone="short">Not matched</Chip>}</td>
+                        <td>{d.locations || '–'}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 600, color: d.amTotal > 0 ? 'var(--g-text-max)' : 'var(--g-text-mid)' }}>{d.amTotal}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 600, color: d.pmTotal > 0 ? 'var(--g-text-max)' : 'var(--g-text-mid)' }}>{d.pmTotal}</td>
+                        <td className="sl-d" style={{ fontSize: 12 }}>{detail(d.amSlots)}</td>
+                        <td className="sl-d" style={{ fontSize: 12 }}>{detail(d.pmSlots)}</td>
+                        <td>
+                          {d.isAdmin ? <Chip tone="mute">Admin, not roomed</Chip>
+                          : !d.matchedTo ? <Chip tone="short">Not in the team list</Chip>
+                          : !inSession ? <Chip tone="mute">No {sessionTag} slots</Chip>
+                          : !d.location ? <Chip tone="tight">No site in export</Chip>
+                          : matchesSite ? <Chip tone="ok">At {selectedSite?.name}</Chip>
+                          : <Chip tone="mute">At {d.location}</Chip>}
+                        </td>
+                      </tr>
+                    );
+                  })}</tbody>
+                </table>
               )}
-            </div>{/* end flex container */}
+            </div>
+          </Panel>
+        )}
 
-            {/* Floating drag element */}
-            {isDragging && dragPerson && (
-              <div className="fixed z-50 pointer-events-none" style={{left: dragPos.x - 30, top: dragPos.y - 20}}>
-                <div className="flex items-center gap-2 px-3 py-2 rounded-xl shadow-2xl border border-indigo-300 bg-white">
-                  <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white" style={{background: siteColour}}>{dragPerson.initials}</div>
-                  <div className="text-sm font-semibold text-slate-900">{dragPerson.name}</div>
+        {/* Bookings */}
+        <Panel className="print:hidden" title="Room bookings" sub={`${recurringBookings.length} recurring, ${adHocBookings.length} one-off`}
+          right={canEdit ? <>
+            <button type="button" className="sl-btn sl-btn-sm" onClick={() => setEditBooking({ type: 'recurring', siteId: siteId || '', name: '', session: 'am', roomTypes: [], preferredRoom: null, recurrence: { frequency: 'weekly', day: 1 } })}>Add recurring</button>
+            <button type="button" className="sl-btn sl-btn-sm" onClick={() => setEditBooking({ type: 'adhoc', siteId: siteId || '', name: '', session: 'am', roomTypes: [], preferredRoom: null, date: toLocalIso(new Date()) })}>Add one-off</button>
+          </> : null}>
+          <div style={{ padding: '2px 20px 6px' }}>
+            {recurringBookings.length === 0 && adHocBookings.length === 0 && (
+              <p className="sl-d" style={{ margin: '14px 0', maxWidth: '70ch' }}>No bookings yet. A booking holds a room for someone who is not in the appointment export, such as a visiting midwife or a counsellor.{canEdit ? ' Add a recurring one for a regular clinic, or a one-off for a single date.' : ''}</p>
+            )}
+            {[...recurringBookings.map(b => ({ b, type: 'recurring' })), ...adHocBookings.map(b => ({ b, type: 'adhoc' }))].map(({ b, type }) => {
+              const site = sites.find(s => s.id === b.siteId);
+              const room = site?.rooms?.find(r => r.id === b.preferredRoom);
+              return (
+                <div key={`${type}-${b.id}`} className="sl-row flex-wrap" style={{ rowGap: 6 }}>
+                  <span aria-hidden="true" style={{ width: 4, height: 30, borderRadius: 2, background: site?.colour || 'var(--g-text-mid)', flex: 'none' }} />
+                  <div className="min-w-0" style={{ flex: '1 1 180px' }}>
+                    <div style={{ fontWeight: 600, color: 'var(--g-text-max)', overflowWrap: 'anywhere' }}>{b.name}</div>
+                    <div className="sl-d" style={{ fontSize: 13 }}>{site?.name || 'Site removed'}{room ? ` · ${room.name}` : ''}</div>
+                  </div>
+                  <span style={{ flex: '1 1 150px', color: 'var(--g-text-soft)' }}>{type === 'recurring' ? describeRecurrence(b.recurrence) : shortDate(b.date, true)}</span>
+                  <Chip tone="mute">{String(b.session).toUpperCase()}</Chip>
+                  <Chip tone={type === 'recurring' ? 'over' : 'tight'}>{SOURCE_LABEL[type]}</Chip>
+                  {canEdit && <span className="flex" style={{ gap: 6 }}>
+                    <button type="button" className="sl-btn sl-btn-sm" aria-label={`Edit ${b.name}`} onClick={() => setEditBooking({ ...b, type })}>Edit</button>
+                    <button type="button" className="sl-btn sl-btn-sm" aria-label={`Remove ${b.name}`} onClick={() => deleteBooking(b, type)}>Remove</button>
+                  </span>}
                 </div>
-              </div>
-            )}
-
-            {/* Conflicts */}
-            {allocation.conflicts.length > 0 && (
-              <div className="mb-4 p-4 rounded-xl bg-red-50 border border-red-200">
-                <div className="flex items-center gap-2 mb-2"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg><span className="text-sm font-semibold text-red-700">Unassigned ({allocation.conflicts.length})</span></div>
-                <div className="space-y-1.5">{allocation.conflicts.map((c, i) => (
-                  <div key={i} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white"><div className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold text-white bg-red-400">{c.initials}</div><span className="text-sm text-slate-400 flex-1">{c.name}</span><span className="text-xs text-red-500">{c.message}</span></div>
-                ))}</div>
-              </div>
-            )}
-
-            {allocation.flags.length > 0 && (
-              <div className="mb-4 p-4 rounded-xl bg-blue-50 border border-blue-200">
-                <div className="text-xs font-semibold text-blue-700 mb-2">Allocation notes</div>
-                <div className="space-y-1">{allocation.flags.map((f, i) => (
-                  <div key={i} className="flex items-center gap-2 text-xs text-blue-600"><span className="flex items-center justify-center w-4 h-4 rounded-full bg-blue-500 text-white flex-shrink-0" style={{fontSize:11,fontWeight:800}}>?</span><span><strong>{f.name}:</strong> {f.message}</span></div>
-                ))}</div>
-              </div>
-            )}
-
-            <div className="flex items-center gap-4 pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex-wrap">
-              {roomTypes.map(rt => <span key={rt.id} className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full" style={{background:rt.colour}} />{rt.label}</span>)}
-              <span className="text-slate-300">|</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" />Room assigned</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-400" />No room</span>
-            </div>
-
-            {cliniciansAtSite.length === 0 && allocation.conflicts.length === 0 && Object.keys(allocation.assignments).length === 0 && (
-              <div className="text-center py-8 text-slate-400"><div className="text-xl mb-2">📊</div><div className="text-sm">No {session.toUpperCase()} data for {isToday ? 'today' : 'this date'}</div></div>
-            )}
+              );
+            })}
           </div>
-        )}
+        </Panel>
       </div>
 
-      {/* Debug panel */}
-      {showDebug && (
-        <div className="card overflow-hidden">
-          <div className="bg-gradient-to-r from-amber-600 to-amber-500 px-5 py-3 flex items-center justify-between">
-            <span className="text-sm font-semibold text-ink-max">Session Debug — {csvDateStr} ({session.toUpperCase()})</span>
-            <button onClick={() => setShowDebug(false)} className="text-xs text-ink-max/70 hover:text-white">Close</button>
-          </div>
-          <div className="p-4 overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead><tr className="border-b border-slate-200 text-left">
-                <th className="py-2 px-2 font-semibold text-slate-400">CSV Name</th>
-                <th className="py-2 px-2 font-semibold text-slate-400">Matched To</th>
-                <th className="py-2 px-2 font-semibold text-slate-400">Locations</th>
-                <th className="py-2 px-2 font-semibold text-slate-400 text-center">AM</th>
-                <th className="py-2 px-2 font-semibold text-slate-400 text-center">PM</th>
-                <th className="py-2 px-2 font-semibold text-slate-400">AM Detail</th>
-                <th className="py-2 px-2 font-semibold text-slate-400">PM Detail</th>
-                <th className="py-2 px-2 font-semibold text-slate-400">Status</th>
-              </tr></thead>
-              <tbody>{debugInfo.map((d, i) => {
-                const inSession = session === 'am' ? d.amTotal > 0 : d.pmTotal > 0;
-                const matchesSite = d.location && d.location === selectedSite?.name;
-                return (
-                  <tr key={i} className={`border-b border-slate-50 ${inSession && matchesSite && !d.isAdmin ? 'bg-emerald-50' : d.isAdmin ? 'bg-slate-100 opacity-50' : inSession && !matchesSite ? 'bg-amber-50/50' : ''}`}>
-                    <td className="py-1.5 px-2 font-mono">{d.csvName}</td>
-                    <td className="py-1.5 px-2">{d.matchedTo}</td>
-                    <td className="py-1.5 px-2 text-[11px]">{d.locations || '—'}</td>
-                    <td className="py-1.5 px-2 text-center font-bold" style={{color: d.amTotal > 0 ? '#059669' : 'var(--g-text-mid)'}}>{d.amTotal}</td>
-                    <td className="py-1.5 px-2 text-center font-bold" style={{color: d.pmTotal > 0 ? '#059669' : 'var(--g-text-mid)'}}>{d.pmTotal}</td>
-                    <td className="py-1.5 px-2 text-[11px] text-slate-400">{Object.entries(d.amSlots).map(([k,v]) => `${k}:${v}`).join(', ') || '—'}</td>
-                    <td className="py-1.5 px-2 text-[11px] text-slate-400">{Object.entries(d.pmSlots).map(([k,v]) => `${k}:${v}`).join(', ') || '—'}</td>
-                    <td className="py-1.5 px-2">
-                      {d.isAdmin ? <span className="text-slate-400">Admin</span>
-                      : !inSession ? <span className="text-slate-400">No {session.toUpperCase()} slots</span>
-                      : !d.location ? <span className="text-amber-500">No location</span>
-                      : matchesSite ? <span className="text-emerald-600 font-medium">✓ {selectedSite?.name}</span>
-                      : <span className="text-slate-400">{d.location}</span>}
-                    </td>
-                  </tr>
-                );
-              })}</tbody>
-            </table>
-            {debugInfo.length === 0 && <p className="text-sm text-slate-400 text-center py-4">No CSV data for this date</p>}
-          </div>
-        </div>
-      )}
-
-      {/* Bookings card */}
-      <div className="card overflow-hidden print:hidden">
-        <button onClick={() => setShowBookings(!showBookings)} className="w-full bg-gradient-to-r from-slate-700 to-slate-600 px-5 py-3 flex items-center justify-between">
-          <span className="text-sm font-semibold text-ink-max">Room Bookings</span>
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-ink-max/50">{recurringBookings.length} recurring · {adHocBookings.length} ad hoc</span>
-            <span className="text-ink-max/50 text-xs">{showBookings ? '▲' : '▼'}</span>
-          </div>
-        </button>
-        {showBookings && (
-          <div className="p-5">
-            <div className="flex gap-2 mb-3">
-              <button onClick={() => setEditBooking({ type: 'recurring', siteId: sites[0]?.id || '', name: '', session: 'am', roomTypes: [], preferredRoom: null, recurrence: { frequency: 'weekly', day: 1 } })} className="text-xs px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 font-medium">+ Recurring</button>
-              <button onClick={() => setEditBooking({ type: 'adhoc', siteId: sites[0]?.id || '', name: '', session: 'am', roomTypes: [], preferredRoom: null, date: new Date().toISOString().split('T')[0] })} className="text-xs px-3 py-1.5 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 font-medium">+ Ad hoc</button>
-            </div>
-            <div className="space-y-1.5">
-              {recurringBookings.length === 0 && adHocBookings.length === 0 && <p className="text-sm text-slate-400 text-center py-3">No bookings configured</p>}
-              {recurringBookings.map(b => { const site = sites.find(s => s.id === b.siteId); return <div key={b.id} className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 transition-colors">
-                {site && <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{background: site.colour || '#94a3b8'}} />}
-                <span className="text-sm font-medium text-slate-400 flex-1">{b.name}</span><span className="text-xs text-slate-400">{site?.name}</span><span className="text-xs text-slate-400">{describeRecurrence(b.recurrence)}</span><span className="text-[11px] px-2 py-0.5 rounded bg-slate-200 text-slate-400">{b.session.toUpperCase()}</span>
-                <button onClick={() => setEditBooking({ ...b, type: 'recurring' })} className="text-xs text-indigo-500 hover:text-indigo-700">Edit</button><button onClick={() => deleteBooking(b.id, 'recurring')} className="text-xs text-red-400 hover:text-red-600">×</button>
-              </div>; })}
-              {adHocBookings.map(b => { const site = sites.find(s => s.id === b.siteId); return <div key={b.id} className="flex items-center gap-3 px-4 py-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 transition-colors">
-                {site && <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{background: site.colour || '#94a3b8'}} />}
-                <span className="text-sm font-medium text-slate-400 flex-1">{b.name}</span><span className="text-xs text-slate-400">{site?.name}</span><span className="text-xs text-amber-600">{b.date}</span><span className="text-[11px] px-2 py-0.5 rounded bg-slate-200 text-slate-400">{b.session.toUpperCase()}</span>
-                <button onClick={() => setEditBooking({ ...b, type: 'adhoc' })} className="text-xs text-indigo-500 hover:text-indigo-700">Edit</button><button onClick={() => deleteBooking(b.id, 'adhoc')} className="text-xs text-red-400 hover:text-red-600">×</button>
-              </div>; })}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Booking edit modal */}
       {editBooking && <BookingEditModal booking={editBooking} sites={sites} roomTypes={roomTypes} onSave={saveBooking} onCancel={() => setEditBooking(null)} />}
-    </div>
     </div>
   );
 }
 
 function BookingEditModal({ booking, sites, roomTypes, onSave, onCancel }) {
   const [b, setB] = useState(booking);
+  const [tried, setTried] = useState(false);
   const update = (k, v) => setB(prev => ({ ...prev, [k]: v }));
   const updateRec = (k, v) => setB(prev => ({ ...prev, recurrence: { ...prev.recurrence, [k]: v } }));
   const toggleType = (t) => setB(prev => ({ ...prev, roomTypes: (prev.roomTypes || []).includes(t) ? prev.roomTypes.filter(x => x !== t) : [...(prev.roomTypes || []), t] }));
   const selectedSite = sites.find(s => s.id === b.siteId);
   const rooms = selectedSite ? (selectedSite.rooms || []).filter(r => r.isClinical !== false) : [];
-  return <div className="fixed inset-0 bg-black/30 z-50 flex items-center justify-center" onClick={onCancel}>
-    <div className="bg-white rounded-xl shadow-2xl p-5 w-[420px]" role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={e => e.stopPropagation()}>
-      <h3 className="text-sm font-semibold text-slate-900 mb-4">{b.type === 'recurring' ? 'Recurring booking' : 'Ad hoc booking'}</h3>
-      <div className="space-y-4">
-        <div><label className="text-xs text-slate-400 block mb-1">Name</label><input type="text" value={b.name} onChange={e => update('name', e.target.value)} className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2" placeholder="e.g. Podiatry" autoFocus /></div>
-        <div className="grid grid-cols-2 gap-3">
-          <div><label className="text-xs text-slate-400 block mb-1">Site</label><select value={b.siteId || ''} onChange={e => { update('siteId', e.target.value); update('preferredRoom', null); }} className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2"><option value="">Select site</option>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
-          <div><label className="text-xs text-slate-400 block mb-1">Session</label><select value={b.session} onChange={e => update('session', e.target.value)} className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2"><option value="am">AM</option><option value="pm">PM</option></select></div>
-        </div>
-        {b.type === 'adhoc' && <div><label className="text-xs text-slate-400 block mb-1">Date</label><input type="date" value={b.date || ''} onChange={e => update('date', e.target.value)} className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2" /></div>}
-        {b.type === 'recurring' && <div className="space-y-3">
-          <div><label className="text-xs text-slate-400 block mb-1">Frequency</label><select value={b.recurrence?.frequency || 'weekly'} onChange={e => updateRec('frequency', e.target.value)} className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2">{Object.entries(RECURRENCE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
-          {['weekly','biweekly','monthly_day'].includes(b.recurrence?.frequency) && <div><label className="text-xs text-slate-400 block mb-1">Day</label><select value={b.recurrence?.day ?? 1} onChange={e => updateRec('day', parseInt(e.target.value))} className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2">{[1,2,3,4,5].map(d => <option key={d} value={d}>{DAY_LABELS[d]}</option>)}</select></div>}
-          {b.recurrence?.frequency === 'monthly_day' && <div><label className="text-xs text-slate-400 block mb-1">Which week</label><select value={b.recurrence?.nth ?? 1} onChange={e => updateRec('nth', parseInt(e.target.value))} className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2">{[1,2,3,4].map(n => <option key={n} value={n}>{['','1st','2nd','3rd','4th'][n]}</option>)}</select></div>}
-          {b.recurrence?.frequency === 'monthly_date' && <div><label className="text-xs text-slate-400 block mb-1">Date of month</label><input type="number" min={1} max={31} value={b.recurrence?.dateOfMonth ?? 1} onChange={e => updateRec('dateOfMonth', parseInt(e.target.value))} className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2" /></div>}
-          <div className="grid grid-cols-2 gap-3"><div><label className="text-xs text-slate-400 block mb-1">Start date</label><input type="date" value={b.recurrence?.startDate || ''} onChange={e => updateRec('startDate', e.target.value || undefined)} className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2" /></div><div><label className="text-xs text-slate-400 block mb-1">End date</label><input type="date" value={b.recurrence?.endDate || ''} onChange={e => updateRec('endDate', e.target.value || undefined)} className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2" /></div></div>
-        </div>}
-        <div><label className="text-xs text-slate-400 block mb-1">Preferred room</label><select value={b.preferredRoom || ''} onChange={e => update('preferredRoom', e.target.value || null)} className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2"><option value="">Any suitable room</option>{rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></div>
-        <div><label className="text-xs text-slate-400 block mb-2">Room type (fallback)</label><div className="flex flex-wrap gap-2">{roomTypes.map(rt => <button key={rt.id} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => toggleType(rt.id)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${(b.roomTypes || []).includes(rt.id) ? 'text-white' : 'bg-slate-100 text-slate-400'}`} style={(b.roomTypes || []).includes(rt.id) ? {background:rt.colour} : undefined}>{rt.label}</button>)}</div></div>
+  const isNew = !booking.id;
+  const freq = b.recurrence?.frequency || 'weekly';
+  const rec = b.recurrence || {};
+  const problem = !b.name.trim() ? 'Give the booking a name.'
+    : !b.siteId ? 'Choose a site.'
+    : b.type === 'adhoc' && !b.date ? 'Choose the date.'
+    : b.type === 'recurring' && rec.startDate && rec.endDate && rec.endDate < rec.startDate ? 'The end date is before the start date.'
+    : null;
+  const submit = () => {
+    setTried(true);
+    if (problem) return;
+    // The pickers show a first choice before one is made; save what is shown.
+    const out = { ...b, name: b.name.trim() };
+    if (b.type === 'recurring') {
+      const r = { ...rec, frequency: freq };
+      if (['weekly', 'biweekly', 'monthly_day'].includes(freq) && !(r.day >= 1)) r.day = 1;
+      if (freq === 'monthly_day' && !(r.nth >= 1)) r.nth = 1;
+      if (freq === 'monthly_date') r.dateOfMonth = Math.min(31, Math.max(1, parseInt(r.dateOfMonth, 10) || 1));
+      out.recurrence = r;
+    }
+    onSave(out);
+  };
+  const id = (s) => `rm-booking-${s}`;
+  return (
+    <Modal title={`${isNew ? 'Add' : 'Edit'} ${b.type === 'recurring' ? 'recurring booking' : 'one-off booking'}`} kicker="Room bookings" onClose={onCancel} onSubmit={submit} width={460}
+      footer={<><span /><span className="flex" style={{ gap: 8 }}><button type="button" onClick={onCancel} className="sl-btn">Cancel</button><button type="submit" className="sl-btn sl-btn-primary">Save booking</button></span></>}>
+      <div><label style={LABEL} htmlFor={id('name')}>Name</label><input id={id('name')} data-autofocus type="text" value={b.name} onChange={e => update('name', e.target.value)} style={FIELD} placeholder="For example: Podiatry" autoComplete="off" /></div>
+      <div className="grid grid-cols-2" style={{ gap: 12 }}>
+        <div><label style={LABEL} htmlFor={id('site')}>Site</label><select id={id('site')} value={b.siteId || ''} onChange={e => setB(prev => ({ ...prev, siteId: e.target.value, preferredRoom: null }))} style={FIELD}><option value="">Choose a site</option>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+        <div><label style={LABEL} htmlFor={id('session')}>Session</label><select id={id('session')} value={b.session} onChange={e => update('session', e.target.value)} style={FIELD}><option value="am">AM</option><option value="pm">PM</option></select></div>
       </div>
-      <div className="flex justify-end gap-2 mt-6 pt-4 border-t border-slate-100"><button role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={onCancel} className="btn-secondary text-sm">Cancel</button><button onClick={() => b.name.trim() && b.siteId && onSave(b)} disabled={!b.name.trim() || !b.siteId} className="btn-primary text-sm">Save</button></div>
-    </div>
-  </div>;
+      {b.type === 'adhoc' && <div><label style={LABEL} htmlFor={id('date')}>Date</label><input id={id('date')} type="date" value={b.date || ''} onChange={e => update('date', e.target.value)} style={FIELD} /></div>}
+      {b.type === 'recurring' && <>
+        <div><label style={LABEL} htmlFor={id('freq')}>How often</label><select id={id('freq')} value={freq} onChange={e => updateRec('frequency', e.target.value)} style={FIELD}>{Object.entries(RECURRENCE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+        {(['weekly','biweekly','monthly_day'].includes(freq) || freq === 'monthly_date') && (
+          <div className="grid grid-cols-2" style={{ gap: 12 }}>
+            {freq === 'monthly_day' && <div><label style={LABEL} htmlFor={id('nth')}>Which week</label><select id={id('nth')} value={rec.nth ?? 1} onChange={e => updateRec('nth', parseInt(e.target.value, 10))} style={FIELD}>{[1,2,3,4].map(n => <option key={n} value={n}>{['','1st','2nd','3rd','4th'][n]}</option>)}</select></div>}
+            {['weekly','biweekly','monthly_day'].includes(freq) && <div><label style={LABEL} htmlFor={id('day')}>Day</label><select id={id('day')} value={rec.day ?? 1} onChange={e => updateRec('day', parseInt(e.target.value, 10))} style={FIELD}>{[1,2,3,4,5].map(d => <option key={d} value={d}>{DAY_LABELS[d]}</option>)}</select></div>}
+            {freq === 'monthly_date' && <div><label style={LABEL} htmlFor={id('dom')}>Day of the month</label><input id={id('dom')} type="number" inputMode="numeric" min={1} max={31} value={rec.dateOfMonth ?? 1} onChange={e => updateRec('dateOfMonth', e.target.value === '' ? '' : parseInt(e.target.value, 10))} style={FIELD} /></div>}
+          </div>
+        )}
+        <div className="grid grid-cols-2" style={{ gap: 12 }}>
+          <div><label style={LABEL} htmlFor={id('start')}>Starts (optional)</label><input id={id('start')} type="date" value={rec.startDate || ''} onChange={e => updateRec('startDate', e.target.value || undefined)} style={FIELD} /></div>
+          <div><label style={LABEL} htmlFor={id('end')}>Ends (optional)</label><input id={id('end')} type="date" value={rec.endDate || ''} onChange={e => updateRec('endDate', e.target.value || undefined)} style={FIELD} /></div>
+        </div>
+        {freq === 'biweekly' && !rec.startDate && <p className="sl-d" style={{ margin: 0, fontSize: 13 }}>Without a start date this applies every week: the start date says which weeks count.</p>}
+      </>}
+      <div><label style={LABEL} htmlFor={id('room')}>Preferred room</label><select id={id('room')} value={b.preferredRoom || ''} onChange={e => update('preferredRoom', e.target.value || null)} style={FIELD} disabled={!selectedSite}><option value="">Any suitable room</option>{rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></div>
+      <div role="group" aria-label="Room types that would do instead">
+        <div style={LABEL}>If that room is taken, use a room suitable for</div>
+        <div className="flex flex-wrap" style={{ gap: 8 }}>{roomTypes.map(rt => <TypeToggle key={rt.id} type={rt} on={(b.roomTypes || []).includes(rt.id)} onClick={() => toggleType(rt.id)} />)}</div>
+        {!b.preferredRoom && (b.roomTypes || []).length === 0 && <p className="sl-d" style={{ margin: '8px 0 0', fontSize: 13 }}>With no preferred room and no room type chosen, this booking cannot be given a room.</p>}
+      </div>
+      {tried && problem && <p role="alert" style={{ margin: 0, color: 'var(--sl-short-fg)', fontSize: 14 }}>{problem}</p>}
+    </Modal>
+  );
 }

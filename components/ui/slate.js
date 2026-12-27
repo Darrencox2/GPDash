@@ -108,7 +108,7 @@ export function Tile({ n, label, state = 'none', w = 64, h = 40, size = 17, titl
   return (
     <Tag className={`sl-tile sl-${state}`} title={title} onClick={onClick} style={{ width: w, minHeight: h, border: 0, cursor: onClick ? 'pointer' : undefined, ...style }}>
       <span className="sl-h" style={{ fontSize: size, fontWeight: 600 }}>{n}</span>
-      {label && <span style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.04em' }}>{label}</span>}
+      {label && <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.04em' }}>{label}</span>}
     </Tag>
   );
 }
@@ -174,7 +174,7 @@ export function Ring({ pct = 0, state = 'ok', size = 84, caption = 'available' }
       </svg>
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
         <span className="sl-h" style={{ fontSize: size * 0.25, fontWeight: 500, lineHeight: 1, color: 'var(--g-text-max)' }}>{Math.round(p)}%</span>
-        <span className="sl-d" style={{ fontSize: 9 }}>{caption}</span>
+        <span className="sl-d" style={{ fontSize: 11 }}>{caption}</span>
       </div>
     </div>
   );
@@ -202,7 +202,7 @@ export function DateBlock({ day, month, size = 52 }) {
   return (
     <div className="sl-in flex flex-col items-center justify-center" style={{ width: size, height: size, flex: 'none' }}>
       <span className="sl-h" style={{ fontSize: size * 0.36, fontWeight: 500, lineHeight: 1, color: 'var(--g-text-max)' }}>{day}</span>
-      <span className="sl-d" style={{ fontSize: 10, letterSpacing: '0.08em', textTransform: 'uppercase', marginTop: 2 }}>{month}</span>
+      <span className="sl-d" style={{ fontSize: 11, letterSpacing: '0.08em', textTransform: 'uppercase', marginTop: 2 }}>{month}</span>
     </div>
   );
 }

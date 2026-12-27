@@ -1,20 +1,20 @@
 'use client';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import MultiSelect from '@/components/ui/MultiSelect';
-import { EmptyState, useToast } from '@/components/ui';
+import { useToast } from '@/components/ui';
 import { PageTop, Panel } from '@/components/ui/slate';
 import {
   buildFacts, buildSessionFacts, runReport, collectGroupFacts, describeMeasure, isTimeDimension,
   makeConditionalColour, groupByOptionsForGrain, splitByOptionsForGrain, RANGE_OPTIONS, rangeLabel,
-  buildFilterOptions, buildReportRows, reportRowsToCsv, reportInsight, REPORT_PALETTE, REPORT_SINGLE,
+  buildFilterOptions, buildReportRows, reportRowsToCsv, reportInsight, REPORT_PALETTE as PALETTE, REPORT_SINGLE as SINGLE,
 } from '@/lib/workload-report';
 import { weeklyDigest } from '@/lib/reporting-digest';
 import ReportScheduleModal from './ReportScheduleModal';
 import ReportsLanding from './reports/ReportsLanding';
-import { Segmented, ChipGroup, Step, Disclosure, Label, Check, FIELD_STYLE } from './reports/controls';
+import { Segmented, ChipGroup, Step, Disclosure, Label, Check, FIELD_STYLE, ReportStyles } from './reports/controls';
+import { BarsView, StackedView, TrendView, TableView, DrillModal } from './reports/charts';
 import { createClient } from '@/utils/supabase/client';
 import { canEditPracticeData } from '@/lib/permissions';
-import { onKeyActivate } from '@/lib/a11y';
 
 const STATUS_OPTS = [
   { id: 'available', label: 'Available', colour: '#10b981' },
@@ -36,13 +36,11 @@ const SESSION_OPTS = [
   { id: 'am', label: 'AM', colour: '#f59e0b' },
   { id: 'pm', label: 'PM', colour: '#6366f1' },
 ];
-// Bar colours come from lib/workload-report so the emailed chart and this
-// one cannot end up different colours.
-const PALETTE = REPORT_PALETTE;
-const SINGLE = REPORT_SINGLE;
+// Bar colours (PALETTE, SINGLE) come from lib/workload-report so the emailed
+// chart and this one cannot end up different colours.
 
 const SELECT_CLASS = 'sl-in w-full';
-const NUM_STYLE = { ...FIELD_STYLE, minHeight: 36, width: 64 };
+const NUM_STYLE = { ...FIELD_STYLE, width: 68 };
 const INDENT = { paddingLeft: 12, borderLeft: '2px solid var(--sl-btn-bd)', display: 'flex', flexDirection: 'column', gap: 8 };
 
 export default function WorkloadReportBuilder({ data, huddleData }) {
@@ -321,7 +319,10 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
       <div className="sl-page">
         <PageTop headline="Reports. No appointment data yet." sub="Reports are built from the appointment export" />
         <Panel>
-          <EmptyState icon="📊" title="No CSV data yet" description="Upload a huddle CSV on the Today page to start building reports." />
+          <div style={{ padding: '36px 20px', textAlign: 'center' }}>
+            <h2 className="sl-title" style={{ marginBottom: 4 }}>Nothing to report on yet</h2>
+            <p className="sl-d" style={{ margin: '0 auto', maxWidth: '60ch', lineHeight: 1.45 }}>Upload the appointment export on the Today page. Reports, favourites and scheduled emails are all built from it.</p>
+          </div>
         </Panel>
       </div>
     );
@@ -378,7 +379,13 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
   // Rows come from lib/workload-report, shared with the CSV that scheduled
   // report emails attach — the downloaded file and the emailed one are
   // produced by the same code.
-  const copyTable = () => navigator.clipboard?.writeText(buildReportRows(result).map(r => r.join('\t')).join('\n'));
+  const copyTable = async () => {
+    try {
+      if (!navigator.clipboard) throw new Error('this browser does not allow copying from here');
+      await navigator.clipboard.writeText(buildReportRows(result).map(r => r.join('\t')).join('\n'));
+      toast?.('Table copied. Paste it into a spreadsheet or an email.', 'success');
+    } catch (e) { toast?.(`The table could not be copied: ${e?.message || 'the clipboard is not available'}`, 'error'); }
+  };
   const downloadCsv = () => {
     const blob = new Blob([reportRowsToCsv(buildReportRows(result))], { type: 'text/csv' });
     const a = document.createElement('a');
@@ -389,18 +396,21 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
   const sub = [
     `${describeMeasure(config)}, by ${groupLabel?.toLowerCase()}`,
     result.hasSplit ? `split by ${splitByOpts.find(o => o.id === splitBy)?.label.toLowerCase()}` : null,
-    rangeLabel(range).toLowerCase(),
+    typeof range === 'object' ? rangeLabel(range) : rangeLabel(range).toLowerCase(),
     filterCount > 0 ? `${filterCount} filter${filterCount === 1 ? '' : 's'}` : null,
   ].filter(Boolean).join(' · ');
   const opt = { background: 'var(--surface-2)' };
+  const timeDim = isTimeDimension(groupBy);
+  const savable = canEdit && !loadedSavedId;
 
   return (
-    <div className="sl-page">
-      <PageTop headline={reportName} sub={sub} actions={<button type="button" className="sl-btn" onClick={() => setView('gallery')}><span aria-hidden="true">←</span> All reports</button>} />
+    <div className="sl-page rp-scope">
+      <ReportStyles />
+      <PageTop headline={reportName} sub={sub} actions={<button type="button" className="sl-btn" onClick={() => setView('gallery')}>Back to reports</button>} />
 
       <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 1fr) 360px', alignItems: 'start' }}>
         {/* MAIN: the figure, what can be done with the report, the chart */}
-        <section className="sl-panel">
+        <section className="sl-panel" aria-label="The report">
           <div className="sl-head" style={{ alignItems: 'flex-start' }}>
             <div style={{ lineHeight: 1.2 }}>
               <span className="sl-d" style={{ fontSize: 13 }}>Overall</span><br />
@@ -418,8 +428,8 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
                   {savingReport ? 'Saving…' : 'Save for my practice'}
                 </button>
               )}
-              {canEdit && <button type="button" onClick={() => setShowSaveBox(s => !s)} aria-expanded={showSaveBox} className="sl-btn sl-btn-sm">{(loadedSavedId || origin === 'preset') ? 'Save as new' : 'Save report'}</button>}
-              {dirty && <button type="button" onClick={resetReport} className="sl-btn sl-btn-sm">↺ Reset</button>}
+              {canEdit && <button type="button" onClick={() => setShowSaveBox(s => !s)} aria-expanded={showSaveBox} className={`sl-btn sl-btn-sm ${origin === 'scratch' && !loadedSavedId ? 'sl-btn-primary' : ''}`}>{(loadedSavedId || origin === 'preset') ? 'Save as new' : 'Save report'}</button>}
+              {dirty && <button type="button" onClick={resetReport} className="sl-btn sl-btn-sm" title="Put the report back to how it was when it was opened">Reset</button>}
               <button type="button" onClick={copyTable} className="sl-btn sl-btn-sm" title="Copy the table to the clipboard">Copy</button>
               <button type="button" onClick={downloadCsv} className="sl-btn sl-btn-sm" title="Download the table as a CSV file">CSV</button>
               {canEdit && (loadedSavedId ? (
@@ -431,7 +441,7 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
                 // A schedule follows a saved report, so there has to be one
                 // to follow. Say why rather than hiding the button.
                 <button type="button" disabled className="sl-btn sl-btn-sm"
-                  title="Save this report first - a schedule follows the saved report, so your later edits reach the people it is emailed to">
+                  title="Save this report first. A schedule follows the saved report, so your later edits reach the people it is emailed to.">
                   Email on a schedule
                 </button>
               ))}
@@ -439,26 +449,26 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
           </div>
 
           <div style={{ padding: '14px 20px 20px' }}>
-            {dirty && loadedSavedId && <p style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--sl-tight-fg)' }}>Unsaved changes</p>}
-            {origin === 'preset' && !loadedSavedId && canEdit && <p className="sl-d" style={{ margin: '0 0 10px', fontSize: 13 }}>Save keeps this report, with your changes, for your whole practice. A saved report can be emailed on a schedule.</p>}
+            {dirty && loadedSavedId && <p role="status" style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--sl-tight-fg)' }}>Unsaved changes</p>}
+            {savable && <p className="sl-d" style={{ margin: '0 0 10px', fontSize: 13, maxWidth: '70ch' }}>{origin === 'preset' ? 'Save keeps this report, with your changes, for your whole practice.' : 'Save this report to keep it for your whole practice.'} A saved report can be emailed on a schedule.</p>}
             {showSaveBox && canEdit && (
               <div className="flex items-center flex-wrap" style={{ gap: 8, marginBottom: 12 }}>
-                <input value={newReportName} onChange={e => setNewReportName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') saveAsNew(); }} placeholder="Name this report…" aria-label="Name for the new report"
+                <input value={newReportName} onChange={e => setNewReportName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') saveAsNew(); }} placeholder="Name this report" aria-label="Name for the new report" autoFocus
                   className="sl-in" style={{ ...FIELD_STYLE, flex: '1 1 200px', maxWidth: 340 }} />
-                <button type="button" onClick={saveAsNew} disabled={savingReport || !newReportName.trim()} className="sl-btn sl-btn-sm sl-btn-primary" style={{ minHeight: 40 }}>{savingReport ? 'Saving…' : 'Save'}</button>
+                <button type="button" onClick={saveAsNew} disabled={savingReport || !newReportName.trim()} className="sl-btn sl-btn-sm" style={{ minHeight: 40 }}>{savingReport ? 'Saving…' : 'Save'}</button>
               </div>
             )}
-            {insight && <div style={{ marginBottom: 16, fontSize: 14, lineHeight: 1.45, borderRadius: 10, padding: '10px 14px', background: 'var(--sl-tight-soft)', color: 'var(--sl-tight-fg)' }}>{insight}</div>}
+            {insight && <div role="note" style={{ marginBottom: 16, fontSize: 14, lineHeight: 1.45, borderRadius: 10, padding: '10px 14px', background: 'var(--sl-tight-soft)', color: 'var(--sl-tight-fg)' }}>{insight}</div>}
             {dutyMissing ? (
-              <p className="sl-d" style={{ textAlign: 'center', padding: '40px 0', fontSize: 15, lineHeight: 1.5 }}>{usesDuty ? 'No duty doctor sessions found. The \u201cduty doctor\u201d measure needs duty slots to be set on the Today page (the slots that define who the duty clinician is).' : 'No urgent slots found in this data. The \u201cmost urgent slots\u201d measure needs an urgent slot category \u2014 set which slot types count as urgent in the Today page filter.'}</p>
+              <p className="sl-d" style={{ textAlign: 'center', padding: '40px 0', margin: '0 auto', maxWidth: '60ch', fontSize: 15, lineHeight: 1.5 }}>{usesDuty ? 'No duty doctor sessions found. The duty doctor measure needs the duty slots to be set on the Today page: they define who the duty clinician is.' : 'No urgent slots found in this data. The most urgent slots measure needs an urgent slot category: set which slot types count as urgent in the Today page filter.'}</p>
             ) : result.groups.length === 0 ? (
-              <p className="sl-d" style={{ textAlign: 'center', padding: '40px 0', fontSize: 15, lineHeight: 1.5 }}>No data matches. Widen the date range, relax the filters, or turn off &ldquo;exclude system rows&rdquo;.</p>
+              <p className="sl-d" style={{ textAlign: 'center', padding: '40px 0', margin: '0 auto', maxWidth: '60ch', fontSize: 15, lineHeight: 1.5 }}>No data matches. Widen the date range, relax the filters, or turn off Exclude system rows.</p>
             ) : (chart === 'table') ? (
               <TableView result={result} groupLabel={groupLabel} fmt={fmt} onPick={openDrill} />
-            ) : (chart === 'trend' && timeDim(groupBy)) ? (
+            ) : (chart === 'trend' && timeDim) ? (
               <TrendView result={result} fmt={fmt} isRatio={result.isRatio} refValue={refValue} refLabel={refLabel} maxVal={maxVal} onPick={openDrill} colourFor={colourFor} />
             ) : (chart === 'stacked' && result.hasSplit) ? (
-              <StackedView result={result} fmt={fmt} onPick={openDrill} />
+              <StackedView result={result} fmt={fmt} isRatio={result.isRatio} onPick={openDrill} />
             ) : (
               <BarsView result={result} fmt={fmt} maxVal={maxVal} isRatio={result.isRatio} refValue={refValue} refLabel={refLabel} onPick={openDrill} colourFor={colourFor} />
             )}
@@ -469,26 +479,26 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
         <section className="sl-panel" aria-label="Report settings" style={{ overflow: 'visible' }}>
           <Step n="1" title="Measure">
             <Segmented label="Count slots or sessions" options={[{ id: 'slots', label: 'Slots' }, { id: 'sessions', label: 'Sessions' }]} value={grain} onChange={setGrain} />
-            <Label>{isSession ? 'Count sessions that are…' : 'Count slots…'}</Label>
+            <Label>{isSession ? 'Count sessions that are' : 'Count slots that are'}</Label>
             {isSession ? (
               <>
                 <Segmented label="Sessions to count" options={SESSION_MODE_OPTS} value={num.mode} onChange={(m) => setNum(n => ({ ...n, mode: m }))} />
                 {num.mode === 'slottype' && (
                   <MultiSelect label="Slot types to include" options={filterOpts.slotTypes} selected={num.slotTypes} onChange={(v) => setNum(n => ({ ...n, slotTypes: v }))} />
                 )}
-                {num.mode === 'busiest' && <Label>The session each day with the most urgent slots — the de-facto on-call.</Label>}
+                {num.mode === 'busiest' && <Label>The session each day with the most urgent slots: in effect, who was on call.</Label>}
                 {num.mode === 'duty' && <Label>The session where the clinician was the duty doctor, using the duty slots set on the Today page.</Label>}
                 <Label>Restrict to</Label>
-                <ChipGroup options={SESSION_OPTS} selected={num.sessions} onChange={(v) => setNum(n => ({ ...n, sessions: v }))} allLabel="AM+PM" />
+                <ChipGroup label="Restrict to morning or afternoon" options={SESSION_OPTS} selected={num.sessions} onChange={(v) => setNum(n => ({ ...n, sessions: v }))} allLabel="AM and PM" />
               </>
             ) : (
               <>
                 <Label>Slot types</Label>
                 <MultiSelect label="All slot types" options={filterOpts.slotTypes} selected={globalFilter.slotTypes} onChange={(v) => setGlobalFilter(f => ({ ...f, slotTypes: v }))} />
                 <Label>Status</Label>
-                <ChipGroup options={STATUS_OPTS} selected={num.statuses} onChange={(v) => setNum(n => ({ ...n, statuses: v }))} />
+                <ChipGroup label="Status" options={STATUS_OPTS} selected={num.statuses} onChange={(v) => setNum(n => ({ ...n, statuses: v }))} />
                 <Label>Category</Label>
-                <ChipGroup options={CATEGORY_OPTS} selected={num.categories} onChange={(v) => setNum(n => ({ ...n, categories: v }))} />
+                <ChipGroup label="Category" options={CATEGORY_OPTS} selected={num.categories} onChange={(v) => setNum(n => ({ ...n, categories: v }))} />
               </>
             )}
             <Label style={{ marginTop: 4 }}>Show as</Label>
@@ -496,25 +506,25 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
               <option value="none" style={opt}>Count (raw number)</option>
               <option value="group" style={opt}>% of each group&rsquo;s total</option>
               <option value="total" style={opt}>% of overall total (share)</option>
-              <option value="custom" style={opt}>% of a custom subset…</option>
+              <option value="custom" style={opt}>% of a custom subset</option>
             </select>
             {denomMode === 'custom' && (
               <div style={INDENT}>
-                <Label>…as a % of {isSession ? 'sessions' : 'slots'} that are:</Label>
+                <Label>As a % of {isSession ? 'sessions' : 'slots'} that are</Label>
                 {isSession ? (
                   <>
                     <Segmented label="Sessions to divide by" options={SESSION_MODE_OPTS} value={denom.mode} onChange={(m) => setDenom(d => ({ ...d, mode: m }))} />
                     {denom.mode === 'slottype' && (
                       <MultiSelect label="Slot types to include" options={filterOpts.slotTypes} selected={denom.slotTypes} onChange={(v) => setDenom(d => ({ ...d, slotTypes: v }))} />
                     )}
-                    <ChipGroup options={SESSION_OPTS} selected={denom.sessions} onChange={(v) => setDenom(d => ({ ...d, sessions: v }))} allLabel="AM+PM" />
+                    <ChipGroup label="Divide by morning or afternoon" options={SESSION_OPTS} selected={denom.sessions} onChange={(v) => setDenom(d => ({ ...d, sessions: v }))} allLabel="AM and PM" />
                   </>
                 ) : (
                   <>
                     <Label>Status</Label>
-                    <ChipGroup options={STATUS_OPTS} selected={denom.statuses} onChange={(v) => setDenom(d => ({ ...d, statuses: v }))} />
+                    <ChipGroup label="Divide by status" options={STATUS_OPTS} selected={denom.statuses} onChange={(v) => setDenom(d => ({ ...d, statuses: v }))} />
                     <Label>Category</Label>
-                    <ChipGroup options={CATEGORY_OPTS} selected={denom.categories} onChange={(v) => setDenom(d => ({ ...d, categories: v }))} />
+                    <ChipGroup label="Divide by category" options={CATEGORY_OPTS} selected={denom.categories} onChange={(v) => setDenom(d => ({ ...d, categories: v }))} />
                   </>
                 )}
               </div>
@@ -526,7 +536,7 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
             <select value={groupBy} onChange={e => setGroupBy(e.target.value)} aria-label="Group by" className={SELECT_CLASS} style={FIELD_STYLE}>
               {groupByOpts.map(o => <option key={o.id} value={o.id} style={opt}>{o.label}</option>)}
             </select>
-            <Label>Compare by (series)</Label>
+            <Label>Compare by</Label>
             <select value={splitBy} onChange={e => setSplitBy(e.target.value)} aria-label="Compare by" className={SELECT_CLASS} style={FIELD_STYLE}>
               {splitByOpts.filter(o => o.id !== groupBy).map(o => <option key={o.id} value={o.id} style={opt}>{o.label}</option>)}
             </select>
@@ -549,7 +559,7 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
                     <input type="number" min="0" max="104" value={range.backWeeks} aria-label="Weeks back"
                       onChange={e => setRange(r => ({ ...r, backWeeks: Math.max(0, parseInt(e.target.value) || 0) }))}
                       className="sl-in" style={NUM_STYLE} />
-                    <Label>weeks back →</Label>
+                    <Label>weeks back and</Label>
                     <input type="number" min="0" max="104" value={range.fwdWeeks} aria-label="Weeks ahead"
                       onChange={e => setRange(r => ({ ...r, fwdWeeks: Math.max(0, parseInt(e.target.value) || 0) }))}
                       className="sl-in" style={NUM_STYLE} />
@@ -558,28 +568,29 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
                 ) : (
                   <div className="flex items-center flex-wrap" style={{ gap: 8 }}>
                     <input type="date" value={range.from || ''} aria-label="From" onChange={e => setRange(r => ({ ...r, from: e.target.value }))}
-                      className="sl-in" style={{ ...FIELD_STYLE, minHeight: 36 }} />
+                      className="sl-in" style={FIELD_STYLE} />
                     <Label>to</Label>
                     <input type="date" value={range.to || ''} aria-label="To" onChange={e => setRange(r => ({ ...r, to: e.target.value }))}
-                      className="sl-in" style={{ ...FIELD_STYLE, minHeight: 36 }} />
+                      className="sl-in" style={FIELD_STYLE} />
                   </div>
                 )}
                 <Label>{rangeLabel(range)}</Label>
               </div>
             )}
             <Label style={{ marginTop: 4 }}>Chart</Label>
-            <Segmented label="Chart" options={[{ id: 'bars', label: 'Bars' }, { id: 'stacked', label: 'Stacked' }, { id: 'trend', label: 'Trend' }, { id: 'table', label: 'Table' }]} value={chart} onChange={setChart} disabledIds={[...(timeDim(groupBy) ? [] : ['trend']), ...(result.hasSplit ? [] : ['stacked'])]} />
+            <Segmented label="Chart" options={[{ id: 'bars', label: 'Bars' }, { id: 'stacked', label: 'Stacked' }, { id: 'trend', label: 'Trend' }, { id: 'table', label: 'Table' }]} value={chart} onChange={setChart} disabledIds={[...(timeDim ? [] : ['trend']), ...(result.hasSplit ? [] : ['stacked'])]}
+              disabledWhy={{ trend: 'Trend needs the report grouped by a date, such as week or month', stacked: 'Stacked needs something chosen under Compare by' }} />
             <Label style={{ marginTop: 4 }}>Bar colour</Label>
             <Segmented label="Bar colour" options={[{ id: 'multi', label: 'Multi' }, { id: 'single', label: 'Single' }, { id: 'conditional', label: 'Conditional' }]} value={colourMode} onChange={setColourMode} />
             {colourMode === 'conditional' && (
               <div style={INDENT}>
-                <Segmented label="Conditional colour" options={[{ id: 'auto', label: 'Auto (vs reference)' }, { id: 'custom', label: 'Custom' }]} value={condMode} onChange={setCondMode} />
+                <Segmented label="Conditional colour" options={[{ id: 'auto', label: 'Against the reference' }, { id: 'custom', label: 'Custom' }]} value={condMode} onChange={setCondMode} />
                 {condMode === 'custom' && (
                   <div className="flex items-center flex-wrap" style={{ gap: 8 }}>
-                    <Label>Red ≤</Label>
-                    <input value={condLow} onChange={e => setCondLow(e.target.value)} placeholder="low" aria-label="Red at or below" className="sl-in" style={{ ...NUM_STYLE, borderColor: 'var(--sl-short)' }} />
-                    <Label>Green ≥</Label>
-                    <input value={condHigh} onChange={e => setCondHigh(e.target.value)} placeholder="high" aria-label="Green at or above" className="sl-in" style={{ ...NUM_STYLE, borderColor: 'var(--sl-ok)' }} />
+                    <span className="sl-r" style={{ gap: 8 }}><Label>Red at or below</Label>
+                      <input value={condLow} onChange={e => setCondLow(e.target.value)} inputMode="decimal" aria-label="Red at or below" className="sl-in" style={NUM_STYLE} /></span>
+                    <span className="sl-r" style={{ gap: 8 }}><Label>Green at or above</Label>
+                      <input value={condHigh} onChange={e => setCondHigh(e.target.value)} inputMode="decimal" aria-label="Green at or above" className="sl-in" style={NUM_STYLE} /></span>
                   </div>
                 )}
                 <Check label="Invert (less is better)" checked={condInvert} onChange={setCondInvert} />
@@ -588,12 +599,12 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
           </Step>
 
           <Step n="4" title="Refine">
-            <Disclosure title="Filter data" badge={filterCount || null} defaultOpen={filterCount > 0}>
+            <Disclosure title="Filter data" badge={filterCount || null} badgeLabel={`${filterCount} filter${filterCount === 1 ? '' : 's'} on`} defaultOpen={filterCount > 0}>
               <MultiSelect label="Clinicians" options={filterOpts.clinicians} selected={globalFilter.clinicianIds} onChange={(v) => setGlobalFilter(f => ({ ...f, clinicianIds: v }))} />
-              {filterOpts.roles.length > 1 && (<><Label>Role</Label><ChipGroup options={filterOpts.roles.map((r, i) => ({ ...r, colour: PALETTE[i % PALETTE.length] }))} selected={globalFilter.roles} onChange={(v) => setGlobalFilter(f => ({ ...f, roles: v }))} /></>)}
-              {!isSession && filterOpts.locations.length > 1 && (<><Label>Site</Label><ChipGroup options={filterOpts.locations.map((l, i) => ({ ...l, colour: PALETTE[i % PALETTE.length] }))} selected={globalFilter.locations} onChange={(v) => setGlobalFilter(f => ({ ...f, locations: v }))} /></>)}
+              {filterOpts.roles.length > 1 && (<><Label>Role</Label><ChipGroup label="Role" options={filterOpts.roles.map((r, i) => ({ ...r, colour: PALETTE[i % PALETTE.length] }))} selected={globalFilter.roles} onChange={(v) => setGlobalFilter(f => ({ ...f, roles: v }))} /></>)}
+              {!isSession && filterOpts.locations.length > 1 && (<><Label>Site</Label><ChipGroup label="Site" options={filterOpts.locations.map((l, i) => ({ ...l, colour: PALETTE[i % PALETTE.length] }))} selected={globalFilter.locations} onChange={(v) => setGlobalFilter(f => ({ ...f, locations: v }))} /></>)}
               <Label>Session</Label>
-              <ChipGroup options={SESSION_OPTS} selected={globalFilter.sessions} onChange={(v) => setGlobalFilter(f => ({ ...f, sessions: v }))} allLabel="AM+PM" />
+              <ChipGroup label="Session" options={SESSION_OPTS} selected={globalFilter.sessions} onChange={(v) => setGlobalFilter(f => ({ ...f, sessions: v }))} allLabel="AM and PM" />
               {filterCount > 0 && <button type="button" onClick={() => setGlobalFilter({ clinicianIds: [], roles: [], locations: [], slotTypes: [], sessions: [] })} className="sl-link" style={{ alignSelf: 'flex-start' }}>Clear all filters</button>}
             </Disclosure>
             <Disclosure title="Sort, limit and reference">
@@ -604,7 +615,7 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
               {refOn && (
                 <div className="flex items-center flex-wrap" style={{ gap: 8, paddingLeft: 26 }}>
                   <Segmented label="Reference line" options={[{ id: 'auto', label: result.isRatio ? 'Fair share' : 'Average' }, { id: 'custom', label: 'Custom' }]} value={refMode} onChange={setRefMode} />
-                  {refMode === 'custom' && <input value={refCustom} onChange={e => setRefCustom(e.target.value)} placeholder="value" aria-label="Reference value" className="sl-in" style={{ ...NUM_STYLE, width: 72 }} />}
+                  {refMode === 'custom' && <input value={refCustom} onChange={e => setRefCustom(e.target.value)} inputMode="decimal" placeholder="Value" aria-label="Reference value" className="sl-in" style={{ ...NUM_STYLE, width: 80 }} />}
                 </div>
               )}
             </Disclosure>
@@ -614,176 +625,6 @@ export default function WorkloadReportBuilder({ data, huddleData }) {
 
       {drill && <DrillModal drill={drill} isSession={isSession} onClose={() => setDrill(null)} />}
       {scheduleModal}
-    </div>
-  );
-}
-
-function timeDim(d) { return isTimeDimension(d); }
-
-// ── Bars ────────────────────────────────────────────────────────────────
-function BarsView({ result, fmt, maxVal, isRatio, refValue, refLabel, onPick, colourFor }) {
-  const multi = result.hasSplit && result.series.length > 1;
-  return (
-    <div className="space-y-2.5">
-      {multi && <div className="flex flex-wrap gap-3 mb-2">{result.series.map((s, i) => <span key={s.key} className="flex items-center gap-1 text-[13px] text-slate-400"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: PALETTE[i % PALETTE.length] }} />{s.label}</span>)}</div>}
-      {result.groups.map((g, gi) => (
-        <div key={g.key} className="flex items-center gap-3">
-          <div className="w-32 lg:w-40 text-sm font-medium text-slate-300 truncate text-right" title={g.label}>{g.label}</div>
-          <div className="flex-1 min-w-0">
-            {multi ? (
-              <div className="space-y-1">
-                {result.series.map((s, si) => { const cell = g.cells[s.key]; const w = (cell.value / maxVal) * 100;
-                  return (
-                    <div key={s.key} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => onPick && onPick(g.key, g.label, s.key, s.label)} className="relative h-4 rounded overflow-hidden cursor-pointer" style={{ background: 'var(--g-tile)' }} title="Click to drill down">
-                      <div className="absolute left-0 top-0 bottom-0 rounded" style={{ width: `${Math.max(w, 0.5)}%`, background: PALETTE[si % PALETTE.length], opacity: 0.9 }} />
-                      <span className="absolute right-1.5 top-0 bottom-0 flex items-center text-[11px] font-medium text-slate-200">{fmt(cell.value)}</span>
-                    </div>
-                  ); })}
-              </div>
-            ) : (
-              <div role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => onPick && onPick(g.key, g.label)} className="relative h-8 rounded-lg overflow-hidden cursor-pointer group" style={{ background: 'var(--g-tile)' }} title="Click to drill down">
-                <div className="absolute left-0 top-0 bottom-0 rounded-lg transition-all group-hover:brightness-110" style={{ width: `${Math.max((g.value / maxVal) * 100, 1)}%`, background: colourFor(g.value, gi), opacity: 0.9 }} />
-                {refValue != null && <div className="absolute top-0 bottom-0" style={{ left: `${(refValue / maxVal) * 100}%`, width: 2, background: 'var(--g-marker)' }} title={refLabel} />}
-                <div className="absolute inset-0 flex items-center px-3">
-                  <span className="text-sm font-bold text-ink-max drop-shadow">{fmt(g.value)}</span>
-                  {isRatio && <span className="text-[11px] text-ink-max/75 ml-2">{g.numerator}/{g.denominator}</span>}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      ))}
-      {refValue != null && !multi && (
-        <div className="flex items-center gap-2 pt-2.5 mt-1 text-[13px] text-slate-400" style={{ borderTop: '1px solid var(--g-border)' }}>
-          <span className="inline-block align-middle" style={{ width: 2, height: 12, background: 'var(--g-marker)' }} />
-          <span>{refLabel} · {result.groups.length} group{result.groups.length === 1 ? '' : 's'} · click a bar to drill down</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ── Stacked ─────────────────────────────────────────────────────────────
-function StackedView({ result, fmt, onPick }) {
-  const totals = result.groups.map(g => result.series.reduce((s, ser) => s + (g.cells[ser.key]?.value || 0), 0));
-  const maxTotal = Math.max(...totals, 1);
-  return (
-    <div className="space-y-2.5">
-      <div className="flex flex-wrap gap-3 mb-2">{result.series.map((s, i) => <span key={s.key} className="flex items-center gap-1 text-[13px] text-slate-400"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: PALETTE[i % PALETTE.length] }} />{s.label}</span>)}</div>
-      {result.groups.map((g, gi) => { const total = totals[gi];
-        return (
-          <div key={g.key} className="flex items-center gap-3">
-            <div className="w-32 lg:w-40 text-sm font-medium text-slate-300 truncate text-right" title={g.label}>{g.label}</div>
-            <div className="flex-1 relative h-8 rounded-lg overflow-hidden flex" style={{ background: 'var(--g-tile)' }}>
-              {result.series.map((s, si) => { const v = g.cells[s.key]?.value || 0; const w = (v / maxTotal) * 100; if (w <= 0) return null;
-                return <div key={s.key} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => onPick && onPick(g.key, g.label, s.key, s.label)} title={`${s.label}: ${fmt(v)} — click to drill down`} className="cursor-pointer hover:brightness-110 transition-all" style={{ width: `${w}%`, background: PALETTE[si % PALETTE.length], opacity: 0.9 }} />; })}
-              <span className="absolute right-2.5 top-0 bottom-0 flex items-center text-xs font-bold text-ink-max drop-shadow pointer-events-none">{fmt(total)}</span>
-            </div>
-          </div>
-        ); })}
-    </div>
-  );
-}
-
-// ── Trend ───────────────────────────────────────────────────────────────
-function TrendView({ result, fmt, isRatio, refValue, refLabel, maxVal, onPick, colourFor }) {
-  const groups = result.groups;
-  const W = 740, H = 260, padL = 44, padR = 18, padT = 18, padB = 42;
-  const innerW = W - padL - padR, innerH = H - padT - padB;
-  const multi = result.hasSplit && result.series.length > 1;
-  const localMax = Math.max(maxVal, ...groups.flatMap(g => multi ? result.series.map(s => g.cells[s.key]?.value || 0) : [g.value]), isRatio ? 100 : 1);
-  const x = (i) => padL + (groups.length === 1 ? innerW / 2 : (i / (groups.length - 1)) * innerW);
-  const y = (v) => padT + innerH - (v / localMax) * innerH;
-  const grid = [0, 0.25, 0.5, 0.75, 1].map(f => ({ v: localMax * f, yy: y(localMax * f) }));
-  const lineFor = (valFn) => groups.map((g, i) => `${i === 0 ? 'M' : 'L'} ${x(i).toFixed(1)} ${y(valFn(g)).toFixed(1)}`).join(' ');
-  const single = '#818cf8';
-  return (
-    <div className="w-full overflow-x-auto">
-      {multi && <div className="flex flex-wrap gap-3 mb-2">{result.series.map((s, i) => <span key={s.key} className="flex items-center gap-1 text-[13px] text-slate-400"><span className="w-3 h-0.5" style={{ background: PALETTE[i % PALETTE.length] }} />{s.label}</span>)}</div>}
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', minWidth: 480 }}>
-        <defs><linearGradient id="trendfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#818cf8" stopOpacity="0.28" /><stop offset="100%" stopColor="#818cf8" stopOpacity="0.02" /></linearGradient></defs>
-        {grid.map((gl, i) => (<g key={i}><line x1={padL} y1={gl.yy} x2={W - padR} y2={gl.yy} style={{ stroke: 'var(--g-border)' }} /><text x={padL - 8} y={gl.yy + 3} textAnchor="end" style={{ fontSize:12, fill: 'var(--g-text-mid)' }}>{isRatio ? `${Math.round(gl.v)}%` : Math.round(gl.v)}</text></g>))}
-        {refValue != null && <g><line x1={padL} y1={y(refValue)} x2={W - padR} y2={y(refValue)} style={{ stroke: 'var(--g-label)' }} strokeDasharray="5 3" /><text x={W - padR} y={y(refValue) - 4} textAnchor="end" style={{ fontSize:12, fill: 'var(--g-text-hi)' }}>{refLabel}</text></g>}
-        {multi ? result.series.map((s, si) => (
-          <g key={s.key}>
-            <path d={lineFor(g => g.cells[s.key]?.value || 0)} fill="none" stroke={PALETTE[si % PALETTE.length]} strokeWidth="2.5" strokeLinejoin="round" />
-            {groups.map((g, i) => <circle key={g.key} cx={x(i)} cy={y(g.cells[s.key]?.value || 0)} r="3" fill={PALETTE[si % PALETTE.length]} style={{ stroke: 'var(--g-ink-2)' }} strokeWidth="1.5" />)}
-          </g>
-        )) : (
-          <g>
-            <path d={`${lineFor(g => g.value)} L ${x(groups.length - 1).toFixed(1)} ${(padT + innerH).toFixed(1)} L ${x(0).toFixed(1)} ${(padT + innerH).toFixed(1)} Z`} fill="url(#trendfill)" />
-            <path d={lineFor(g => g.value)} fill="none" stroke={single} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />
-            {groups.map((g, i) => (<g key={g.key} className="cursor-pointer" onClick={() => onPick && onPick(g.key, g.label)}><circle cx={x(i)} cy={y(g.value)} r="4.5" fill={colourFor ? colourFor(g.value, i) : single} style={{ stroke: 'var(--g-ink)' }} strokeWidth="2" /><text x={x(i)} y={y(g.value) - 11} textAnchor="middle" style={{ fontSize:12, fontWeight: 700, fill: 'var(--g-text-hi)' }}>{fmt(g.value)}</text></g>))}
-          </g>
-        )}
-        {groups.map((g, i) => <text key={g.key} x={x(i)} y={H - padB + 18} textAnchor="middle" style={{ fontSize:12, fill: 'var(--g-text-mid)' }} transform={groups.length > 8 ? `rotate(-35 ${x(i)} ${H - padB + 18})` : undefined}>{g.label.replace('w/c ', '')}</text>)}
-      </svg>
-    </div>
-  );
-}
-
-// ── Table ───────────────────────────────────────────────────────────────
-function TableView({ result, groupLabel, fmt, onPick }) {
-  const multi = result.hasSplit && result.series.length > 1;
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left" style={{ borderCollapse: 'collapse' }}>
-        <thead>
-          <tr style={{ borderBottom: '1px solid var(--g-line)' }}>
-            <th className="text-xs font-semibold uppercase tracking-wider text-slate-400 py-2 pr-4">{groupLabel}</th>
-            {multi ? result.series.map(s => <th key={s.key} className="text-xs font-semibold uppercase tracking-wider text-slate-400 py-2 px-3 text-right">{s.label}</th>)
-              : (<>{result.isRatio && <th className="text-xs text-slate-400 py-2 px-3 text-right uppercase tracking-wider font-semibold">Num</th>}{result.isRatio && <th className="text-xs text-slate-400 py-2 px-3 text-right uppercase tracking-wider font-semibold">Denom</th>}<th className="text-xs text-slate-400 py-2 pl-3 text-right uppercase tracking-wider font-semibold">{result.isRatio ? '%' : 'Count'}</th></>)}
-          </tr>
-        </thead>
-        <tbody>
-          {result.groups.map(g => (
-            <tr key={g.key} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => onPick && onPick(g.key, g.label)} className="cursor-pointer hover:bg-white/5" style={{ borderBottom: '1px solid var(--g-tile)' }}>
-              <td className="text-sm text-slate-200 py-2 pr-4">{g.label}</td>
-              {multi ? result.series.map(s => <td key={s.key} className="text-sm text-indigo-300 font-medium py-2 px-3 text-right tabular-nums">{fmt(g.cells[s.key]?.value || 0)}</td>)
-                : (<>{result.isRatio && <td className="text-sm text-slate-400 py-2 px-3 text-right tabular-nums">{g.numerator}</td>}{result.isRatio && <td className="text-sm text-slate-400 py-2 px-3 text-right tabular-nums">{g.denominator}</td>}<td className="text-sm font-bold text-indigo-300 py-2 pl-3 text-right tabular-nums">{fmt(g.value)}</td></>)}
-            </tr>
-          ))}
-        </tbody>
-        {!multi && (
-          <tfoot><tr style={{ borderTop: '1px solid var(--g-line)' }}>
-            <td className="text-sm font-semibold text-slate-300 py-2 pr-4">Total / overall</td>
-            {result.isRatio && <td className="text-sm text-slate-300 py-2 px-3 text-right tabular-nums">{result.totalNum}</td>}
-            {result.isRatio && <td className="text-sm text-slate-300 py-2 px-3 text-right tabular-nums">{result.totalDenom}</td>}
-            <td className="text-sm font-bold text-indigo-200 py-2 pl-3 text-right tabular-nums">{fmt(result.totalValue)}</td>
-          </tr></tfoot>
-        )}
-      </table>
-    </div>
-  );
-}
-
-// ── Drill-down modal ────────────────────────────────────────────────────
-function DrillModal({ drill, isSession, onClose }) {
-  const { groupLabel, seriesLabel, facts } = drill;
-  const totalCount = facts.reduce((s, f) => s + (f.count || 0), 0);
-  const byDate = {};
-  facts.forEach(f => { (byDate[f.iso] = byDate[f.iso] || []).push(f); });
-  const dates = Object.keys(byDate).sort();
-  return (
-    <div onClick={onClose} className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(2,6,23,0.72)' }}>
-      <div role="dialog" aria-modal="true" aria-label={`Records behind ${groupLabel}`} onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key === 'Escape') onClose(); }} className="sl-panel sl-page w-full flex flex-col" style={{ maxWidth: 560, maxHeight: '80vh' }}>
-        <div className="sl-head" style={{ flexWrap: 'nowrap', flex: 'none' }}>
-          <div className="min-w-0"><h2 className="sl-title">{groupLabel}{seriesLabel ? ` · ${seriesLabel}` : ''}</h2><span className="sl-d" style={{ fontSize: 13 }}>{totalCount} {isSession ? 'session' : 'slot'}{totalCount === 1 ? '' : 's'} across {dates.length} day{dates.length === 1 ? '' : 's'}</span></div>
-          <button type="button" autoFocus onClick={onClose} className="sl-btn sl-btn-sm" aria-label="Close" style={{ flex: 'none' }}>Close</button>
-        </div>
-        <div className="overflow-y-auto flex flex-col" style={{ padding: 16, gap: 8 }}>
-          {dates.length === 0 && <p className="sl-d" style={{ textAlign: 'center', padding: '24px 0', margin: 0 }}>No underlying records.</p>}
-          {dates.map(iso => { const rows = byDate[iso]; const d = new Date(iso + 'T00:00:00');
-            return (
-              <div key={iso} className="sl-in" style={{ padding: 10 }}>
-                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--g-text-soft)', marginBottom: 6 }}>{d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</div>
-                <div className="flex flex-wrap" style={{ gap: 5 }}>
-                  {rows.map((f, i) => <span key={i} className="sl-chip sl-chip-mute" style={{ whiteSpace: 'normal' }}>{f.session.toUpperCase()}{isSession ? ` · ${f.clinicianName}${f.isBusiestUrgent ? ' · most urgent' : ''}${f.urgentCount ? ` · ${f.urgentCount} urgent` : ''}` : ` · ${f.clinicianName} · ${f.slotType} · ${f.status}${f.count > 1 ? ` ×${f.count}` : ''}`}</span>)}
-                </div>
-              </div>
-            ); })}
-        </div>
-      </div>
     </div>
   );
 }

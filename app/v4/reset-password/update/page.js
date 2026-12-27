@@ -4,7 +4,12 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import { mapAuthError } from '@/lib/friendly-errors';
-import { AuthCard, formStyles as f, isPasswordValid, PasswordChecklist, PASSWORD_RULE_TEXT } from '../../_lib/auth-ui';
+import Link from 'next/link';
+import { AuthCard, primaryButton, isPasswordValid, PasswordChecklist, PASSWORD_RULE_TEXT } from '../../_lib/auth-ui';
+import { CodeField, Notice, TextField } from '@/app/_lib/public-ui';
+import { useErrorFocus } from '@/app/_lib/useErrorFocus';
+
+const NOT_CONFIGURED = 'Password reset is not available: the site is missing its database settings. Tell the person who runs GPDash.';
 
 export default function ResetPasswordUpdatePage() {
   const router = useRouter();
@@ -14,6 +19,9 @@ export default function ResetPasswordUpdatePage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
+  // Which field a validation message is about, so it can be marked and focused.
+  const [errorField, setErrorField] = useState(null);
+  const errorRef = useErrorFocus(error);
 
   // Establish a session from the reset link. Supabase can deliver the
   // recovery in three shapes depending on project/email-template config:
@@ -25,7 +33,7 @@ export default function ResetPasswordUpdatePage() {
   // (now-default) shapes always showed "invalid" even when perfectly valid.
   useEffect(() => {
     if (!supabase) {
-      setError('Supabase not configured.');
+      setError(NOT_CONFIGURED);
       return;
     }
     let cancelled = false;
@@ -83,7 +91,7 @@ export default function ResetPasswordUpdatePage() {
           } catch { /* no MFA - nothing to do */ }
         }
       } catch {
-        if (!cancelled) setError('Invalid or expired reset link. Please request a new one.');
+        if (!cancelled) setError('This reset link has expired or has already been used. Links in email are often opened by a scanner first, which spends them. Request a new code and enter it instead.');
       }
     };
 
@@ -103,20 +111,24 @@ export default function ResetPasswordUpdatePage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setErrorField(null);
     if (!supabase) {
-      setError('Supabase not configured.');
+      setError(NOT_CONFIGURED);
       return;
     }
     if (!isPasswordValid(password)) {
+      setErrorField('password');
       setError(PASSWORD_RULE_TEXT + '.');
       return;
     }
     if (password !== confirmPassword) {
-      setError('Passwords do not match.');
+      setErrorField('confirm');
+      setError('The two passwords do not match.');
       return;
     }
     if (mfaFactorId && mfaCode.length !== 6) {
-      setError('Your account is protected by two-factor authentication. Enter the 6-digit code from your authenticator app in the field above, then save.');
+      setErrorField('mfa');
+      setError('Your account is protected by two-step sign-in. Enter the 6-digit code from your authenticator app, then save.');
       return;
     }
     setLoading(true);
@@ -124,6 +136,7 @@ export default function ResetPasswordUpdatePage() {
       const { error: mfaErr } = await supabase.auth.mfa.challengeAndVerify({ factorId: mfaFactorId, code: mfaCode });
       if (mfaErr) {
         setLoading(false);
+        setErrorField('mfa');
         setError(mapAuthError(mfaErr.message));
         return;
       }
@@ -145,70 +158,50 @@ export default function ResetPasswordUpdatePage() {
     }
   };
 
+  // The link could not be used and there is no session: nothing on the
+  // form can work, so say so and offer the way back instead of a dead form.
+  if (!ready && error && !loading) {
+    return (
+      <AuthCard title={supabase ? 'This reset link cannot be used' : 'Password reset is not available'}>
+        <Notice tone="short" style={{ marginBottom: 16 }}>{error}</Notice>
+        <Link href="/v4/reset-password" className={primaryButton}>Request a new code</Link>
+        <div style={{ textAlign: 'center', marginTop: 8 }}>
+          <Link href="/v4/login" className="sl-link" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 14 }}>Back to sign in</Link>
+        </div>
+      </AuthCard>
+    );
+  }
+
   return (
-    <AuthCard title="Set new password" subtitle="Choose a strong password">
-      <form onSubmit={handleSubmit}>
-        {error && <div style={f.errorBox}>{error}</div>}
+    <AuthCard title="Set a new password" subtitle={ready ? 'Choose a password you have not used here before.' : 'Checking your reset link…'}>
+      <form onSubmit={handleSubmit} aria-busy={!ready || undefined}>
+        {error && <Notice tone="short" id="update-error" ref={errorRef} style={{ marginBottom: 16 }}>{error}</Notice>}
         {mfaFactorId && (
-          <div style={f.field}>
-            <label style={f.label}>Authenticator code</label>
-            <input
-              style={f.input}
-              value={mfaCode}
-              onChange={(e) => setMfaCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              placeholder="123456"
-            />
-            <p className="text-caption text-mid mt-1.5">
-              Your account has two-factor authentication, so a code from your authenticator app is needed to change the password.
-            </p>
-          </div>
+          <CodeField
+            id="update-mfa" label="Authenticator code" value={mfaCode} onChange={setMfaCode}
+            invalid={errorField === 'mfa'} describedBy={errorField === 'mfa' ? 'update-error' : undefined}
+            hint="Your account has two-step sign-in, so a code from your authenticator app is needed to change the password."
+          />
         )}
 
-        <div style={f.field}>
-          <label style={f.label}>New password</label>
-          <input
-            type="password"
-            required
-            autoComplete="new-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={f.input}
-            placeholder="At least 8 characters"
-            disabled={!ready}
+        <div style={{ marginBottom: 16 }}>
+          <TextField
+            id="update-password" label="New password" type="password" required autoComplete="new-password"
+            value={password} onChange={(e) => setPassword(e.target.value)} disabled={!ready}
+            invalid={errorField === 'password'} describedBy="update-password-rules" style={{ marginBottom: 0 }}
           />
-          <PasswordChecklist password={password} />
+          <PasswordChecklist password={password} id="update-password-rules" />
         </div>
 
-        <div style={f.field}>
-          <label style={f.label}>Confirm password</label>
-          <input
-            type="password"
-            required
-            autoComplete="new-password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            style={{
-              ...f.input,
-              borderColor: passwordsMatch ? f.input.border : 'rgba(239,68,68,0.5)',
-            }}
-            placeholder="Re-enter password"
-            disabled={!ready}
-          />
-          {!passwordsMatch && (
-            <div className="mt-1.5 text-caption text-red-300">
-              Passwords don't match yet.
-            </div>
-          )}
-        </div>
+        <TextField
+          id="update-confirm" label="Confirm new password" type="password" required autoComplete="new-password"
+          value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} disabled={!ready}
+          error={!passwordsMatch ? 'The two passwords do not match yet.' : undefined}
+          invalid={errorField === 'confirm'}
+        />
 
-        <button
-          type="submit"
-          disabled={loading || !ready}
-          style={{ ...f.button, ...((loading || !ready) ? f.buttonDisabled : {}) }}
-        >
-          {loading ? 'Updating...' : 'Update password'}
+        <button type="submit" disabled={loading || !ready} aria-busy={loading || undefined} className={primaryButton}>
+          {loading ? 'Saving…' : 'Save new password'}
         </button>
       </form>
     </AuthCard>

@@ -39,7 +39,9 @@ import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
-import { AuthCard, formStyles as f, isPasswordValid, PasswordChecklist, PASSWORD_RULE_TEXT } from '../_lib/auth-ui';
+import { AuthCard, primaryButton, quietButton, isPasswordValid, PasswordChecklist, PASSWORD_RULE_TEXT } from '../_lib/auth-ui';
+import { CodeField, Notice, TextField } from '@/app/_lib/public-ui';
+import { useErrorFocus } from '@/app/_lib/useErrorFocus';
 import { mapAuthError } from '@/lib/friendly-errors';
 import { getSiteUrl } from '@/lib/site-url';
 
@@ -72,6 +74,9 @@ function SignupPageInner() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // Which field a validation message is about, so it can be marked and focused.
+  const [errorField, setErrorField] = useState(null);
+  const errorRef = useErrorFocus(error);
 
   const [code, setCode] = useState('');
   const [verifyLoading, setVerifyLoading] = useState(false);
@@ -84,13 +89,15 @@ function SignupPageInner() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (!lastName.trim()) { setError('Please enter your surname.'); return; }
+    setErrorField(null);
+    if (!lastName.trim()) { setErrorField('surname'); setError('Enter your surname.'); return; }
     if (!isPasswordValid(password)) {
+      setErrorField('password');
       setError(PASSWORD_RULE_TEXT + '.');
       return;
     }
-    if (password !== confirmPassword) { setError('Passwords do not match.'); return; }
-    if (!supabase) { setError('Supabase not configured. Check Vercel environment variables.'); return; }
+    if (password !== confirmPassword) { setErrorField('confirm'); setError('The two passwords do not match.'); return; }
+    if (!supabase) { setError('Sign-up is not available: the site is missing its database settings. Tell the person who runs GPDash.'); return; }
 
     setLoading(true);
     const combinedName = `${firstName.trim()} ${lastName.trim()}`.trim();
@@ -203,10 +210,10 @@ function SignupPageInner() {
       const raw = String(err.message || '').toLowerCase();
       if (raw.includes('expired') || raw.includes('invalid') || raw.includes('not found')) {
         setError(
-          'This code didn\'t work. If you signed up more than once or clicked Resend, only the most recent code is valid — check your inbox for the latest email and try again. If you\'re sure you\'re using the most recent code, click Resend.'
+          'That code did not work. If you signed up more than once or pressed Resend, only the newest code is valid. Check your inbox for the latest email and try again. If you are sure this is the newest code, press Resend code.'
         );
       } else {
-        setError(err.message);
+        setError(mapAuthError(err.message));
       }
       return;
     }
@@ -222,7 +229,7 @@ function SignupPageInner() {
       router.push(next);
       router.refresh();
     } else {
-      setError('Verified, but no session was returned. Try signing in.');
+      setError('Your email is confirmed, but you were not signed in automatically. Go to the sign-in page and sign in with your password.');
     }
   };
 
@@ -269,9 +276,9 @@ function SignupPageInner() {
       if (m) {
         const secs = parseInt(m[1], 10);
         setCooldownUntil(Date.now() + secs * 1000);
-        setError(`Hold on — Supabase asks us to wait ${secs} seconds between resends. Try again in a moment.`);
+        setError(`Emails can only be sent ${secs} seconds apart. Wait for the button to become available, then try again.`);
       } else {
-        setError(mapAuthError(err.message) || 'Resend failed. Try again in a moment.');
+        setError(mapAuthError(err.message));
       }
       return;
     }
@@ -298,80 +305,32 @@ function SignupPageInner() {
     return (
       <AuthCard title="Check your email" subtitle={`We sent a verification code to ${email}`}>
         <form onSubmit={handleVerify}>
-          {error && <div style={f.errorBox}>{error}</div>}
+          {error && <Notice tone="short" id="signup-error" ref={errorRef} style={{ marginBottom: 16 }}>{error}</Notice>}
           {resentAt && !error && (
-            <div style={f.successBox}>
-              New code sent. Check your inbox (and spam folder, just in case).
-            </div>
+            <Notice tone="ok" style={{ marginBottom: 16 }}>New code sent. Check your inbox, and your junk folder.</Notice>
           )}
 
-          <div style={f.field}>
-            <label style={f.label}>Verification code</label>
-            <input
-              id="verify-code-input"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]*"
-              maxLength={10}
-              required
-              value={code}
-              // Strip non-digits so paste-with-spaces works.
-              // Supabase OTPs are 6-10 digits depending on the project's
-              // Auth → Providers → Email → Email OTP Length setting.
-              // We accept anything in that range and let verifyOtp do
-              // the actual validation.
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 10))}
-              style={{
-                ...f.input,
-                fontSize: 20,
-                letterSpacing: '0.3em',
-                textAlign: 'center',
-                fontFamily: "var(--font-mono)",
-              }}
-              placeholder="6 to 10 digits"
-            />
-          </div>
+          {/* Supabase codes are 6 to 10 digits depending on the project's
+              email OTP length setting. Accept anything in that range and
+              let verifyOtp do the checking. Non-digits are stripped so a
+              code pasted with spaces works. */}
+          <CodeField
+            id="verify-code-input" label="Verification code" value={code} onChange={setCode}
+            maxLength={10} required invalid={!!error} describedBy={error ? 'signup-error' : undefined}
+            hint="6 to 10 digits. Only the newest email has a code that works."
+          />
 
-          <button
-            type="submit"
-            disabled={verifyLoading || code.length < 6}
-            style={{ ...f.button, ...((verifyLoading || code.length < 6) ? f.buttonDisabled : {}) }}
-          >
-            {verifyLoading ? 'Verifying…' : 'Verify and continue'}
+          <button type="submit" disabled={verifyLoading || code.length < 6} aria-busy={verifyLoading || undefined} className={primaryButton}>
+            {verifyLoading ? 'Checking…' : 'Verify and continue'}
           </button>
 
-          <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="text-caption text-slate-400 leading-normal">
-              No code? Check your spam folder.
-            </div>
-            <div className="flex gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={handleResend}
-                disabled={resendBusy || cooldownSecsLeft > 0}
-                style={{
-                  padding: '6px 12px', fontSize: 12,
-                  background: 'rgba(255,255,255,0.04)',
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  borderRadius: 'var(--r-sm)', color: 'var(--g-text-soft)',
-                  cursor: (resendBusy || cooldownSecsLeft > 0) ? 'not-allowed' : 'pointer',
-                  opacity: (resendBusy || cooldownSecsLeft > 0) ? 0.5 : 1,
-                }}
-              >
+          <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--sl-line)' }}>
+            <p className="sl-d" style={{ fontSize: 14, margin: '0 0 10px' }}>No code? Check your junk folder first.</p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" onClick={handleResend} disabled={resendBusy || cooldownSecsLeft > 0} className="sl-btn" style={{ flex: '1 1 150px' }}>
                 {resendBusy ? 'Sending…' : (cooldownSecsLeft > 0 ? `Resend in ${cooldownSecsLeft}s` : 'Resend code')}
               </button>
-              <button
-                type="button"
-                onClick={() => { setStage('form'); setCode(''); setError(''); }}
-                style={{
-                  padding: '6px 12px', fontSize: 12,
-                  background: 'transparent',
-                  border: '1px solid rgba(255,255,255,0.08)',
-                  borderRadius: 'var(--r-sm)', color: 'var(--g-text-mid)',
-                  cursor: 'pointer',
-                }}
-              >
+              <button type="button" onClick={() => { setStage('form'); setCode(''); setError(''); }} className="sl-btn" style={{ flex: '1 1 150px' }}>
                 Use a different email
               </button>
             </div>
@@ -395,42 +354,34 @@ function SignupPageInner() {
     const resetHref = `/v4/reset-password?email=${encodeURIComponent(email)}`;
     return (
       <AuthCard title="You already have an account" subtitle={email}>
-        <p style={{ fontSize: 14, color: 'var(--g-text-hi)', lineHeight: 1.55, marginBottom: 14 }}>
+        <p style={{ fontSize: 14, color: 'var(--g-text-hi)', lineHeight: 1.55, margin: '0 0 16px' }}>
           There is already a GPDash account for this email address, so we have not sent a new
           verification code. Sign in with your existing password, or reset it if you cannot
           remember it.
         </p>
-        <a href={loginHref} style={{ ...f.button, display: 'block', textAlign: 'center', textDecoration: 'none', marginBottom: 10 }}>
-          Sign in
-        </a>
-        <a href={resetHref} style={{ display: 'block', textAlign: 'center', fontSize: 13, color: 'var(--link)' }}>
-          Forgot your password?
-        </a>
+        <Link href={loginHref} className={primaryButton}>Sign in</Link>
+        <Link href={resetHref} className={quietButton} style={{ marginTop: 10 }}>Reset my password</Link>
         {/* The same empty-identities response covers an account that
             exists but was never confirmed, so offer that door too rather
             than leaving those users telling us the code never came. */}
-        <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--g-border)' }}>
+        <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--sl-line)' }}>
           {resentAt ? (
-            <div style={{ fontSize: 13, color: 'var(--c-mint)', textAlign: 'center' }}>
-              Confirmation email sent. Check your inbox, and your junk folder.
-            </div>
+            <Notice tone="ok">Confirmation email sent. Check your inbox, and your junk folder.</Notice>
           ) : (
-            <button
-              type="button" onClick={handleResend} disabled={resendBusy}
-              style={{ display: 'block', width: '100%', background: 'none', border: 'none', fontSize: 13, color: 'var(--meta)', cursor: 'pointer' }}
-            >
-              {resendBusy ? 'Sending…' : 'Never confirmed it? Send a new confirmation email'}
-            </button>
+            <>
+              <p className="sl-d" style={{ fontSize: 14, margin: '0 0 10px' }}>Started signing up before but never confirmed the address?</p>
+              <button type="button" onClick={handleResend} disabled={resendBusy} className={quietButton}>
+                {resendBusy ? 'Sending…' : 'Send a new confirmation email'}
+              </button>
+            </>
           )}
-          {error && <div style={{ ...f.errorBox, marginTop: 10 }}>{error}</div>}
+          {error && <Notice tone="short" ref={errorRef} style={{ marginTop: 10 }}>{error}</Notice>}
         </div>
-        <button
-          type="button"
-          onClick={() => { setExistingAccount(false); setEmail(''); }}
-          style={{ display: 'block', margin: '14px auto 0', background: 'none', border: 'none', fontSize: 13, color: 'var(--meta)', cursor: 'pointer' }}
-        >
-          Use a different email address
-        </button>
+        <div style={{ textAlign: 'center', marginTop: 8 }}>
+          <button type="button" onClick={() => { setExistingAccount(false); setEmail(''); }} className="sl-link" style={linkRow}>
+            Use a different email address
+          </button>
+        </div>
       </AuthCard>
     );
   }
@@ -438,75 +389,56 @@ function SignupPageInner() {
   return (
     <AuthCard title="Create your account" subtitle="Join your practice on GPDash">
       <form onSubmit={handleSubmit}>
-        {error && <div style={f.errorBox}>{error}</div>}
+        {error && <Notice tone="short" id="signup-error" ref={errorRef} style={{ marginBottom: 16 }}>{error}</Notice>}
 
-        <div className="flex gap-3">
-          <div style={{ ...f.field, flex: 1 }}>
-            <label style={f.label}>Forename</label>
-            <input
-              type="text" autoComplete="given-name" value={firstName}
-              onChange={(e) => setFirstName(e.target.value)}
-              style={f.input} placeholder="Jane"
-            />
-          </div>
-          <div style={{ ...f.field, flex: 1 }}>
-            <label style={f.label}>Surname</label>
-            <input
-              type="text" required autoComplete="family-name" value={lastName}
-              onChange={(e) => setLastName(e.target.value)}
-              style={f.input} placeholder="Smith"
-            />
-          </div>
-        </div>
-
-        <div style={f.field}>
-          <label style={f.label}>Email</label>
-          <input
-            type="email" required autoComplete="email" value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            style={f.input} placeholder="you@practice.nhs.uk"
+        <div style={{ display: 'flex', gap: '0 12px', flexWrap: 'wrap' }}>
+          <TextField
+            id="signup-first" label="First name" optional type="text" autoComplete="given-name"
+            value={firstName} onChange={(e) => setFirstName(e.target.value)} style={{ flex: '1 1 140px' }}
+          />
+          <TextField
+            id="signup-last" label="Surname" type="text" required autoComplete="family-name"
+            value={lastName} onChange={(e) => setLastName(e.target.value)} style={{ flex: '1 1 140px' }}
+            invalid={errorField === 'surname'} describedBy={errorField === 'surname' ? 'signup-error' : undefined}
           />
         </div>
 
-        <div style={f.field}>
-          <label style={f.label}>Password</label>
-          <input
-            type="password" required autoComplete="new-password" value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={f.input} placeholder="At least 8 characters"
+        <TextField
+          id="signup-email" label="Email" type="email" required autoComplete="username"
+          autoCapitalize="none" spellCheck={false}
+          value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@practice.nhs.uk"
+        />
+
+        <div style={{ marginBottom: 16 }}>
+          <TextField
+            id="signup-password" label="Password" type="password" required autoComplete="new-password"
+            value={password} onChange={(e) => setPassword(e.target.value)} style={{ marginBottom: 0 }}
+            invalid={errorField === 'password'} describedBy="signup-password-rules"
           />
-          <PasswordChecklist password={password} />
+          <PasswordChecklist password={password} id="signup-password-rules" />
         </div>
 
-        <div style={f.field}>
-          <label style={f.label}>Confirm password</label>
-          <input
-            type="password" required autoComplete="new-password" value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            style={{ ...f.input, borderColor: passwordsMatch ? f.input.border : 'rgba(239,68,68,0.5)' }}
-            placeholder="Re-enter your password"
-          />
-          {!passwordsMatch && (
-            <div className="mt-1.5 text-caption text-red-300">Passwords don't match yet.</div>
-          )}
-        </div>
+        <TextField
+          id="signup-confirm" label="Confirm password" type="password" required autoComplete="new-password"
+          value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)}
+          error={!passwordsMatch ? 'The two passwords do not match yet.' : undefined}
+          invalid={errorField === 'confirm'}
+        />
 
-        <button
-          type="submit" disabled={loading}
-          style={{ ...f.button, ...(loading ? f.buttonDisabled : {}) }}
-        >
+        <button type="submit" disabled={loading} aria-busy={loading || undefined} className={primaryButton}>
           {loading ? 'Creating account…' : 'Create account'}
         </button>
 
-        <div style={f.footerLink}>
-          Already have an account? <Link href={loginHref} style={f.link}>Sign in</Link>
-        </div>
-
-        <div style={{ ...f.footerLink, fontSize: 11, opacity: 0.75, marginTop: 8 }}>
-          By creating an account you agree to GPDash&apos;s{' '}
-          <Link href="/privacy" style={f.link}>Privacy Notice</Link>.
-        </div>
+        <p className="sl-d" style={{ fontSize: 14, textAlign: 'center', margin: '8px 0 0' }}>
+          Already have an account? <Link href={loginHref} className="sl-link" style={linkRow}>Sign in</Link>
+        </p>
+        <p className="sl-d" style={{ fontSize: 13, textAlign: 'center', margin: 0, lineHeight: 1.5 }}>
+          By creating an account you agree to the GPDash{' '}
+          <Link href="/privacy" className="sl-link">privacy notice</Link>.
+        </p>
       </form>
     </AuthCard>
   );
 }
+
+const linkRow = { display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 14 };

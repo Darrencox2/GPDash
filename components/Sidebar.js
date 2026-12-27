@@ -319,27 +319,27 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                   fontSize: 12, color: 'var(--g-text-max)', fontWeight: 600, letterSpacing: 0.5, fontFamily: 'var(--font-heading)',
                 }}>{initials}</div>
                 <div className="min-w-0 flex-1">
-                  <div style={{ fontSize: 12.5, color: 'var(--sb-text-hi)', fontWeight: 500, lineHeight: 1.25, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }} title={practiceName || ''}>
+                  <div style={{ fontSize: 13, color: 'var(--sb-text-hi)', fontWeight: 500, lineHeight: 1.25, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }} title={practiceName || ''}>
                     {practiceName || 'GPDash'}
                   </div>
-                  {roleLabel && <div style={{ fontSize: 11, color: 'var(--sb-text-mid)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{roleLabel}</div>}
+                  {roleLabel && <div style={{ fontSize: 12, color: 'var(--sb-text-mid)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{roleLabel}</div>}
                 </div>
                 {canEdit && practiceSlug && (
                   <button onClick={() => handleItemClick({ id: 'practice-settings' })} aria-label="Practice settings" title="Practice settings"
                     className="rounded-lg transition-colors hover:bg-white/5 flex items-center justify-center"
-                    style={{ width: 30, height: 30, flexShrink: 0, color: 'var(--sb-text-mid)', border: '1px solid transparent' }}>
+                    style={{ width: 32, height: 32, flexShrink: 0, color: 'var(--sb-text-mid)', border: '1px solid transparent' }}>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
                   </button>
                 )}
                 <button onClick={() => setMenuOpen((v) => !v)} aria-haspopup="menu" aria-expanded={menuOpen} aria-label="More"
                   className="rounded-lg transition-colors hover:bg-white/5"
-                  style={{ width: 30, height: 30, flexShrink: 0, color: 'var(--sb-text-mid)', background: menuOpen ? 'var(--sb-tile)' : 'transparent', border: '1px solid transparent', fontSize: 16, letterSpacing: 1, lineHeight: 1 }}>
+                  style={{ width: 32, height: 32, flexShrink: 0, color: 'var(--sb-text-mid)', background: menuOpen ? 'var(--sb-tile)' : 'transparent', border: '1px solid transparent', fontSize: 16, letterSpacing: 1, lineHeight: 1 }}>
                   &middot;&middot;&middot;
                 </button>
               </div>
               {menuOpen && (
                 <div role="menu" className="absolute" style={{ left: 10, right: 10, bottom: 'calc(100% - 4px)', background: 'var(--sb-tile)', border: '1px solid var(--sb-border)', borderRadius: 'var(--r-lg)', boxShadow: '0 14px 32px -12px rgba(0,0,0,0.6)', padding: 6, zIndex: 50 }}>
-                  <button role="menuitem" onClick={toggleTheme} className="w-full flex items-center gap-2.5 rounded-lg transition-colors hover:bg-white/5" style={{ padding: '8px 10px', fontSize: 13, color: 'var(--sb-text-hi)' }}>
+                  <button role="menuitem" onClick={toggleTheme} className="w-full flex items-center gap-2.5 rounded-lg transition-colors hover:bg-white/5" style={{ padding: '0 10px', minHeight: 40, fontSize: 14, color: 'var(--sb-text-hi)' }}>
                     {theme === 'dark' ? (
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style={{ color: 'var(--sb-text-mid)' }}><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0-6a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0V2a1 1 0 0 1 1-1zm0 18a1 1 0 0 1 1 1v1a1 1 0 1 1-2 0v-1a1 1 0 0 1 1-1zM4.22 4.22a1 1 0 0 1 1.42 0l.7.7a1 1 0 1 1-1.41 1.42l-.71-.71a1 1 0 0 1 0-1.41zm12.73 12.73a1 1 0 0 1 1.41 0l.71.71a1 1 0 1 1-1.41 1.41l-.71-.7a1 1 0 0 1 0-1.42zM1 12a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2H2a1 1 0 0 1-1-1zm18 0a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2h-1a1 1 0 0 1-1-1zM4.22 19.78a1 1 0 0 1 0-1.41l.71-.71a1 1 0 1 1 1.41 1.41l-.7.71a1 1 0 0 1-1.42 0zM16.95 7.05a1 1 0 0 1 0-1.41l.71-.71a1 1 0 1 1 1.41 1.41l-.7.71a1 1 0 0 1-1.42 0z"/></svg>
                     ) : (
@@ -360,12 +360,12 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                     </div>
                   </div>
                   <div style={{ height: 1, background: 'var(--sb-divider)', margin: '4px 6px' }} />
-                  {canEdit && practiceSlug && <button role="menuitem" onClick={() => { setMenuOpen(false); handleItemClick({ id: 'practice-settings' }); }} className="w-full text-left rounded-lg transition-colors hover:bg-white/5" style={{ padding: '8px 10px', fontSize: 13, color: 'var(--sb-text-hi)' }}>Practice settings</button>}
-                  <button role="menuitem" onClick={() => { setMenuOpen(false); handleItemClick({ id: 'account' }); }} className="w-full text-left rounded-lg transition-colors hover:bg-white/5" style={{ padding: '8px 10px', fontSize: 13, color: 'var(--sb-text-hi)' }}>My account</button>
-                  <button role="menuitem" onClick={() => { setMenuOpen(false); handleVersionClick(); }} className="w-full text-left rounded-lg transition-colors hover:bg-white/5 flex items-center" style={{ padding: '8px 10px', fontSize: 13, color: 'var(--sb-text-hi)' }}>
+                  {canEdit && practiceSlug && <button role="menuitem" onClick={() => { setMenuOpen(false); handleItemClick({ id: 'practice-settings' }); }} className="w-full text-left rounded-lg transition-colors hover:bg-white/5" style={{ padding: '0 10px', minHeight: 40, fontSize: 14, color: 'var(--sb-text-hi)' }}>Practice settings</button>}
+                  <button role="menuitem" onClick={() => { setMenuOpen(false); handleItemClick({ id: 'account' }); }} className="w-full text-left rounded-lg transition-colors hover:bg-white/5" style={{ padding: '0 10px', minHeight: 40, fontSize: 14, color: 'var(--sb-text-hi)' }}>My account</button>
+                  <button role="menuitem" onClick={() => { setMenuOpen(false); handleVersionClick(); }} className="w-full text-left rounded-lg transition-colors hover:bg-white/5 flex items-center" style={{ padding: '0 10px', minHeight: 40, fontSize: 14, color: 'var(--sb-text-hi)' }}>
                     Changelog <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sb-text-faint)' }}>{APP_VERSION}</span>
                   </button>
-                  <button role="menuitem" onClick={() => { setMenuOpen(false); setSidebarOpen(false); }} className="w-full text-left rounded-lg transition-colors hover:bg-white/5" style={{ padding: '8px 10px', fontSize: 13, color: 'var(--sb-text-hi)' }}>Collapse sidebar</button>
+                  <button role="menuitem" onClick={() => { setMenuOpen(false); setSidebarOpen(false); }} className="w-full text-left rounded-lg transition-colors hover:bg-white/5" style={{ padding: '0 10px', minHeight: 40, fontSize: 14, color: 'var(--sb-text-hi)' }}>Collapse sidebar</button>
                 </div>
               )}
             </div>

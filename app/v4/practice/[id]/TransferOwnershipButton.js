@@ -11,6 +11,9 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
+import { markSaved } from './settingsStore';
+import { DANGER_BTN, DANGER_QUIET, Dialog, FIELD, FIELD_MONO, Note } from './parts';
+import { roleLabel } from './roles';
 
 export default function TransferOwnershipButton({ practiceId, practiceName, members, myUserId }) {
   const router = useRouter();
@@ -32,11 +35,9 @@ export default function TransferOwnershipButton({ practiceId, practiceName, memb
 
   const close = () => {
     setShowModal(false);
-    setTimeout(() => {
-      setSelectedUserId('');
-      setConfirmText('');
-      setError('');
-    }, 200);
+    setSelectedUserId('');
+    setConfirmText('');
+    setError('');
   };
 
   const submit = async () => {
@@ -48,151 +49,75 @@ export default function TransferOwnershipButton({ practiceId, practiceName, memb
       new_owner_user_id: selectedUserId,
     });
     setBusy(false);
-    if (err) { setError(err.message); return; }
+    if (err) { setError(`Ownership was not transferred. ${err.message}`); return; }
+    markSaved();
     close();
     router.refresh();
   };
 
+  const typed = confirmText.trim().toLowerCase();
+  const typedWrong = typed !== '' && typed !== confirmRequired;
+
   return (
     <>
-      <button
-        onClick={() => setShowModal(true)}
-        style={{
-          padding: '7px 14px',
-          fontSize: 12,
-          color: 'var(--g-text-hi)',
-          background: 'var(--g-tile)',
-          border: '1px solid var(--g-line)',
-          borderRadius: 'var(--r-sm)',
-          cursor: 'pointer',
-          fontWeight: 500,
-        }}
-      >
-        Transfer ownership
-      </button>
+      <button type="button" className="sl-btn" style={DANGER_QUIET} onClick={() => setShowModal(true)}>Transfer ownership</button>
 
       {showModal && (
-        <div style={overlay}>
-          <div style={modal}>
-            <button onClick={close} aria-label="Close" style={closeBtn}>×</button>
-
-            <h3 style={modalTitle}>Transfer ownership of {practiceName}</h3>
-            <p style={modalDesc}>
-              The new owner gets full control of the practice. You'll be demoted
-              to admin in the same action — you'll keep most of your access,
-              but you won't be able to delete the practice, transfer ownership
-              again, or remove the new owner.
-            </p>
-            <p style={{ ...modalDesc, color: 'var(--c-sand)' }}>
-              This is reversible only if the new owner agrees to transfer back.
-            </p>
-
-            {candidates.length === 0 ? (
-              <div style={{ padding: 14, background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 'var(--r-md)', color: 'var(--c-sand)', fontSize: 13, marginBottom: 14 }}>
-                There are no other members to transfer ownership to. Invite someone first, then come back here once they've accepted.
-              </div>
-            ) : (
-              <>
-                <label style={{ display: 'block', fontSize: 11, color: 'var(--g-text-mid)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>
-                  New owner
-                </label>
-                <select
-                  value={selectedUserId}
-                  onChange={(e) => setSelectedUserId(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    background: 'var(--g-tile)',
-                    border: '1px solid var(--g-line)',
-                    borderRadius: 'var(--r-md)',
-                    color: 'var(--g-text-hi)',
-                    fontSize: 14,
-                    marginBottom: 16,
-                  }}
-                >
-                  <option value="">— Pick a member —</option>
-                  {candidates.map(c => (
-                    <option key={c.user_id} value={c.user_id}>
-                      {c.name || c.email} {c.role !== 'user' ? `(${c.role})` : ''}
-                    </option>
-                  ))}
-                </select>
-
-                {selected && (
-                  <div style={{
-                    padding: 14,
-                    background: 'rgba(34,211,238,0.06)',
-                    border: '1px solid rgba(34,211,238,0.2)',
-                    borderRadius: 'var(--r-md)',
-                    fontSize: 13,
-                    color: 'var(--c-cyan-2)',
-                    lineHeight: 1.5,
-                    marginBottom: 16,
-                  }}>
-                    <strong>{selected.name || selected.email}</strong> will become owner.
-                    You will become an admin.
-                  </div>
-                )}
-
-                <label style={{ display: 'block', fontSize: 11, color: 'var(--g-text-mid)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>
-                  Type <code style={{ background: 'var(--g-border)', padding: '1px 6px', borderRadius: 'var(--r-sm)', color: 'var(--c-sand)' }}>transfer</code> to confirm
-                </label>
-                <input
-                  value={confirmText}
-                  onChange={(e) => setConfirmText(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    background: 'var(--g-tile)',
-                    border: '1px solid var(--g-line)',
-                    borderRadius: 'var(--r-md)',
-                    color: 'var(--g-text-hi)',
-                    fontSize: 14,
-                    marginBottom: 16,
-                    fontFamily: 'ui-monospace, Menlo, monospace',
-                  }}
-                />
-
-                {error && (
-                  <div style={{ marginBottom: 12, padding: '8px 12px', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--c-red)', fontSize: 12, borderRadius: 'var(--r-sm)' }}>
-                    {error}
-                  </div>
-                )}
-              </>
-            )}
-
-            <div className="flex gap-2 justify-end">
-              <button onClick={close} style={btnSubtle}>Cancel</button>
+        <Dialog title={`Transfer ownership of ${practiceName}`} onClose={close} tone="short" busy={busy}
+          footer={(
+            <>
+              <button type="button" className="sl-btn" onClick={close} disabled={busy}>Cancel</button>
               {candidates.length > 0 && (
-                <button
-                  onClick={submit}
-                  disabled={!canSubmit || busy}
-                  style={{
-                    padding: '8px 16px',
-                    background: canSubmit ? '#d97706' : 'rgba(217,119,6,0.3)',
-                    color: 'var(--g-text-max)',
-                    border: 'none',
-                    borderRadius: 'var(--r-md)',
-                    fontSize: 13,
-                    fontWeight: 500,
-                    cursor: canSubmit && !busy ? 'pointer' : 'not-allowed',
-                    opacity: busy ? 0.6 : 1,
-                  }}
-                >
+                <button type="button" className="sl-btn" style={canSubmit ? DANGER_BTN : undefined} onClick={submit} disabled={!canSubmit || busy}>
                   {busy ? 'Transferring…' : 'Transfer ownership'}
                 </button>
               )}
-            </div>
-          </div>
-        </div>
+            </>
+          )}>
+          <p className="sl-d" style={{ margin: 0, lineHeight: 1.55 }}>
+            The new owner gets full control of the practice and you become an admin in the same step. You keep most of your access,
+            but you can no longer delete the practice, transfer ownership or remove the new owner.
+            Only the new owner can give it back.
+          </p>
+
+          {candidates.length === 0 ? (
+            <Note tone="tight" style={{ marginTop: 14 }}>
+              There is nobody else in the practice to transfer it to. Invite someone first and come back once they have joined.
+            </Note>
+          ) : (
+            <>
+              <label htmlFor="transfer-to" style={{ display: 'block', fontWeight: 500, margin: '16px 0 6px' }}>New owner</label>
+              <select id="transfer-to" data-autofocus value={selectedUserId} onChange={(e) => setSelectedUserId(e.target.value)} style={FIELD}>
+                <option value="">Choose a member</option>
+                {candidates.map((c) => (
+                  <option key={c.user_id} value={c.user_id}>
+                    {c.name || c.email}{c.role !== 'user' ? ` (${roleLabel(c.role).toLowerCase()})` : ''}
+                  </option>
+                ))}
+              </select>
+
+              {selected && (
+                <Note tone="mute" style={{ marginTop: 10 }}>
+                  <strong style={{ fontWeight: 600, color: 'var(--g-text-hi)' }}>{selected.name || selected.email}</strong> becomes the owner. You become an admin.
+                </Note>
+              )}
+
+              <label htmlFor="transfer-confirm" style={{ display: 'block', fontWeight: 500, margin: '16px 0 6px' }}>
+                Type <code className="sl-m" style={{ color: 'var(--sl-short-fg)' }}>transfer</code> to confirm
+              </label>
+              <input id="transfer-confirm" value={confirmText} onChange={(e) => setConfirmText(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit && !busy) submit(); }}
+                autoComplete="off" autoCapitalize="none" spellCheck={false} aria-invalid={typedWrong}
+                style={FIELD_MONO} />
+              {!selectedUserId && typed === confirmRequired && (
+                <div className="sl-d" role="status" style={{ fontSize: 13, marginTop: 6 }}>Choose the new owner above.</div>
+              )}
+
+              {error && <Note tone="short" style={{ marginTop: 12 }}>{error}</Note>}
+            </>
+          )}
+        </Dialog>
       )}
     </>
   );
 }
-
-const overlay = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: 20 };
-const modal = { background: 'var(--surface-solid)', border: '1px solid var(--g-line)', borderRadius: 'var(--r-lg)', padding: 24, maxWidth: 480, width: '100%', maxHeight: '90vh', overflowY: 'auto', position: 'relative' };
-const closeBtn = { position: 'absolute', top: 14, right: 14, background: 'transparent', border: 'none', color: 'var(--g-text-mid)', fontSize: 24, lineHeight: 1, cursor: 'pointer', padding: 4 };
-const modalTitle = { fontSize: 16, fontWeight: 600, color: 'var(--g-text-hi)', marginBottom: 8, fontFamily: "var(--font-heading)" };
-const modalDesc = { fontSize: 13, color: 'var(--g-text-mid)', lineHeight: 1.6, marginBottom: 14 };
-const btnSubtle = { padding: '8px 16px', background: 'var(--g-border)', color: 'var(--g-text-hi)', border: '1px solid var(--g-border-2)', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500, cursor: 'pointer' };

@@ -27,12 +27,10 @@ import {
 } from '@/lib/report-schedules';
 import { DOW_LABELS, NTH_LABELS } from '@/lib/meeting-schedules';
 import { isEmail } from '@/lib/parse-emails';
-import { onKeyActivate } from '@/lib/a11y';
-import { Segmented as Seg, Step as Group, Check as Toggle, FIELD_STYLE } from './reports/controls';
+import { confirmDialog } from '@/components/ui';
+import { Segmented as Seg, Step as Group, Check as Toggle, FIELD_STYLE as FIELD, ReportStyles, useDialog, Icon } from './reports/controls';
 
-// The dialog's fields, one height throughout.
-const FIELD = { ...FIELD_STYLE, minHeight: 38 };
-const ADD_CHIP = { minHeight: 30, fontWeight: 400 };
+const ADD_CHIP = { fontWeight: 400 };
 const NOTE = { fontSize: 12, lineHeight: 1.4, margin: 0 };
 
 const itemIdsOf = (s) => (s.report_schedule_items || [])
@@ -45,6 +43,7 @@ export default function ReportScheduleModal({
   savedReports = [], runFor, initialScheduleId = null,
 }) {
   const supabase = useMemo(() => createClient(), []);
+  const dialogRef = useDialog(onClose);
 
   const [schedules, setSchedules] = useState([]);
   const [members, setMembers] = useState([]);
@@ -161,30 +160,36 @@ export default function ReportScheduleModal({
   // The one the modal was opened from reuses the result already on
   // screen; the others are run through the same engine via runFor, which
   // the builder hands down along with the facts it already has.
-  const bundle = useMemo(() => {
-    return reportIds.map(id => {
+  const { bundle, bundleErrors } = useMemo(() => {
+    const errors = [];
+    const list = reportIds.map(id => {
       if (id === savedReportId && result) return { reportName, result, config };
       const rep = savedReports.find(r => r.id === id);
       if (!rep || !runFor) return null;
       try {
         return { reportName: rep.name, config: rep.config, result: runFor(rep.config) };
-      } catch {
+      } catch (e) {
+        errors.push(`${rep.name}: ${e?.message || 'could not be worked out'}`);
         return null;
       }
     }).filter(Boolean);
+    return { bundle: list, bundleErrors: errors };
   }, [reportIds, savedReportId, result, reportName, config, savedReports, runFor]);
 
-  // The preview. Pure render, no network — the same call the server makes.
-  const preview = useMemo(() => {
-    if (bundle.length === 0) return null;
+  // The preview. Pure render, no network: the same call the server makes.
+  const { preview, previewError } = useMemo(() => {
+    if (bundle.length === 0) return { preview: null, previewError: null };
     try {
-      return renderReportEmail({
-        reports: bundle, practiceName, layout, intro, subject,
-        siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://gpdash.net',
-        scheduleLabel: describeReportSchedule(draft),
-      });
-    } catch {
-      return null;
+      return {
+        preview: renderReportEmail({
+          reports: bundle, practiceName, layout, intro, subject,
+          siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://gpdash.net',
+          scheduleLabel: describeReportSchedule(draft),
+        }),
+        previewError: null,
+      };
+    } catch (e) {
+      return { preview: null, previewError: e?.message || 'unknown error' };
     }
   }, [bundle, practiceName, layout, intro, subject, draft]);
 
@@ -275,10 +280,10 @@ export default function ReportScheduleModal({
       setEditingId(saved.id);
       const n = reportIds.length;
       toast?.(active
-        ? `${n} report${n === 1 ? '' : 's'} scheduled — ${describeReportSchedule(saved).toLowerCase()}`
-        : 'Saved, but paused', 'success');
+        ? `${n} report${n === 1 ? '' : 's'} scheduled: ${describeReportSchedule(saved).toLowerCase()}`
+        : 'Saved, but paused: nothing will be sent', 'success');
     } catch (err) {
-      toast?.(err?.message || 'Could not save the schedule', 'error');
+      toast?.(`The schedule could not be saved: ${err?.message || 'the request failed'}`, 'error');
     } finally {
       setSaving(false);
     }
@@ -290,15 +295,24 @@ export default function ReportScheduleModal({
     const { data, error } = await supabase.from('report_schedules')
       .update({ active: nowActive, next_send_at: next ? next.toISOString() : null, updated_by: userId })
       .eq('id', s.id).select().single();
-    if (error) { toast?.('Could not change that schedule', 'error'); return; }
-    setSchedules(prev => prev.map(x => (x.id === data.id ? data : x)));
+    if (error) { toast?.(`The schedule could not be ${nowActive ? 'resumed' : 'paused'}: ${error.message || 'the request failed'}`, 'error'); return; }
+    // The saved row comes back without its reports; keep the ones it had.
+    setSchedules(prev => prev.map(x => (x.id === data.id ? { ...data, report_schedule_items: x.report_schedule_items } : x)));
     if (editingId === data.id) setActive(nowActive);
     toast?.(nowActive ? 'Schedule resumed' : 'Schedule paused', 'success');
   };
 
   const remove = async (s) => {
+    const n = (s.recipients || []).filter(r => !r.unsubscribedAt).length;
+    const ok = await confirmDialog({
+      title: 'Delete this scheduled email?',
+      message: `"${describeReportSchedule(s)}" will stop being sent${n ? ` to its ${n} recipient${n === 1 ? '' : 's'}` : ''}, and its delivery history will go with it. The saved reports themselves are kept. This cannot be undone.`,
+      confirmLabel: 'Delete schedule',
+      danger: true,
+    });
+    if (!ok) return;
     const { error } = await supabase.from('report_schedules').delete().eq('id', s.id);
-    if (error) { toast?.('Could not delete that schedule', 'error'); return; }
+    if (error) { toast?.(`The schedule could not be deleted: ${error.message || 'the request failed'}`, 'error'); return; }
     setSchedules(prev => prev.filter(x => x.id !== s.id));
     if (editingId === s.id) resetDraft();
     toast?.('Schedule deleted', 'success');
@@ -318,10 +332,10 @@ export default function ReportScheduleModal({
         }),
       });
       const json = await res.json().catch(() => ({}));
-      if (res.ok && json.ok) toast?.(`Test sent to ${json.sentTo}`, 'success');
-      else toast?.(json.error || 'The test email could not be sent', 'error');
-    } catch {
-      toast?.('The test email could not be sent', 'error');
+      if (res.ok && json.ok) toast?.(json.sentTo ? `Test sent to ${json.sentTo}` : 'Test sent to your own address', 'success');
+      else toast?.(`The test email could not be sent: ${json.error || `the server answered ${res.status}`}`, 'error');
+    } catch (e) {
+      toast?.(`The test email could not be sent: ${e?.message || 'the request failed'}`, 'error');
     } finally {
       setTesting(false);
     }
@@ -332,19 +346,21 @@ export default function ReportScheduleModal({
   const unaddedMembers = members.filter(m => !recipients.some(r => (r.email || '').toLowerCase() === (m.email || '').toLowerCase()));
   const logFor = (id) => lastLog.find(l => l.schedule_id === id && l.kind === 'scheduled');
   const canSave = canEdit && !saving && activeCount > 0 && reportIds.length > 0;
-  const iconBtn = { background: 'none', border: 0, cursor: 'pointer', color: 'var(--g-text-mid)', minWidth: 28, minHeight: 28, fontSize: 13 };
+  const unpicked = savedReports.filter(r => !reportIds.includes(r.id));
+  const LOG = { sent: ['Sent', 'var(--sl-ok-fg)'], skipped: ['Skipped', 'var(--sl-tight-fg)'] };
 
   return (
-    <div className="fixed inset-0 z-[9000] flex items-center justify-center p-3 sm:p-6"
+    <div className="rp-backdrop fixed inset-0 z-[9000] flex items-center justify-center p-3 sm:p-6"
       style={{ background: 'rgba(2,6,23,0.72)', backdropFilter: 'blur(3px)' }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-label="Email reports on a schedule" className="sl-panel sl-page w-full max-w-6xl flex flex-col" style={{ maxHeight: '94vh' }}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="rp-schedule-title" tabIndex={-1} className="sl-panel sl-page rp-scope rp-sheet w-full max-w-6xl flex flex-col">
+        <ReportStyles />
 
         {/* Header */}
         <div className="sl-head" style={{ flexWrap: 'nowrap', flex: 'none' }}>
           <div className="min-w-0">
-            <h2 className="sl-title truncate">{savedReportId ? 'Email this report on a schedule' : editingId ? 'Edit a scheduled email' : 'Email reports on a schedule'}</h2>
-            <p className="sl-d truncate" style={{ fontSize: 13, margin: 0 }}>{savedReportId ? reportName : 'One email can carry several saved reports'}</p>
+            <h2 id="rp-schedule-title" className="sl-title">{savedReportId ? 'Email this report on a schedule' : editingId ? 'Edit a scheduled email' : 'Email reports on a schedule'}</h2>
+            <p className="sl-d" style={{ fontSize: 13, margin: 0, overflowWrap: 'anywhere' }}>{savedReportId ? reportName : 'One email can carry several saved reports'}</p>
           </div>
           <button type="button" onClick={onClose} className="sl-btn sl-btn-sm" style={{ flex: 'none' }}>Close</button>
         </div>
@@ -352,9 +368,9 @@ export default function ReportScheduleModal({
         <div className="flex flex-col lg:flex-row min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
 
           {/* ─── PREVIEW ─────────────────────────────────────────────── */}
-          <div className="flex-1 min-w-0 flex flex-col" style={{ borderRight: '1px solid var(--sl-line)' }}>
+          <section aria-label="Preview of the email" className="order-2 lg:order-1 flex-1 min-w-0 flex flex-col" style={{ borderRight: '1px solid var(--sl-line)', borderTop: '1px solid var(--sl-line)' }}>
             <div className="sl-sb flex-wrap" style={{ padding: '10px 16px', borderBottom: '1px solid var(--sl-line)', flex: 'none' }}>
-              <span className="sl-k">Live preview: this is the email</span>
+              <h3 className="sl-k">Live preview: this is the email</h3>
               <Seg label="Preview width" options={[{ id: 'wide', label: 'Desktop' }, { id: 'narrow', label: 'Phone' }]}
                 value={previewWide ? 'wide' : 'narrow'} onChange={(v) => setPreviewWide(v === 'wide')} />
             </div>
@@ -364,26 +380,31 @@ export default function ReportScheduleModal({
                   title="Email preview"
                   srcDoc={preview.html}
                   sandbox=""
+                  tabIndex={-1}
                   style={{
-                    width: previewWide ? '100%' : 400, minWidth: previewWide ? 0 : 400, maxWidth: '100%',
+                    width: previewWide ? '100%' : 400, maxWidth: '100%',
                     height: '100%', minHeight: 560, border: '1px solid var(--sl-line)',
                     borderRadius: 10, background: '#f8fafc', margin: previewWide ? 0 : '0 auto', display: 'block',
                   }}
                 />
+              ) : previewError ? (
+                <p role="alert" style={{ textAlign: 'center', padding: '64px 16px', margin: 0, color: 'var(--sl-short-fg)' }}>
+                  The preview could not be drawn: {previewError}
+                </p>
               ) : (
-                <p className="sl-d" style={{ textAlign: 'center', padding: '64px 0', margin: 0 }}>
+                <p className="sl-d" style={{ textAlign: 'center', padding: '64px 16px', margin: 0 }}>
                   Pick at least one report and the email will appear here.
                 </p>
               )}
             </div>
-            <div className="sl-d" style={{ padding: '10px 16px', fontSize: 12, borderTop: '1px solid var(--sl-line)', flex: 'none' }}>
-              Subject: <span style={{ color: 'var(--g-text-soft)' }}>{preview?.subject || '—'}</span>
+            <div className="sl-d" style={{ padding: '10px 16px', fontSize: 12, borderTop: '1px solid var(--sl-line)', flex: 'none', overflowWrap: 'anywhere' }}>
+              Subject: <span style={{ color: 'var(--g-text-soft)' }}>{preview?.subject || 'none yet'}</span>
               {layout.csv && preview?.attachments?.length > 0 && <> · attaches <span style={{ color: 'var(--g-text-soft)' }}>{preview.attachments.map(a => a.filename).join(', ')}</span></>}
             </div>
-          </div>
+          </section>
 
           {/* ─── CONTROLS ────────────────────────────────────────────── */}
-          <div className="w-full lg:w-[400px] lg:flex-shrink-0 lg:overflow-y-auto">
+          <div className="order-1 lg:order-2 w-full lg:w-[400px] flex-shrink-0 lg:overflow-y-auto">
 
             {loadError && (
               <p role="alert" style={{ margin: 0, padding: '12px 16px', fontSize: 13, color: 'var(--sl-short-fg)', borderBottom: '1px solid var(--sl-line)' }}>
@@ -394,36 +415,34 @@ export default function ReportScheduleModal({
 
             {/* Existing schedules */}
             {!loading && schedules.length > 0 && (
-              <div className="flex flex-col" style={{ gap: 6, padding: '14px 16px', borderBottom: '1px solid var(--sl-line)' }}>
-                <div className="sl-k">Scheduled emails</div>
+              <section aria-label="Scheduled emails" className="flex flex-col" style={{ gap: 6, padding: '14px 16px', borderBottom: '1px solid var(--sl-line)' }}>
+                <h3 className="sl-k">Scheduled emails</h3>
                 {schedules.map(s => {
                   const log = logFor(s.id);
                   const isOpen = editingId === s.id;
+                  const name = describeReportSchedule(s);
+                  const count = itemIdsOf(s).length, people = s.recipients?.length || 0;
+                  const [word, tone] = log ? (LOG[log.status] || ['Failed', 'var(--sl-short-fg)']) : [];
                   return (
-                    <div key={s.id} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => loadInto(s)}
-                      className="sl-in" style={{ padding: '8px 12px', cursor: 'pointer', borderColor: isOpen ? 'var(--accent-2)' : undefined, background: isOpen ? 'var(--sl-over-soft)' : undefined }}>
-                      <div className="sl-sb">
-                        <span className="truncate" style={{ fontSize: 14, fontWeight: 500, color: 'var(--g-text-hi)' }}>
-                          {describeReportSchedule(s)}
-                        </span>
+                    <div key={s.id} className="sl-in rp-card" style={{ padding: '8px 8px 8px 12px', borderColor: isOpen ? 'var(--accent-2)' : undefined, background: isOpen ? 'var(--sl-over-soft)' : undefined }}>
+                      <div className="sl-sb" style={{ gap: 6 }}>
+                        <button type="button" className="rp-main rp-stretch" onClick={() => loadInto(s)} aria-pressed={isOpen} title="Open this schedule to change it"
+                          style={{ fontSize: 14, fontWeight: 500, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>{name}</button>
                         <span className="flex items-center flex-shrink-0" style={{ gap: 2 }}>
                           {!s.active && <span className="sl-chip sl-chip-tight" title={s.pause_reason || 'Paused'}>Paused</span>}
-                          <button type="button" onClick={(e) => { e.stopPropagation(); togglePause(s); }} title={s.active ? 'Pause' : 'Resume'} aria-label={s.active ? 'Pause this schedule' : 'Resume this schedule'}
-                            style={iconBtn}>{s.active ? '⏸' : '▶'}</button>
-                          <button type="button" onClick={(e) => { e.stopPropagation(); remove(s); }} title="Delete" aria-label="Delete this schedule"
-                            style={{ ...iconBtn, color: 'var(--sl-short-fg)' }}>✕</button>
+                          {canEdit && <button type="button" className="rp-icon rp-over" onClick={() => togglePause(s)} title={s.active ? 'Pause' : 'Resume'} aria-label={`${s.active ? 'Pause' : 'Resume'} the email sent ${name.toLowerCase()}`}><Icon name={s.active ? 'pause' : 'play'} /></button>}
+                          {canEdit && <button type="button" className="rp-icon rp-over" onClick={() => remove(s)} title="Delete" aria-label={`Delete the email sent ${name.toLowerCase()}`} style={{ color: 'var(--sl-short-fg)' }}><Icon name="bin" /></button>}
                         </span>
                       </div>
                       <div className="sl-d" style={{ fontSize: 12, marginTop: 2 }}>
-                        {itemIdsOf(s).length} report{itemIdsOf(s).length === 1 ? '' : 's'}
-                        {' · '}{(s.recipients?.length || 0)} recipient{(s.recipients?.length || 0) === 1 ? '' : 's'}
+                        {count} report{count === 1 ? '' : 's'} · {people} recipient{people === 1 ? '' : 's'}
                         {s.active && s.next_send_at && <> · next {formatSendTime(s.next_send_at)}</>}
                       </div>
                       {/* The reason to bundle: add the open report to an
                           email that already goes out, in one click. */}
                       {savedReportId && !itemIdsOf(s).includes(savedReportId) && (
                         <div style={{ fontSize: 12, marginTop: 4, color: 'var(--sl-over-fg)' }}>
-                          Does not include this report. Open it to add it
+                          Does not include this report. Open it to add it.
                         </div>
                       )}
                       {s.pause_reason && (
@@ -431,59 +450,54 @@ export default function ReportScheduleModal({
                       )}
                       {/* Delivery truth. A send that silently failed must not look like one that arrived. */}
                       {log && (
-                        <div style={{ fontSize: 12, marginTop: 4, color: log.status === 'sent' ? 'var(--sl-ok-fg)' : log.status === 'skipped' ? 'var(--sl-tight-fg)' : 'var(--sl-short-fg)' }}
-                          title={log.error || ''}>
-                          {log.status === 'sent' ? '✓ Sent' : log.status === 'skipped' ? '⚠ Skipped' : '✕ Failed'} {formatSendTime(log.sent_at)}
-                          {log.error ? ` — ${log.error}` : ''}
+                        <div style={{ fontSize: 12, marginTop: 4, color: tone, overflowWrap: 'anywhere' }}>
+                          Last send: {word.toLowerCase()} {formatSendTime(log.sent_at)}{log.error ? `. ${log.error}` : ''}
                         </div>
                       )}
                     </div>
                   );
                 })}
-                {editingId && (
+                {editingId && canEdit && (
                   <button type="button" onClick={resetDraft} className="sl-btn sl-btn-sm" style={{ alignSelf: 'flex-start' }}>
-                    + Add another schedule
+                    Add another schedule
                   </button>
                 )}
-              </div>
+              </section>
             )}
 
             {/* 1. Which reports */}
             <Group n="1" title="Reports in this email">
               {reportIds.length > 0 && (
-                <div className="flex flex-col" style={{ gap: 4 }}>
+                <ol className="flex flex-col" style={{ gap: 4, margin: 0, padding: 0, listStyle: 'none' }}>
                   {reportIds.map((id, i) => {
                     const rep = savedReports.find(r => r.id === id);
-                    const label = rep ? rep.name : (id === savedReportId ? reportName : 'Report');
+                    const label = rep ? rep.name : (id === savedReportId ? reportName : 'A deleted report');
                     return (
-                      <div key={id} className="sl-in flex items-center" style={{ gap: 4, padding: '4px 6px 4px 10px', borderRadius: 9 }}>
-                        <span className="sl-m sl-d" style={{ fontSize: 12, fontWeight: 700, flex: 'none', width: 14 }}>{i + 1}</span>
-                        <span className="truncate flex-1 min-w-0" style={{ fontSize: 14, color: 'var(--g-text-hi)' }} title={label}>{label}</span>
-                        <button type="button" onClick={() => moveReport(i, -1)} disabled={i === 0}
-                          aria-label="Move up" title="Move up"
-                          style={{ ...iconBtn, cursor: i === 0 ? 'default' : 'pointer', opacity: i === 0 ? 0.3 : 1, fontSize: 11 }}>&#9650;</button>
-                        <button type="button" onClick={() => moveReport(i, 1)} disabled={i === reportIds.length - 1}
-                          aria-label="Move down" title="Move down"
-                          style={{ ...iconBtn, cursor: i === reportIds.length - 1 ? 'default' : 'pointer', opacity: i === reportIds.length - 1 ? 0.3 : 1, fontSize: 11 }}>&#9660;</button>
-                        <button type="button" onClick={() => setReportIds(ids => ids.filter(x => x !== id))}
-                          aria-label={`Remove ${label}`} title="Remove from this email"
-                          style={{ ...iconBtn, fontSize: 16 }}>&times;</button>
-                      </div>
+                      <li key={id} className="sl-in flex items-center" style={{ gap: 2, padding: '4px 4px 4px 10px', borderRadius: 9 }}>
+                        <span className="sl-m sl-d" aria-hidden="true" style={{ fontSize: 12, fontWeight: 700, flex: 'none', width: 16 }}>{i + 1}</span>
+                        <span className="flex-1 min-w-0" style={{ fontSize: 14, color: 'var(--g-text-hi)', overflowWrap: 'anywhere', lineHeight: 1.3 }}>{label}</span>
+                        <button type="button" className="rp-icon" onClick={() => moveReport(i, -1)} disabled={i === 0} aria-label={`Move ${label} up`} title="Move up"><Icon name="up" /></button>
+                        <button type="button" className="rp-icon" onClick={() => moveReport(i, 1)} disabled={i === reportIds.length - 1} aria-label={`Move ${label} down`} title="Move down"><Icon name="down" /></button>
+                        <button type="button" className="rp-icon" onClick={() => setReportIds(ids => ids.filter(x => x !== id))} aria-label={`Remove ${label} from this email`} title="Remove from this email"><Icon name="close" /></button>
+                      </li>
                     );
                   })}
-                </div>
+                </ol>
               )}
 
               {reportIds.length === 0 && (
                 <p style={{ ...NOTE, fontSize: 13, color: 'var(--sl-tight-fg)' }}>Pick at least one report to send.</p>
               )}
+              {bundleErrors.length > 0 && (
+                <p role="alert" style={{ ...NOTE, fontSize: 13, color: 'var(--sl-short-fg)' }}>Left out of the preview because it could not be worked out: {bundleErrors.join('; ')}</p>
+              )}
 
-              {savedReports.filter(r => !reportIds.includes(r.id)).length > 0 && (
+              {unpicked.length > 0 && (
                 <div>
                   <div className="sl-d" style={{ fontSize: 12, marginBottom: 4 }}>{reportIds.length ? 'Add another saved report' : 'Add a saved report'}</div>
-                  <div className="flex flex-wrap overflow-y-auto" style={{ gap: 5, maxHeight: 120 }}>
-                    {savedReports.filter(r => !reportIds.includes(r.id)).map(r => (
-                      <button key={r.id} type="button" onClick={() => setReportIds(ids => [...ids, r.id])} className="sl-btn sl-btn-sm" style={ADD_CHIP}>
+                  <div className="flex flex-wrap overflow-y-auto" style={{ gap: 5, maxHeight: 150 }}>
+                    {unpicked.map(r => (
+                      <button key={r.id} type="button" onClick={() => setReportIds(ids => [...ids, r.id])} className="sl-btn sl-btn-sm" style={ADD_CHIP} aria-label={`Add ${r.name} to this email`}>
                         + {r.name}
                       </button>
                     ))}
@@ -542,22 +556,21 @@ export default function ReportScheduleModal({
             {/* 3. Who */}
             <Group n="3" title="Who gets it">
               {recipients.length > 0 && (
-                <div className="flex flex-wrap" style={{ gap: 6 }}>
+                <ul className="flex flex-wrap" style={{ gap: 6, margin: 0, padding: 0, listStyle: 'none' }}>
                   {recipients.map(r => {
                     const ext = !memberEmails.has((r.email || '').toLowerCase());
                     const off = !!r.unsubscribedAt;
                     return (
-                      <span key={r.email} className={`sl-chip ${off ? 'sl-chip-mute' : ext ? 'sl-chip-tight' : 'sl-chip-mute'}`}
-                        style={{ whiteSpace: 'normal', wordBreak: 'break-word', color: off ? 'var(--g-text-mid)' : ext ? undefined : 'var(--g-text-hi)', textDecoration: off ? 'line-through' : 'none' }}
-                        title={off ? `Unsubscribed ${formatSendTime(r.unsubscribedAt)}${r.unsubscribedScope === 'practice' ? ' from all report emails' : ''}` : undefined}>
-                        {off ? <span title="Unsubscribed">⊘</span> : ext ? <span title="Not a member of this practice">⚠</span> : null}
-                        {r.name ? `${r.name} · ${r.email}` : r.email}
-                        <button type="button" onClick={() => removeRecipient(r.email)} aria-label={`Remove ${r.email}`}
-                          style={{ background: 'none', border: 0, cursor: 'pointer', color: 'inherit', fontSize: 15, lineHeight: 1, padding: '0 2px' }}>×</button>
-                      </span>
+                      <li key={r.email} className={`sl-chip ${!off && ext ? 'sl-chip-tight' : 'sl-chip-mute'}`}
+                        style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', color: off ? 'var(--g-text-mid)' : ext ? undefined : 'var(--g-text-hi)', paddingRight: 2 }}
+                        title={off ? `Unsubscribed ${formatSendTime(r.unsubscribedAt)}${r.unsubscribedScope === 'practice' ? ' from all report emails' : ''}` : ext ? 'Not a member of this practice' : undefined}>
+                        <span style={{ textDecoration: off ? 'line-through' : 'none' }}>{r.name ? `${r.name} · ${r.email}` : r.email}</span>
+                        {off ? <b style={{ fontWeight: 600 }}>unsubscribed</b> : ext ? <b style={{ fontWeight: 600 }}>external</b> : null}
+                        <button type="button" className="rp-icon" onClick={() => removeRecipient(r.email)} aria-label={`Remove ${r.email}`} title="Remove" style={{ color: 'inherit', minWidth: 28, minHeight: 28 }}><Icon name="close" size={13} /></button>
+                      </li>
                     );
                   })}
-                </div>
+                </ul>
               )}
 
               {recipients.some(r => r.unsubscribedAt) && (
@@ -577,9 +590,9 @@ export default function ReportScheduleModal({
               {unaddedMembers.length > 0 && (
                 <div>
                   <div className="sl-d" style={{ fontSize: 12, marginBottom: 4 }}>Add from your practice</div>
-                  <div className="flex flex-wrap overflow-y-auto" style={{ gap: 5, maxHeight: 120 }}>
+                  <div className="flex flex-wrap overflow-y-auto" style={{ gap: 5, maxHeight: 150 }}>
                     {unaddedMembers.map(m => (
-                      <button key={m.email} type="button" onClick={() => addRecipient(m.email, m.name)} className="sl-btn sl-btn-sm" style={ADD_CHIP}>
+                      <button key={m.email} type="button" onClick={() => addRecipient(m.email, m.name)} className="sl-btn sl-btn-sm" style={ADD_CHIP} aria-label={`Add ${m.name || m.email} as a recipient`}>
                         + {m.name || m.email}
                       </button>
                     ))}
@@ -590,20 +603,21 @@ export default function ReportScheduleModal({
               <div className="flex items-center" style={{ gap: 6 }}>
                 <input value={newEmail} onChange={e => setNewEmail(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRecipient(newEmail); setNewEmail(''); } }}
-                  placeholder="Or type any email address…" aria-label="Email address to add"
+                  type="email" autoComplete="off" placeholder="Or type any email address" aria-label="Email address to add"
                   className="sl-in flex-1 min-w-0" style={FIELD} />
                 <button type="button" onClick={() => { addRecipient(newEmail); setNewEmail(''); }}
-                  disabled={!newEmail.trim()} className="sl-btn sl-btn-sm" style={{ minHeight: 38 }}>Add</button>
+                  disabled={!newEmail.trim()} className="sl-btn sl-btn-sm" style={{ minHeight: 40 }}>Add</button>
               </div>
             </Group>
 
             {/* 4. What it says */}
             <Group n="4" title="What it says">
-              <input value={subject} onChange={e => setSubject(e.target.value)} aria-label="Subject"
-                placeholder={`${reportName || bundle[0]?.reportName || 'Report'} — ${practiceName}`}
+              <label className="sl-d" htmlFor="rp-subject" style={{ fontSize: 13 }}>Subject</label>
+              <input id="rp-subject" value={subject} onChange={e => setSubject(e.target.value)}
+                placeholder={(!subject.trim() && preview?.subject) || 'Leave blank for the standard subject'}
                 className="sl-in w-full" style={FIELD} />
-              <textarea value={intro} onChange={e => setIntro(e.target.value)} rows={2} aria-label="Note at the top of the email"
-                placeholder="Optional note at the top of the email…"
+              <label className="sl-d" htmlFor="rp-intro" style={{ fontSize: 13 }}>Note at the top of the email (optional)</label>
+              <textarea id="rp-intro" value={intro} onChange={e => setIntro(e.target.value)} rows={2}
                 className="sl-in w-full resize-y" style={{ ...FIELD, padding: '8px 10px' }} />
 
               <div className="flex flex-col" style={{ gap: 8, paddingTop: 4 }}>
@@ -612,11 +626,11 @@ export default function ReportScheduleModal({
                   checked={layout.headline} onChange={v => setLayout(l => ({ ...l, headline: v }))} />
                 <Toggle label="What stands out" hint="One sentence naming the outlier, when there is one"
                   checked={layout.insight} onChange={v => setLayout(l => ({ ...l, insight: v }))} />
-                <Toggle label="Full table in the email" hint="Off by default: the CSV carries the detail"
+                <Toggle label="Full table in the email" hint="Off to start with: the CSV carries the detail"
                   checked={layout.table} onChange={v => setLayout(l => ({ ...l, table: v }))} />
                 <Toggle label="Attach the CSV" hint="Every row, including any the chart trims"
                   checked={layout.csv} onChange={v => setLayout(l => ({ ...l, csv: v }))} />
-                <Toggle label="Warn when the data is stale" hint="Flags it if no CSV has been uploaded for 3+ days"
+                <Toggle label="Warn when the data is stale" hint="Says so in the email when no appointment export has been uploaded for 3 days or more"
                   checked={layout.freshness} onChange={v => setLayout(l => ({ ...l, freshness: v }))} />
               </div>
 
@@ -646,7 +660,7 @@ export default function ReportScheduleModal({
                 <p className="sl-d" style={NOTE}>Add at least one recipient who has not unsubscribed. A test can be sent to yourself at any time.</p>
               )}
               {!canEdit && (
-                <p style={{ ...NOTE, color: 'var(--sl-tight-fg)' }}>Only a practice administrator can create or change schedules.</p>
+                <p style={{ ...NOTE, color: 'var(--sl-tight-fg)' }}>Only people who can edit practice data can create or change schedules.</p>
               )}
             </div>
           </div>

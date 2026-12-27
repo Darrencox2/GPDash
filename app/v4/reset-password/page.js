@@ -4,7 +4,10 @@ import { useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/utils/supabase/client';
-import { AuthCard, formStyles as f } from '../_lib/auth-ui';
+import { AuthCard, primaryButton, quietButton } from '../_lib/auth-ui';
+import { CodeField, Notice, TextField } from '@/app/_lib/public-ui';
+import { useErrorFocus } from '@/app/_lib/useErrorFocus';
+import { mapAuthError } from '@/lib/friendly-errors';
 import { getSiteUrl } from '@/lib/site-url';
 
 // Suspense wrapper: Next requires one around any client component using
@@ -29,18 +32,19 @@ function ResetPasswordPageInner() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(
     errorParam === 'link_expired'
-      ? 'That reset link has expired or had already been used - links in email are often opened by a scanner first, which spends them. Enter your email below for a fresh code.'
+      ? 'That reset link has expired or had already been used. Links in email are often opened by a scanner first, which spends them. Enter your email below for a fresh code.'
       : ''
   );
   const [sent, setSent] = useState(false);
   const [code, setCode] = useState('');
   const [verifying, setVerifying] = useState(false);
+  const errorRef = useErrorFocus(error);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     if (!supabase) {
-      setError('Supabase not configured. Check Vercel environment variables.');
+      setError('Password reset is not available: the site is missing its database settings. Tell the person who runs GPDash.');
       return;
     }
     setLoading(true);
@@ -51,7 +55,7 @@ function ResetPasswordPageInner() {
       if (err) {
         // Always show something — some gateway-level failures carry an
         // empty message, which previously rendered as no box at all.
-        setError(err.message || `Reset request failed (${err.status || 'no status'}). Please try again or contact support.`);
+        setError(err.message ? mapAuthError(err.message) : `The reset request failed (${err.status || 'no status'}). Try again in a moment.`);
         return;
       }
       // Audit: log the reset request. anon execute is granted on
@@ -67,7 +71,7 @@ function ResetPasswordPageInner() {
       setSent(true);
     } catch (e) {
       // An exception here previously vanished — surface it instead.
-      setError(`Unexpected error: ${e?.message || String(e)}`);
+      setError(`The reset request failed: ${e?.message || String(e)}`);
     } finally {
       setLoading(false);
     }
@@ -88,12 +92,12 @@ function ResetPasswordPageInner() {
       if (err) {
         setError(/expired|invalid/i.test(err.message || '')
           ? 'That code is not right or has expired. Check the newest email, or request a fresh one below.'
-          : (err.message || 'Could not verify the code.'));
+          : (err.message ? mapAuthError(err.message) : 'The code could not be checked. Try again in a moment.'));
         return;
       }
       router.push('/v4/reset-password/update');
     } catch (e2) {
-      setError(e2?.message || 'Unexpected error verifying the code.');
+      setError(e2?.message ? `The code could not be checked: ${e2.message}` : 'The code could not be checked. Try again in a moment.');
     } finally {
       setVerifying(false);
     }
@@ -101,84 +105,59 @@ function ResetPasswordPageInner() {
 
   if (sent) {
     return (
-      <AuthCard title="Check your email" subtitle="Enter the 6-digit code from the email">
-        <div style={f.successBox}>
-          If an account exists for <strong>{email}</strong>, an email is on its way containing a
-          6-digit code. Enter the code below. (The email also contains a link, but on NHS and
-          other scanned mailboxes the link is often used up by the virus scanner - the code
-          always works.)
-        </div>
+      <AuthCard title="Check your email" subtitle="Enter the 6-digit code from the email we just sent.">
+        <Notice tone="ok" style={{ marginBottom: 12 }}>
+          If an account exists for <strong>{email}</strong>, an email with a 6-digit code is on its way.
+          The email also has a link, but on NHS and other scanned mailboxes the link is often used up
+          by the virus scanner. The code always works.
+        </Notice>
         {/* Three resets were requested for one address before any account
             existed for it (29 Sep 2026). Nothing can ever arrive in that
             case and the screen above cannot say so without revealing
             which addresses are registered, so say it in general terms. */}
-        <div style={{ ...f.footerLink, marginTop: 0, marginBottom: 16, textAlign: 'left', fontSize: 12, lineHeight: 1.55 }}>
+        <p className="sl-d" style={{ fontSize: 13, lineHeight: 1.5, margin: '0 0 16px' }}>
           Never created a GPDash account? Then no email will come, because there is no password to
-          reset. <Link href={`/v4/signup?email=${encodeURIComponent(email)}`} style={f.link}>Create an account</Link> instead.
-        </div>
-        {error && <div style={f.errorBox}>{error}</div>}
+          reset. <Link href={`/v4/signup?email=${encodeURIComponent(email)}`} className="sl-link">Create an account</Link> instead.
+        </p>
         <form onSubmit={handleVerifyCode}>
-          <div style={f.field}>
-            <label style={f.label}>6-digit code</label>
-            <input
-              style={f.input}
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              placeholder="123456"
-              required
-            />
-          </div>
-          <button
-            type="submit"
-            style={verifying || code.length !== 6 ? f.buttonDisabled : f.button}
-            disabled={verifying || code.length !== 6}
-          >
+          {error && <Notice tone="short" id="reset-error" ref={errorRef} style={{ marginBottom: 16 }}>{error}</Notice>}
+          <CodeField
+            id="reset-code" label="6-digit code" value={code} onChange={setCode} required autoFocus
+            invalid={!!error} describedBy={error ? 'reset-error' : undefined}
+          />
+          <button type="submit" className={primaryButton} disabled={verifying || code.length !== 6} aria-busy={verifying || undefined}>
             {verifying ? 'Checking code…' : 'Verify code and continue'}
           </button>
         </form>
-        <button
-          type="button"
-          onClick={handleSubmit}
-          disabled={loading}
-          style={{ ...f.link, background: 'none', border: 'none', cursor: 'pointer', padding: 0, marginTop: 12 }}
-        >
+        <button type="button" onClick={handleSubmit} disabled={loading} className={quietButton} style={{ marginTop: 10 }}>
           {loading ? 'Sending…' : 'Send a fresh code'}
         </button>
-        <Link href="/v4/login" style={{ ...f.link, ...f.footerLink }}>← Back to sign in</Link>
+        <div style={{ textAlign: 'center', marginTop: 8 }}>
+          <Link href="/v4/login" className="sl-link" style={linkRow}>Back to sign in</Link>
+        </div>
       </AuthCard>
     );
   }
 
   return (
-    <AuthCard title="Reset password" subtitle="Enter your email to receive a reset link">
+    <AuthCard title="Reset your password" subtitle="Enter your email and we will send you a 6-digit code.">
       <form onSubmit={handleSubmit}>
-        {error && <div style={f.errorBox}>{error}</div>}
-
-        <div style={f.field}>
-          <label style={f.label}>Email</label>
-          <input
-            type="email"
-            required
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            style={f.input}
-            placeholder="you@practice.nhs.uk"
-          />
-        </div>
-
-        <button
-          type="submit"
-          disabled={loading}
-          style={{ ...f.button, ...(loading ? f.buttonDisabled : {}) }}
-        >
-          {loading ? 'Sending...' : 'Send reset link'}
+        {error && <Notice tone="short" id="reset-error" ref={errorRef} style={{ marginBottom: 16 }}>{error}</Notice>}
+        <TextField
+          id="reset-email" label="Email" type="email" required autoComplete="username"
+          autoCapitalize="none" spellCheck={false}
+          value={email} onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@practice.nhs.uk" describedBy={error ? 'reset-error' : undefined}
+        />
+        <button type="submit" disabled={loading} aria-busy={loading || undefined} className={primaryButton}>
+          {loading ? 'Sending…' : 'Send reset code'}
         </button>
-
-        <Link href="/v4/login" style={{ ...f.link, ...f.footerLink }}>← Back to sign in</Link>
+        <div style={{ textAlign: 'center', marginTop: 8 }}>
+          <Link href="/v4/login" className="sl-link" style={linkRow}>Back to sign in</Link>
+        </div>
       </form>
     </AuthCard>
   );
 }
+
+const linkRow = { display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 14 };

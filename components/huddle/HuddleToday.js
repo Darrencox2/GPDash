@@ -1,5 +1,6 @@
 'use client';
 import { useState, useRef, useMemo, useEffect } from 'react';
+import { confirmDialog } from '@/components/ui';
 import { PageTop, Gauge, Ring, Chip, useShell } from '@/components/ui/slate';
 import { getHuddleCapacity, parseHuddleCSV, mergeHuddleData, getNDayAvailability, getPastWeeksRoutine, getDutyDoctor, getDutyDoctorDiagnostic, getBand, getCliniciansForDate, getSiteColour, getActiveSlotTypes } from '@/lib/huddle';
 import SlotFilter from './SlotFilter';
@@ -16,38 +17,13 @@ import NhsBenchmarkRibbon from './NhsBenchmarkRibbon';
 import RoutineWaitTime, { useRoutineWaits, formatWait, waitDate } from './RoutineWaitTime';
 import { DateStepper, SessionCard, MiniStat, WeekBars, Noticeboard, Icon, ICONS, stateOf } from './today/pieces';
 
-// ── Colour palette for capacity cards ─────────────────────────────
-const CARD_COLOURS = [
-  { key: 'violet', label: 'Violet', gradient: 'from-violet-500 to-purple-600' },
-  { key: 'sky', label: 'Sky', gradient: 'from-sky-500 to-cyan-600' },
-  { key: 'rose', label: 'Rose', gradient: 'from-rose-500 to-pink-600' },
-  { key: 'indigo', label: 'Indigo', gradient: 'from-indigo-500 to-blue-600' },
-  { key: 'amber', label: 'Amber', gradient: 'from-amber-500 to-orange-600' },
-  { key: 'lime', label: 'Lime', gradient: 'from-lime-500 to-green-600' },
-  { key: 'fuchsia', label: 'Fuchsia', gradient: 'from-fuchsia-500 to-pink-600' },
-  { key: 'cyan', label: 'Cyan', gradient: 'from-cyan-500 to-teal-600' },
-  { key: 'emerald', label: 'Emerald', gradient: 'from-emerald-500 to-teal-600' },
-  { key: 'teal', label: 'Teal', gradient: 'from-teal-500 to-emerald-600' },
-];
+// The colours a capacity card can take: the name it is stored under, the
+// name people see, and the colour of its bars.
+const CARD_PALETTE = ['violet', 'sky', 'rose', 'indigo', 'amber', 'lime', 'fuchsia', 'cyan', 'emerald', 'teal']
+  .map(key => ({ key, label: key.charAt(0).toUpperCase() + key.slice(1), hex: ACCENT_BAR_COLOURS[key] }));
 
-// New practices start with no capacity cards. The empty state below the
-// "Add card" button explains how to create them. Previously HuddleToday
-// referenced DEFAULT_CAPACITY_CARDS without declaring it — the only reason
-// the page didn't crash for new practices was that hs?.capacityCards
-// happened to be truthy after they ran setup. This makes the fallback
-// explicit and safe.
-const DEFAULT_CAPACITY_CARDS = [];
-
-// Allowed durations for the per-card period selector. 7/14/21/28 covers
-// most needs — short rolling outlook (1 week), default fortnight, three
-// weeks, and full month.
-const CARD_DURATIONS = [
-  { days: 7, label: '7 days' },
-  { days: 14, label: '14 days' },
-  { days: 21, label: '21 days' },
-  { days: 28, label: '28 days' },
-];
-
+// A practice starts with no capacity cards; the empty state explains them.
+const NO_CARDS = [];
 
 // ══════════════════════════════════════════════════════════════════
 //  MAIN COMPONENT
@@ -109,7 +85,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
   const [routineOverrides, setRoutineOverridesLocal] = useState(() => saved.routine || null);
   const [cardOverrides, setCardOverrides] = useState(() => {
     // Load saved overrides for each capacity card
-    const cards = hs?.capacityCards || DEFAULT_CAPACITY_CARDS;
+    const cards = hs?.capacityCards || NO_CARDS;
     const o = {};
     cards.forEach(c => { o[c.id] = saved[c.id] || null; });
     return o;
@@ -195,15 +171,13 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     persistFilter(cardId, v);
   };
 
-  const capacityCards = hs?.capacityCards || DEFAULT_CAPACITY_CARDS;
+  const capacityCards = hs?.capacityCards || NO_CARDS;
 
   const addCapacityCard = () => {
     if (!canEdit) return;
     if (!newCardTitle.trim()) return;
     const id = 'card_' + Date.now();
-    // Default to 14 days — the previous fixed duration, so existing cards
-    // that are missing the field render the same as before via the
-    // (card.days || 14) fallback at render time.
+    // 14 days is also what a card with no period stored is drawn as.
     const newCard = { id, title: newCardTitle.trim(), colour: newCardColour, days: 14 };
     const updatedCards = [...capacityCards, newCard];
     saveData({ ...data, huddleSettings: { ...hs, capacityCards: updatedCards } });
@@ -230,15 +204,6 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     next.splice(toIdx, 0, moved);
     saveData({ ...data, huddleSettings: { ...hs, capacityCards: next } });
   };
-
-  // Palette for the card-settings panel. Maps the existing CARD_COLOURS
-  // entries into {key, label, hex} consumed by SlotFilter's cardSettings
-  // prop. Hex from ACCENT_BAR_COLOURS so the swatch matches the actual
-  // bar colour the user will see on the card.
-  const cardPalette = useMemo(
-    () => CARD_COLOURS.map(c => ({ key: c.key, label: c.label, hex: ACCENT_BAR_COLOURS[c.key] || '#8b5cf6' })),
-    []
-  );
 
   const removeCapacityCard = (cardId) => {
     if (!canEdit) return;
@@ -362,28 +327,43 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
       const descParts = [`CSV uploaded`];
       if (newCount > 0) descParts.push(`${newCount} new staff`);
       if (inferredCount > 0) descParts.push(`patterns inferred for ${inferredCount}`);
-      const desc = descParts.length > 1 ? descParts.join(' — ') : descParts[0];
+      const desc = descParts.join(', ');
       saveData(logEvent(updated, 'csv', desc, { newStaffCount: newCount, inferredPatterns: inferredCount }), false);
 
       // Toast: surface auto-inference if it happened — it's a substantial
       // one-time event and the user wants to know it ran.
       let msg;
       if (inferredCount > 0 && newCount > 0) {
-        msg = `Report uploaded — ${newCount} new staff discovered, working patterns inferred for ${inferredCount}. Review on Team → Rota.`;
+        msg = `EMIS export uploaded. ${newCount} new ${newCount === 1 ? 'person' : 'people'} found and working patterns worked out for ${inferredCount}. Check them in Team.`;
       } else if (inferredCount > 0) {
-        msg = `Report uploaded — working patterns inferred for ${inferredCount} clinicians. Review on Team → Rota.`;
+        msg = `EMIS export uploaded. Working patterns worked out for ${inferredCount} ${inferredCount === 1 ? 'clinician' : 'clinicians'}. Check them in Team.`;
       } else if (newCount > 0) {
-        msg = `Report uploaded — ${newCount} new staff discovered`;
+        msg = `EMIS export uploaded. ${newCount} new ${newCount === 1 ? 'person' : 'people'} found: confirm them in Team.`;
       } else {
-        msg = 'Report uploaded successfully';
+        msg = 'EMIS export uploaded.';
       }
       toast(msg, (newCount > 0 || inferredCount > 0) ? 'warning' : 'success');
       setError('');
-    } catch (err) { setError('Failed to parse CSV: ' + err.message); toast('Failed to parse CSV', 'error'); }
+    } catch (err) {
+      setError(`That file could not be read as an EMIS appointment export: ${err.message}. Nothing was changed. Check it is the CSV from the EMIS appointment huddle report and try again.`);
+      toast('The file could not be read. Nothing was changed.', 'error');
+    }
   };
 
-  const onFileChange = (e) => { if (!canEdit) return; const f = e.target.files?.[0]; if (!f) return; const r = new FileReader(); r.onload = (ev) => processCSV(ev.target.result); r.readAsText(f); e.target.value = ''; };
-  const onDrop = (e) => { if (!canEdit) return; e.preventDefault(); setIsDragging(false); const f = e.dataTransfer.files?.[0]; if (!f || !f.name.endsWith('.csv')) { toast('Please drop a CSV file', 'warning'); return; } const r = new FileReader(); r.onload = (ev) => processCSV(ev.target.result); r.readAsText(f); };
+  const readFile = (f) => {
+    const r = new FileReader();
+    r.onload = (ev) => processCSV(ev.target.result);
+    r.onerror = () => { setError(`${f.name} could not be opened: ${r.error?.message || 'the browser could not read it'}. Nothing was changed.`); toast('The file could not be opened.', 'error'); };
+    r.readAsText(f);
+  };
+  const onFileChange = (e) => { if (!canEdit) return; const f = e.target.files?.[0]; if (!f) return; readFile(f); e.target.value = ''; };
+  const onDrop = (e) => {
+    if (!canEdit) return;
+    e.preventDefault(); setIsDragging(false);
+    const f = e.dataTransfer.files?.[0];
+    if (!f || !f.name.toLowerCase().endsWith('.csv')) { toast('That is not a CSV file. Drop the CSV exported from EMIS.', 'warning'); return; }
+    readFile(f);
+  };
 
   const addMessage = () => {
     if (!canEdit) return;
@@ -396,7 +376,14 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     saveData({ ...data, huddleMessages: updated }, false);
     setNewMsg('');
   };
-  const removeMessage = (i) => { if (!canEdit) return; const updated = huddleMessages.filter((_, idx) => idx !== i); setHuddleMessages(updated); saveData({ ...data, huddleMessages: updated }, false); };
+  const removeMessage = async (i) => {
+    if (!canEdit) return;
+    const msg = huddleMessages[i];
+    if (!msg) return;
+    const ok = await confirmDialog({ title: 'Delete this notice?', message: `"${msg.text.length > 140 ? `${msg.text.slice(0, 140)}…` : msg.text}" is removed from the noticeboard for everyone.`, confirmLabel: 'Delete notice', danger: true });
+    if (!ok) return;
+    const updated = huddleMessages.filter((_, idx) => idx !== i); setHuddleMessages(updated); saveData({ ...data, huddleMessages: updated }, false);
+  };
 
   const isUploadedToday = data?.huddleCsvUploadedAt ? new Date(data.huddleCsvUploadedAt).toDateString() === realToday.toDateString() : false;
   const viewingDateStr = toHuddleDateStr(viewingDate);
@@ -524,16 +511,21 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
   // The sentence the page opens with. On an open day it comes from the same
   // totals and the same bands as the two session cards beneath it.
   let headline;
+  // A weekday the export simply does not reach is not a closed day.
+  const isWeekend = viewingDate.getDay() === 0 || viewingDate.getDay() === 6;
+  const notInExport = !!huddleData && !hasDataForDate && !isWeekend && !viewingPrediction?.isBankHoliday;
   if (!huddleData) headline = { state: 'none', title: 'No appointment data yet.', detail: null };
-  else if (!isOpenDay) headline = { state: 'none', title: 'Closed.', detail: viewingPrediction?.isBankHoliday ? 'Bank holiday' : (!isViewingToday && !hasDataForDate ? 'No CSV data available for this date' : null) };
+  else if (notInExport) headline = { state: 'none', title: 'No appointment data for this day.', detail: null };
+  else if (!isOpenDay) headline = { state: 'none', title: 'Closed.', detail: viewingPrediction?.isBankHoliday ? 'Bank holiday' : null };
   else {
     // The sentence only: its detail (each session against its target) is
-    // what the two session cards show, and the no-target note sits by the dial.
+    // what the two session cards show, and the no-target note sits where
+    // the dial would be.
     const h = todayHeadline({ urgentAm, urgentPm, expectedAm, expectedPm });
     headline = { state: h.state, title: h.title, detail: null, note: h.state === 'none' ? h.detail : null };
   }
   const uploadedAt = data?.huddleCsvUploadedAt ? new Date(data.huddleCsvUploadedAt) : null;
-  const uploadLine = !uploadedAt ? 'No EMIS export uploaded'
+  const uploadLine = !uploadedAt ? 'No EMIS export uploaded yet'
     : isUploadedToday ? `EMIS export uploaded ${uploadedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
     : `EMIS export uploaded ${uploadedAt.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
   const sub = (
@@ -579,33 +571,31 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     const addedPm = snapshot ? urgentPm - snapshot.urgentPm : 0;
 
     const urgTotal = urgentAm + urgentPm;
-    // Gauge target = predicted demand × urgent conversion ratio when both
-    // are available (live, demand-driven). Falls back to the static
-    // expected-capacity table when there is no prediction for the day. The
-    // conversion rate lives in huddleSettings.demandCapacity.conversionRate
-    // (0..1, default 0.25) and is editable in Settings, Targets and demand.
+    // The dial tells the same story as the headline above it and the wall
+    // board, from the same basis: the day's urgent slots against the day's
+    // urgent target (the two session targets added together). Its number is
+    // the whole day; its colour and its chip are the headline's, which take
+    // the worse of the two sessions, so a comfortable morning cannot paint a
+    // short afternoon green.
+    const targetTotal = expectedAm + expectedPm;
+    const coveragePct = targetTotal > 0 ? Math.round((urgTotal / targetTotal) * 100) : 0;
+    const gaugeState = targetTotal > 0 ? headline.state : 'none';
+    // Short of target, session by session: the figure the headline gives.
+    const shortBy = [['Morning', expectedAm - urgentAm, amBand], ['Afternoon', expectedPm - urgentPm, pmBand]]
+      .filter(([, g, band]) => g > 0 && (band.label === 'Short' || band.label === 'Tight'));
+    const gap = shortBy.reduce((n, [, g]) => n + g, 0);
+    const bothTargets = expectedAm > 0 && expectedPm > 0;
+    const below = gaugeState === 'short' || gaugeState === 'tight';
+    const dayChip = targetTotal <= 0 ? null
+      : below ? { tone: `solid-${gaugeState}`, text: shortBy.length === 1 && bothTargets ? `${shortBy[0][0]} ${gap} short` : `${gap} short`, title: `${gaugeState === 'short' ? 'Short' : 'Tight'}: counted session by session against each session's own target` }
+      : gaugeState === 'over' ? { tone: 'over', text: `${urgTotal - targetTotal} over`, title: 'Both sessions are well above their targets' }
+      : { tone: 'solid-ok', text: 'On target', title: 'Each session is within reach of its target' };
+    // What predicted demand alone would call for. Not a target: shown as a
+    // line in the demand detail, never as the dial.
     const convRate = hs?.demandCapacity?.conversionRate ?? 0.25;
     const pred = viewingPrediction;
     const predTotal = pred?.predicted || 0;
-    const demandDrivenTarget = predTotal > 0 ? Math.round(predTotal * convRate) : 0;
-    const staticTarget = expectedAm + expectedPm;
-    const targetTotal = demandDrivenTarget > 0 ? demandDrivenTarget : staticTarget;
-    const targetSource = demandDrivenTarget > 0 ? 'demand' : (staticTarget > 0 ? 'static' : 'none');
-    const coveragePct = targetTotal > 0 ? Math.round((urgTotal / targetTotal) * 100) : 0;
-    // The dial averages the two sessions, so a comfortable morning can hide
-    // a short afternoon. It keeps the average as its number and takes its
-    // colour and its word from the worse of the two, measured against the
-    // same per-session targets the session cards use.
-    const sessionPcts = [];
-    if (expectedAm > 0) sessionPcts.push((urgentAm / expectedAm) * 100);
-    if (expectedPm > 0) sessionPcts.push((urgentPm / expectedPm) * 100);
-    const worstSessionPct = sessionPcts.length ? Math.round(Math.min(...sessionPcts)) : coveragePct;
-    const gaugeState = targetTotal > 0 ? stateOf(getBand(worstSessionPct, 100)) : 'none';
-    const gap = targetTotal - urgTotal;
-    // When the day clears its target but one session does not, the dial is
-    // coloured by that session, so the chip names it.
-    const under = [['Morning', expectedAm - urgentAm, expectedAm], ['Afternoon', expectedPm - urgentPm, expectedPm]].filter(([, g, t]) => t > 0 && g > 0).sort((a, b) => b[1] / b[2] - a[1] / a[2])[0];
-    const shortSession = under && (gaugeState === 'short' || gaugeState === 'tight') ? `${under[0]} ${under[1]} short` : null;
+    const demandNeed = predTotal > 0 ? Math.round(predTotal * convRate) : 0;
 
     const predAvgDay = Math.round((pred?.factors?.baseline || 0) + (pred?.factors?.dayOfWeek?.effect || 0));
     const predDiff = predTotal - predAvgDay;
@@ -618,10 +608,10 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
       if (f.firstWeekBack) displayFactors.push({ label: 'First week back', impact: f.firstWeekBack });
       if (f.firstDayBack) displayFactors.push({ label: 'First day back', impact: f.firstDayBack });
       if (f.secondDayBack) displayFactors.push({ label: 'Second day back', impact: f.secondDayBack });
-      if (f.nearBankHoliday) displayFactors.push({ label: `Near bank holiday (${f.nearBankHoliday.daysAway}d)`, impact: f.nearBankHoliday.effect });
+      if (f.nearBankHoliday) displayFactors.push({ label: `Near a bank holiday (${f.nearBankHoliday.daysAway} ${f.nearBankHoliday.daysAway === 1 ? 'day' : 'days'})`, impact: f.nearBankHoliday.effect });
       if (f.christmasPeriod) displayFactors.push({ label: 'Christmas period', impact: f.christmasPeriod });
       if (f.endOfMonth) displayFactors.push({ label: 'End of month', impact: f.endOfMonth });
-      if (f.shortWeek) displayFactors.push({ label: `Short week (${f.shortWeek.workingDays}d)`, impact: f.shortWeek.effect });
+      if (f.shortWeek) displayFactors.push({ label: `Short week (${f.shortWeek.workingDays} working days)`, impact: f.shortWeek.effect });
       if (f.month) displayFactors.push({ label: 'Month effect', impact: f.month.effect });
       if (f.trend && Math.abs(f.trend.effect) >= 0.5) displayFactors.push({ label: 'Long-term trend', impact: Math.round(f.trend.effect) });
     }
@@ -679,31 +669,35 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
         <div className="lg:max-w-[300px]" style={{ flex: '1 1 250px', minWidth: 0, padding: '14px 20px 18px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, boxShadow: HAIR, background: gaugeState === 'none' ? undefined : `radial-gradient(70% 70% at 50% 60%, color-mix(in srgb, var(--sl-${gaugeState}) 7%, transparent), transparent 70%)` }}>
           <div className="sl-sb" style={{ alignSelf: 'stretch', minHeight: 32 }}>
             <span className="sl-k">Urgent on the day</span>
-            <SlotFilter overrides={urgentOverrides} setOverrides={setUrgentOverrides} knownSlotTypes={knownSlotTypes} activeSlotTypes={activeSlotTypes} title="Urgent Slot Filter" dutyDoctorSlot={dutyDoctorSlot} setDutyDoctorSlot={setDutyDoctorSlot} readOnly={!canEdit} />
+            <SlotFilter overrides={urgentOverrides} setOverrides={setUrgentOverrides} knownSlotTypes={knownSlotTypes} activeSlotTypes={activeSlotTypes} title="Urgent slot types" dutyDoctorSlot={dutyDoctorSlot} setDutyDoctorSlot={setDutyDoctorSlot} readOnly={!canEdit} />
           </div>
-          <Gauge pct={targetTotal > 0 ? coveragePct : NaN} state={gaugeState} width={236} big
-            label={targetSource === 'demand' ? 'of predicted demand' : targetSource === 'static' ? 'of expected capacity' : 'no urgent target set'} />
-          <div className="sl-r" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-            {targetTotal > 0
-              ? <span title={targetSource === 'demand' ? `Target is ${Math.round(convRate * 100)}% of the ${predTotal} requests predicted` : 'Target from expected capacity'}><b style={{ fontSize: 16, color: 'var(--g-text-max)' }}>{urgTotal}</b> of <b style={{ fontSize: 16, color: 'var(--g-text-max)' }}>{targetTotal}</b> urgent slots</span>
-              : <span><b style={{ fontSize: 16, color: 'var(--g-text-max)' }}>{urgTotal}</b> urgent slots</span>}
-            {targetTotal > 0 && (gap > 0
-              ? <Chip tone={gaugeState === 'short' ? 'solid-short' : gaugeState === 'tight' ? 'solid-tight' : 'mute'}>{gap} short</Chip>
-              : shortSession
-                ? <Chip tone={gaugeState === 'short' ? 'solid-short' : 'solid-tight'} title="The day as a whole meets its target, but this session is under its own">{shortSession}</Chip>
-                : <Chip tone={gaugeState === 'over' ? 'over' : 'solid-ok'}>{gap < 0 ? `${-gap} over` : 'on target'}</Chip>)}
-          </div>
-          {headline.note && (
-            <p className="sl-d" style={{ margin: 0, fontSize: 13, textAlign: 'center', lineHeight: 1.4 }}>
-              {headline.note}{canEdit && slug && <> <a className="sl-link" href={`/v4/practice/${slug}?tab=demand`}>Set targets</a></>}
-            </p>
+          {targetTotal > 0 ? (
+            <>
+              <Gauge pct={coveragePct} state={gaugeState} width={236} big label="of the urgent target" />
+              <div className="sl-r" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                <span title={`The day's urgent target is the morning target (${expectedAm}) plus the afternoon target (${expectedPm})`}><b style={{ fontSize: 16, color: 'var(--g-text-max)' }}>{urgTotal}</b> of <b style={{ fontSize: 16, color: 'var(--g-text-max)' }}>{targetTotal}</b> urgent slots</span>
+                <Chip tone={dayChip.tone} title={dayChip.title}>{dayChip.text}</Chip>
+              </div>
+            </>
+          ) : (
+            /* No target for this day, so no dial and no percentage: a count
+               and the reason there is nothing to measure it against. */
+            <>
+              <div style={{ textAlign: 'center', padding: '10px 0 2px' }}>
+                <div className="sl-h" style={{ fontSize: 56, fontWeight: 300, lineHeight: 1, color: 'var(--g-text-max)' }}>{urgTotal}</div>
+                <div className="sl-d">{urgTotal === 1 ? 'urgent slot' : 'urgent slots'}</div>
+              </div>
+              <p className="sl-d" style={{ margin: 0, fontSize: 13, textAlign: 'center', lineHeight: 1.45, maxWidth: 260 }}>
+                {headline.note}{canEdit && slug && <> <a className="sl-link" href={`/v4/practice/${slug}?tab=demand`}>Set urgent targets</a></>}
+              </p>
+            </>
           )}
         </div>
 
         {noneSelected ? (
           <div style={{ flex: '3 1 420px', padding: '40px 24px', textAlign: 'center', boxShadow: HAIR }}>
-            <h3 className="sl-title" style={{ marginBottom: 4 }}>No slots selected</h3>
-            <p className="sl-d" style={{ margin: '0 auto', maxWidth: 380 }}>Open the filter beside Urgent on the day to choose which slot types to include as urgent on the day.</p>
+            <h3 className="sl-title" style={{ marginBottom: 4 }}>No urgent slot types chosen</h3>
+            <p className="sl-d" style={{ margin: '0 auto', maxWidth: 380 }}>Open the cog beside Urgent on the day and tick the slot types that count as urgent.</p>
           </div>
         ) : (
           <>
@@ -718,11 +712,11 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                 ))}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-                <MiniStat label="Predicted demand" value={predTotal || '–'} sub="requests today"
-                  badge={pred?.usingFallback ? <Chip tone="tight" title="Estimated from list size. Calibrate by uploading an AskMyGP CSV in Settings, Targets and demand." style={{ fontSize: 11, padding: '0 6px' }}>est</Chip> : null} />
+                <MiniStat label="Predicted demand" value={predTotal || '–'} sub={isViewingToday ? 'requests today' : 'requests that day'}
+                  badge={pred?.usingFallback ? <Chip tone="tight" title="Estimated from list size. Upload an AskMyGP CSV in Practice settings, Targets and demand, to base it on your own demand." style={{ fontSize: 11, padding: '0 6px' }}>est</Chip> : null} />
                 <MiniStat label="Routine wait" value={waitNext.unit ? `${waitNext.num} ${waitNext.unit}` : waitNext.num} tone={waitNext.tone}
                   sub={waits?.next ? 'next GP appointment' : 'no routine GP slot found'} title={`Working days until the next available routine GP appointment${waits?.next ? `: ${waitDate(waits.next)}` : ''}`} />
-                <MiniStat label="Clinicians today" value={inCount} sub={`of ${visibleClinicians.length} with slots today`} title="Active clinicians shown on Who's in who have slots in EMIS today" />
+                <MiniStat label={isViewingToday ? 'Clinicians today' : 'Clinicians in'} value={inCount} sub={`of ${visibleClinicians.length} on Who's in have slots`} title="People shown on Who's in who have appointments in EMIS on this day" />
               </div>
             </div>
 
@@ -738,7 +732,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                 {predTotal > 0 && (
                   <span style={{ flex: '1 1 260px', minWidth: 0 }}>
                     <span style={{ fontWeight: 600, color: predColour }}>{predLabel}</span>
-                    <span className="sl-d"> · avg {todayDayName.slice(0, 3)} {predAvgDay}{liveFactors.slice(0, 2).map(f => ` · ${f.label} ${f.impact > 0 ? '+' : ''}${f.impact}`).join('')}</span>
+                    <span className="sl-d"> · a normal {todayDayName} is {predAvgDay}{liveFactors.slice(0, 2).map(f => ` · ${f.label} ${f.impact > 0 ? '+' : ''}${f.impact}`).join('')}</span>
                   </span>
                 )}
                 <span className="sl-r" style={{ gap: 14, marginLeft: 'auto', flexWrap: 'wrap' }}>
@@ -750,22 +744,28 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                   prediction is list-size-scaled national rates, not this
                   practice's own pattern. Goes once a calibration has run. */}
               {pred?.usingFallback && slug && (
-                <p style={{ margin: '4px 0 0', color: 'var(--sl-tight-fg)', lineHeight: 1.45 }}>
-                  <b>Demand prediction is an estimate.</b> It uses national-average submission rates scaled to your list size of {(data._v4.practiceListSize || 0).toLocaleString()}. For a prediction that reflects your own demand, upload an AskMyGP CSV (12+ weeks recommended) in{' '}
-                  <a href={`/v4/practice/${slug}?tab=demand`} className="underline" style={{ color: 'inherit' }}>Settings → Targets and demand</a>.
+                <p className="sl-d" style={{ margin: '4px 0 2px', lineHeight: 1.5, maxWidth: '80ch' }}>
+                  <b style={{ color: 'var(--sl-tight-fg)' }}>The demand prediction is an estimate.</b> It uses national average rates scaled to your list size of {(data._v4.practiceListSize || 0).toLocaleString('en-GB')}. To base it on your own demand, upload an AskMyGP CSV (12 weeks or more) in{' '}
+                  <a href={`/v4/practice/${slug}?tab=demand`} className="sl-link" style={{ fontSize: 'inherit' }}>Practice settings, Targets and demand</a>.
                 </p>
               )}
               {openDetail === 'demand' && predTotal > 0 && (
                 <div className="sl-in" style={{ margin: '8px 0 6px', padding: '10px 14px', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div className="sl-sb"><span className="sl-d">Base {todayDayName} avg</span><b>{predAvgDay}</b></div>
+                  <div className="sl-sb"><span className="sl-d">A normal {todayDayName}</span><b>{predAvgDay}</b></div>
                   {liveFactors.map((f, i) => (
                     <div key={i} className="sl-sb"><span className="sl-d">{f.label}</span><b style={{ color: f.impact > 0 ? 'var(--sl-short-fg)' : 'var(--sl-ok-fg)' }}>{f.impact > 0 ? '+' : ''}{f.impact}</b></div>
                   ))}
-                  <div className="sl-sb" style={{ paddingTop: 6, borderTop: '1px solid var(--sl-line)' }}><span style={{ fontWeight: 500 }}>Predicted total</span><b style={{ color: 'var(--g-text-max)' }}>{predTotal}</b></div>
+                  <div className="sl-sb" style={{ paddingTop: 6, borderTop: '1px solid var(--sl-line)' }}><span style={{ fontWeight: 500 }}>Predicted requests</span><b style={{ color: 'var(--g-text-max)' }}>{predTotal}</b></div>
+                  {demandNeed > 0 && <div className="sl-sb" title="Set in Practice settings, Targets and demand"><span className="sl-d">Urgent slots that would need, at {Math.round(convRate * 100)}% of requests</span><b>{demandNeed}</b></div>}
                 </div>
               )}
               {openDetail === 'slots' && (
                 <div className="sl-in" style={{ margin: '8px 0 6px', padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {sites.length > 0 && (
+                    <div className="sl-r sl-d" style={{ flexWrap: 'wrap', gap: '2px 14px', fontSize: 12, justifyContent: 'flex-end' }}>
+                      {sites.map(x => <span key={x.name} className="sl-r" style={{ gap: 5 }}><span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 3, background: siteCol(x.name) }} />{x.name}</span>)}
+                    </div>
+                  )}
                   {capacity.bySlotType.map((s, i) => {
                     const slotTotal = (s.total || 0) + (s.totalEmb || 0) + (s.totalBook || 0);
                     if (slotTotal === 0) return null;
@@ -778,8 +778,8 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                     const locEntries = [...configuredSiteNames, ...csvLocations].map(loc => ({ loc, count: locs[loc] || 0, col: siteCol(loc) })).filter(l => l.count > 0);
                     const locTotal = locEntries.reduce((sum, l) => sum + l.count, 0) || 1;
                     return (
-                      <div key={i} className="sl-r" style={{ gap: 8 }}>
-                        <div className="sl-d truncate" style={{ width: 150, textAlign: 'right', flexShrink: 0 }} title={s.name}>{s.name}</div>
+                      <div key={i} className="sl-r" style={{ gap: 8 }} title={`${s.name}: ${locEntries.map(l => `${l.count} at ${l.loc}`).join(', ')}`}>
+                        <div className="sl-d truncate" style={{ width: '32%', maxWidth: 170, textAlign: 'right', flexShrink: 0 }} title={s.name}>{s.name}</div>
                         <div style={{ flex: 1, height: 10, borderRadius: 3, overflow: 'hidden', background: 'var(--sl-track)', display: 'flex' }}>
                           {locEntries.map((l, j) => <div key={j} style={{ width: (l.count / locTotal) * 100 + '%', height: 10, background: l.col, minWidth: 2 }} title={`${l.loc}: ${l.count}`} />)}
                         </div>
@@ -828,13 +828,13 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
           </span>
           <span className="sl-r">
             <button type="button" className="sl-link" onClick={() => setActiveSection('huddle-forward')}>Clinician detail</button>
-            <SlotFilter overrides={routineOverrides} setOverrides={setRoutineOverrides} knownSlotTypes={knownSlotTypes} activeSlotTypes={activeSlotTypes} title="Routine Slot Filter" readOnly={!canEdit} />
+            <SlotFilter overrides={routineOverrides} setOverrides={setRoutineOverrides} knownSlotTypes={knownSlotTypes} activeSlotTypes={activeSlotTypes} title="Routine slot types" readOnly={!canEdit} />
           </span>
         </div>
         {noneSelected ? (
           <div style={{ padding: '36px 24px', textAlign: 'center' }}>
-            <h3 className="sl-title" style={{ marginBottom: 4 }}>No slots selected</h3>
-            <p className="sl-d" style={{ margin: '0 auto', maxWidth: 380 }}>Open the filter above to choose which slot types to include as routine capacity.</p>
+            <h3 className="sl-title" style={{ marginBottom: 4 }}>No routine slot types chosen</h3>
+            <p className="sl-d" style={{ margin: '0 auto', maxWidth: 380 }}>Open the cog above and tick the slot types that count as routine capacity.</p>
           </div>
         ) : (
           <>
@@ -854,7 +854,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                 <div className="sl-grid" style={{ gridTemplateColumns: `repeat(${pastWeeks.length}, minmax(0, 1fr))`, gap: 8 }}>
                   {pastWeeks.map((w) => (
                     <div key={w.weekStart} className="sl-in" style={{ padding: '8px 10px', textAlign: 'center', lineHeight: 1.3 }} title={`Week beginning ${w.label}: ${w.offered} routine slots offered across ${w.daysWithData} day${w.daysWithData === 1 ? '' : 's'}, ${w.booked} booked${w.fillPct != null ? ` (${w.fillPct}%)` : ''}`}>
-                      <div className="sl-d" style={{ fontSize: 12 }}>wc {w.label}</div>
+                      <div className="sl-d" style={{ fontSize: 12 }}>Week of {w.label}</div>
                       <div className="sl-h" style={{ fontSize: 18, fontWeight: 500, color: 'var(--g-text-max)' }}>{w.offered}</div>
                       <div className="sl-d" style={{ fontSize: 12 }}>{w.fillPct != null ? `${w.fillPct}% booked` : 'no data'}</div>
                     </div>
@@ -874,11 +874,12 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
 
   const addCardForm = (placeholder) => (
     <div className="sl-r" style={{ gap: 8, flexWrap: 'wrap' }}>
-      <input type="text" value={newCardTitle} onChange={e => setNewCardTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addCapacityCard(); }}
-        placeholder={placeholder} aria-label="Card title" autoFocus className="focus:outline-none focus:ring-2 focus:ring-indigo-500"
+      <input type="text" value={newCardTitle} onChange={e => setNewCardTitle(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter') addCapacityCard(); else if (e.key === 'Escape') { setShowAddCard(false); setNewCardTitle(''); } }}
+        placeholder={placeholder} aria-label="Card title" autoFocus
         style={{ flex: '1 1 160px', minWidth: 0, minHeight: 44, padding: '0 12px', borderRadius: 10, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }} />
-      <button type="button" className="sl-btn sl-btn-primary" onClick={addCapacityCard} disabled={!newCardTitle.trim()}>Add</button>
-      <button type="button" className="sl-btn" onClick={() => { setShowAddCard(false); setNewCardTitle(''); }} aria-label="Cancel">✕</button>
+      <button type="button" className="sl-btn" onClick={addCapacityCard} disabled={!newCardTitle.trim()}>Add card</button>
+      <button type="button" className="sl-btn" onClick={() => { setShowAddCard(false); setNewCardTitle(''); }}>Cancel</button>
     </div>
   );
 
@@ -890,9 +891,10 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
       {isFullscreen && <HuddleFullscreen data={data} huddleData={huddleData} viewingDate={viewingDate} onExit={() => { setIsFullscreen(false); setHuddleScreen(null); if (huddleScreen === 2) window.close(); }} onNavigateDay={navigateDay} screen={huddleScreen} />}
       {isDragging && (
         <div className="fixed inset-0 z-40 flex items-center justify-center pointer-events-none" style={{ background: 'rgba(15,23,42,0.7)' }}>
-          <div className="sl-panel" style={{ padding: 32, textAlign: 'center', border: '2px dashed var(--sl-ok)' }}>
-            <div style={{ color: 'var(--sl-ok-fg)', display: 'flex', justifyContent: 'center', marginBottom: 8 }}><Icon d={ICONS.upload} size={36} /></div>
-            <div className="sl-title">Drop CSV here</div>
+          <div className="sl-panel" style={{ padding: '28px 36px', margin: 16, textAlign: 'center', border: '2px dashed var(--accent-2)' }}>
+            <div style={{ color: 'var(--g-text-soft)', display: 'flex', justifyContent: 'center', marginBottom: 8 }}><Icon d={ICONS.upload} size={36} /></div>
+            <div className="sl-title">Drop the EMIS export to upload it</div>
+            <div className="sl-d" style={{ marginTop: 2 }}>A CSV file from the EMIS appointment huddle report</div>
           </div>
         </div>
       )}
@@ -903,7 +905,12 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
         lead={<DateStepper date={viewingDate} onPrev={() => navigateDay(-1)} onNext={() => navigateDay(1)} open={showCalendar} setOpen={setShowCalendar}
           value={toLocalIso(viewingDate)} min={toLocalIso(minDate)} max={toLocalIso(maxDate)} onPick={goToDate} />} />
 
-      {error && <div role="alert" className="sl-panel" style={{ padding: '12px 18px', borderColor: 'var(--sl-short)', color: 'var(--sl-short-fg)' }}>{error}</div>}
+      {error && (
+        <div role="alert" className="sl-panel sl-sb" style={{ padding: '10px 10px 10px 18px', borderColor: 'var(--sl-short)', alignItems: 'flex-start' }}>
+          <p style={{ margin: '6px 0', color: 'var(--sl-short-fg)', lineHeight: 1.5, maxWidth: '80ch', overflowWrap: 'anywhere' }}>{error}</p>
+          <button type="button" className="sl-btn sl-btn-sm" style={{ flex: 'none' }} onClick={() => setError('')}>Dismiss</button>
+        </div>
+      )}
 
       <div style={{ opacity: contentOpacity, transition: 'opacity 0.15s ease-in-out', display: 'flex', flexDirection: 'column', gap: 14 }}>
         {!huddleData ? (
@@ -912,26 +919,35 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
             <h2 className="sl-title" style={{ marginBottom: 4 }}>No appointment data yet</h2>
             {canEdit ? (
               <>
-                <p className="sl-d" style={{ margin: '0 0 16px' }}>Upload or drag-and-drop your EMIS CSV to see urgent capacity.</p>
-                <button type="button" className="sl-btn sl-btn-primary" onClick={() => fileRef.current?.click()}>Select CSV File</button>
+                <p className="sl-d" style={{ margin: '0 auto 16px', maxWidth: 460, lineHeight: 1.5 }}>Upload the CSV from the EMIS appointment huddle report to see urgent capacity, who is in and routine availability. You can also drag the file onto this page.</p>
+                <button type="button" className="sl-btn sl-btn-primary" onClick={() => fileRef.current?.click()}><Icon d={ICONS.upload} size={16} />Choose the CSV file</button>
               </>
-            ) : <p className="sl-d" style={{ margin: 0 }}>Ask an admin to upload today&apos;s EMIS appointment report.</p>}
+            ) : <p className="sl-d" style={{ margin: 0 }}>Nothing has been uploaded yet. Ask someone who can edit the practice to upload the EMIS appointment export.</p>}
+          </section>
+        ) : notInExport ? (
+          <section className="sl-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
+            <h2 className="sl-title" style={{ marginBottom: 6 }}>The EMIS export does not cover this day</h2>
+            <p className="sl-d" style={{ margin: '0 auto', maxWidth: 460, lineHeight: 1.5 }}>
+              {longDate} is not in the export that was uploaded{isViewingToday && canEdit ? '. Upload a fresh one to see today.' : isViewingToday ? '. It needs a fresh upload.' : ', so there is nothing to show for it.'}
+            </p>
+            <div className="sl-r" style={{ marginTop: 18, justifyContent: 'center', flexWrap: 'wrap' }}>
+              {isViewingToday && canEdit && <button type="button" className="sl-btn" onClick={() => fileRef.current?.click()}><Icon d={ICONS.upload} size={16} />Upload CSV</button>}
+              {!isViewingToday && <button type="button" className="sl-btn" onClick={goToToday}>Back to today</button>}
+            </div>
           </section>
         ) : !isOpenDay ? (
-          <section className="sl-panel" style={{ padding: '56px 24px', textAlign: 'center' }}>
-            <div className="mx-auto" style={{ width: 72, height: 72, borderRadius: '50%', background: 'var(--sl-mute-soft)', border: '1px solid var(--sl-line)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 16, color: 'var(--g-text-mid)' }}>
-              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" /><path d="M9 22V12h6v10" /></svg>
+          <section className="sl-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
+            <div className="mx-auto" style={{ width: 64, height: 64, borderRadius: '50%', background: 'var(--sl-mute-soft)', border: '1px solid var(--sl-line)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 14, color: 'var(--g-text-mid)' }}>
+              <svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" /><path d="M9 22V12h6v10" /></svg>
             </div>
             <h2 className="sl-title" style={{ fontSize: 20, marginBottom: 6 }}>Practice closed</h2>
-            <p className="sl-d" style={{ margin: 0 }}>{longDate}</p>
-            {/* Only said when it is the reason: a past or future weekday the
-                upload does not reach. */}
-            {!isViewingToday && !hasDataForDate && <p className="sl-d" style={{ margin: '4px 0 0', fontSize: 13 }}>No CSV data available for this date</p>}
-            {viewingPrediction?.isBankHoliday && <div style={{ marginTop: 12 }}><Chip tone="tight">Bank Holiday</Chip></div>}
-            {/* A closed day used to be a dead end. Anyone landing here on a
-                Sunday wants the next day the practice is actually open. */}
-            <div style={{ marginTop: 20 }}>
-              <button type="button" className="sl-btn" onClick={jumpToNextOpenDay}>Go to the next open day &rarr;</button>
+            <p className="sl-d" style={{ margin: 0 }}>
+              {viewingPrediction?.isBankHoliday ? `${longDate} is a bank holiday.` : isWeekend ? `${longDate} is a weekend.` : `There are no appointments in EMIS on ${longDate}.`}
+            </p>
+            {/* A closed day is not a dead end: the next day the practice is
+                open is one press away. */}
+            <div style={{ marginTop: 18 }}>
+              <button type="button" className="sl-btn" onClick={jumpToNextOpenDay}>Go to the next open day</button>
             </div>
           </section>
         ) : (
@@ -952,14 +968,14 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
               // Explains what the cards are for and how to add one.
               <section className="sl-panel" style={{ padding: '18px 20px' }}>
                 <h2 className="sl-title" style={{ marginBottom: 4 }}>Capacity cards</h2>
-                <p className="sl-d" style={{ margin: '0 0 12px', lineHeight: 1.5, maxWidth: 760 }}>
-                  Build cards to track availability for specific clinic types, for example &quot;Diabetes review&quot;, &quot;Travel clinic&quot;, or &quot;First trimester antenatal&quot;. Each card filters the routine slot types you assign to it and shows availability across the next 7, 14, 21, or 28 days.
+                <p className="sl-d" style={{ margin: '0 0 12px', lineHeight: 1.5, maxWidth: '70ch' }}>
+                  A card tracks availability for one kind of clinic, for example diabetes reviews, the travel clinic or blood tests. You choose the slot types it counts, and it shows what is available over the next 7, 14, 21 or 28 days.
                 </p>
                 {canEdit
                   ? (!showAddCard
-                    ? <button type="button" className="sl-btn" onClick={() => setShowAddCard(true)}>+ Create your first card</button>
+                    ? <button type="button" className="sl-btn" onClick={() => setShowAddCard(true)}>Create your first card</button>
                     : <div style={{ maxWidth: 520 }}>{addCardForm('e.g. Diabetes review')}</div>)
-                  : <p className="sl-d" style={{ margin: 0, fontStyle: 'italic' }}>Ask an admin to set these up.</p>}
+                  : <p className="sl-d" style={{ margin: 0 }}>None have been set up yet. Someone who can edit the practice can add them.</p>}
               </section>
             ) : (
               <div className="sl-grid sl-stack-md" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16 }}>
@@ -995,26 +1011,27 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                         setDragOverCardIdx(null);
                       }}
                       onDragEnd={() => { setDraggingCardIdx(null); setDragOverCardIdx(null); }}
+                      aria-label={card.title}
                       className="sl-panel group relative transition-all"
                       style={{
                         gridColumn: card.fullWidth ? '1 / -1' : undefined,
                         overflow: 'visible',
                         opacity: isCardDragging ? 0.4 : 1,
                         cursor: canEdit ? 'grab' : 'default',
-                        boxShadow: isDragOver ? `0 0 0 2px ${accentBar}, 0 8px 24px rgba(0,0,0,0.3)` : undefined,
+                        outline: isDragOver ? `2px solid ${accentBar}` : undefined, outlineOffset: 2,
                       }}
                     >
                       <div className="sl-head" style={{ boxShadow: `inset 0 3px 0 ${accentBar}`, borderRadius: '16px 16px 0 0' }}>
                         <span className="sl-r" style={{ minWidth: 0 }}>
                           {/* Drag handle: shown on hover, only for editors */}
                           {canEdit && (
-                            <span className="sl-d opacity-0 group-hover:opacity-60 transition-opacity" title="Drag to reorder" style={{ flex: 'none', display: 'flex' }}>
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg>
+                            <span className="sl-d hidden sm:flex opacity-40 group-hover:opacity-100 transition-opacity" title="Drag the card to move it" style={{ flex: 'none' }}>
+                              <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg>
                             </span>
                           )}
                           <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', flex: 'none', background: accentBar }} />
                           <span style={{ minWidth: 0, lineHeight: 1.25 }}>
-                            <h3 className="sl-title truncate">{card.title}</h3>
+                            <h3 className="sl-title truncate" title={card.title}>{card.title}</h3>
                             <span className="sl-d" style={{ fontSize: 13 }}>Next {cardDays} days</span>
                           </span>
                         </span>
@@ -1028,7 +1045,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                           readOnly={!canEdit}
                           cardSettings={canEdit ? {
                             card,
-                            palette: cardPalette,
+                            palette: CARD_PALETTE,
                             onChange: (patch) => updateCapacityCard(card.id, patch),
                             onDelete: () => removeCapacityCard(card.id),
                           } : null}
@@ -1041,19 +1058,23 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
 
                 {/* Add card */}
                 {canEdit && (!showAddCard ? (
-                  <button type="button" onClick={() => setShowAddCard(true)} className="sl-d transition-colors"
+                  <button type="button" onClick={() => setShowAddCard(true)} className="sl-d hover:text-ink-max transition-colors"
                     style={{ minHeight: 80, borderRadius: 16, border: '2px dashed var(--sl-btn-bd)', background: 'transparent', cursor: 'pointer', fontSize: 14 }}>
-                    + Add card
+                    Add a card
                   </button>
                 ) : (
-                  <section className="sl-panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {addCardForm('Card title...')}
-                    <div className="sl-r" style={{ flexWrap: 'wrap', gap: 6 }}>
-                      {CARD_COLOURS.map(c => (
-                        <button key={c.key} type="button" onClick={() => setNewCardColour(c.key)} title={c.label} aria-label={`${c.label} card`} aria-pressed={newCardColour === c.key}
-                          className={`rounded bg-gradient-to-r ${c.gradient} transition-all ${newCardColour === c.key ? 'scale-110' : 'opacity-50 hover:opacity-100'}`}
-                          style={{ width: 24, height: 24, outline: newCardColour === c.key ? '2px solid var(--g-text-max)' : 'none', outlineOffset: 2 }} />
-                      ))}
+                  <section className="sl-panel" aria-label="New capacity card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {addCardForm('Card title, for example Blood tests')}
+                    <div role="group" aria-label="Card colour" className="sl-r" style={{ flexWrap: 'wrap', gap: 8 }}>
+                      {CARD_PALETTE.map(c => {
+                        const on = newCardColour === c.key;
+                        return (
+                          <button key={c.key} type="button" onClick={() => setNewCardColour(c.key)} title={c.label} aria-label={c.label} aria-pressed={on}
+                            style={{ width: 32, height: 32, borderRadius: 8, border: 0, cursor: 'pointer', background: c.hex, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#04130d', boxShadow: on ? '0 0 0 2px var(--g-panel), 0 0 0 4px var(--g-text-max)' : 'none' }}>
+                            {on && <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5 9-10" /></svg>}
+                          </button>
+                        );
+                      })}
                     </div>
                   </section>
                 ))}

@@ -63,12 +63,12 @@ export default function DashboardShell({ shellData, activeSection, children }) {
         onNavigate={onNavigate}
       />
       <main className="flex-1 min-h-screen min-w-0" style={{ background: 'var(--app-bg)', color: 'var(--app-text)' }}>
-        <div className="sl-page mx-auto px-3 pb-24 pt-4 sm:px-4 lg:px-6 lg:pt-5 lg:pb-6" style={{ maxWidth: 1640 }}>
+        <div className="sl-page mx-auto px-3 pb-6 pt-4 sm:px-4 lg:px-6 lg:pt-5" style={{ maxWidth: 1640 }}>
           {children}
         </div>
-        <footer className="mt-8 pb-6">
-          <div className="text-center text-xs" style={{ color: 'var(--meta)' }}>
-            GPDash — {practiceName} · v4 Postgres
+        <footer className="mt-8 pb-24 lg:pb-6 px-4 print:hidden">
+          <div className="text-center" style={{ fontSize: 13, color: 'var(--g-text-mid)', lineHeight: 1.9 }}>
+            GPDash · {practiceName}
             {isPlatformAdmin(shellData) && (
               <>
                 {' · '}

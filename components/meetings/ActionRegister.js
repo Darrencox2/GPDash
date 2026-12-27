@@ -5,17 +5,9 @@ import { createClient } from '@/utils/supabase/client';
 import { useToast, Skeleton, confirmDialog } from '@/components/ui';
 import { Panel, Seg, Chip } from '@/components/ui/slate';
 import { fieldSm, ErrorNote, Empty, Check, ToneToggle } from './kit';
-import { dueChip } from './overview';
+import { dueChip, isOverdue, isOpenAction, fmt } from './overview';
 
-function fmtDate(iso) {
-  if (!iso) return null;
-  try { return new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); }
-  catch { return iso; }
-}
-function isOverdue(a) {
-  if (!a.due_date || a.status === 'done' || a.status === 'cancelled') return false;
-  return a.due_date < new Date().toISOString().slice(0, 10);
-}
+const fmtDate = (iso) => fmt(iso, { day: 'numeric', month: 'short', year: 'numeric' });
 
 export default function ActionRegister({ data }) {
   const supabase = createClient();
@@ -41,6 +33,8 @@ export default function ActionRegister({ data }) {
       ]);
       if (aRes.error) throw aRes.error;
       setActions(aRes.data || []);
+      // Without these the rows still work; say what is missing.
+      if (mRes.error || pRes.error) setError(`${mRes.error ? 'The meetings each action came from' : 'The list of people to assign to'} could not be loaded: ${(mRes.error || pRes.error).message || 'the request failed'}`);
       const mMap = {};
       (mRes.data || []).forEach((m) => { mMap[m.id] = { title: m.title, date: m.meeting_date }; });
       setMeetings(mMap);
@@ -49,7 +43,7 @@ export default function ActionRegister({ data }) {
         name: r.name || r.email || 'Member',
       })));
     } catch (e) {
-      setError(e?.message || 'Could not load the action register');
+      setError(`The action register could not be loaded: ${e?.message || 'the request failed'}`);
       setActions([]);
     }
   }, [practiceId, supabase]);
@@ -70,7 +64,7 @@ export default function ActionRegister({ data }) {
       if (error) throw error;
       if (patch.status === 'done') toast('Action completed', 'success');
       else if (patch.status === 'open') toast('Action reopened', 'success');
-    } catch (e) { setError(e?.message || 'Could not save'); load(); }
+    } catch (e) { setError(`The action could not be saved: ${e?.message || 'the request failed'}`); load(); }
   };
 
   const deleteAction = async (id, description) => {
@@ -86,16 +80,16 @@ export default function ActionRegister({ data }) {
       const { error } = await supabase.from('meeting_actions').delete().eq('id', id);
       if (error) throw error;
       toast('Action deleted', 'success');
-    } catch (e) { setError(e?.message || 'Could not delete'); load(); }
+    } catch (e) { setError(`The action could not be deleted: ${e?.message || 'the request failed'}`); load(); }
   };
   const filtered = useMemo(() => {
     if (!actions) return [];
     let list = actions;
     // Active/mine keep items that are open/in-progress OR were completed this
     // session (so a tick greys the row in place rather than vanishing).
-    if (filter === 'active') list = actions.filter((a) => a.status === 'open' || a.status === 'in_progress' || justCompleted.has(a.id));
+    if (filter === 'active') list = actions.filter((a) => isOpenAction(a) || justCompleted.has(a.id));
     else if (filter === 'done') list = actions.filter((a) => a.status === 'done');
-    else if (filter === 'mine') list = actions.filter((a) => a.assignee_user_id === myUserId && (a.status === 'open' || a.status === 'in_progress' || justCompleted.has(a.id)));
+    else if (filter === 'mine') list = actions.filter((a) => a.assignee_user_id === myUserId && (isOpenAction(a) || justCompleted.has(a.id)));
     // Done sinks to the bottom; then overdue first; then by due date.
     return [...list].sort((a, b) => {
       const ad = a.status === 'done' ? 1 : 0, bd = b.status === 'done' ? 1 : 0;
@@ -112,10 +106,10 @@ export default function ActionRegister({ data }) {
   const counts = useMemo(() => {
     if (!actions) return { active: 0, mine: 0, done: 0, overdue: 0 };
     return {
-      active: actions.filter((a) => a.status === 'open' || a.status === 'in_progress').length,
-      mine: actions.filter((a) => a.assignee_user_id === myUserId && (a.status === 'open' || a.status === 'in_progress')).length,
+      active: actions.filter(isOpenAction).length,
+      mine: actions.filter((a) => a.assignee_user_id === myUserId && isOpenAction(a)).length,
       done: actions.filter((a) => a.status === 'done').length,
-      overdue: actions.filter(isOverdue).length,
+      overdue: actions.filter((a) => isOverdue(a)).length,
     };
   }, [actions, myUserId]);
 
@@ -123,16 +117,16 @@ export default function ActionRegister({ data }) {
     { id: 'active', label: `Active (${counts.active})` },
     { id: 'mine', label: `My actions (${counts.mine})` },
     { id: 'done', label: `Done (${counts.done})` },
-    { id: 'all', label: 'All' },
+    { id: 'all', label: `All (${actions ? actions.length : 0})` },
   ];
 
   return (
     <Panel
       title="Action register"
-      sub="Every action across all meetings, in one place."
+      sub="Every action from every meeting"
       right={<>
         {counts.overdue > 0 && <Chip tone="short">{counts.overdue} overdue</Chip>}
-        <Seg small options={filters} value={filter} onChange={setFilter} label="Which actions" />
+        <div className="mt-filters"><Seg options={filters} value={filter} onChange={setFilter} label="Which actions" /></div>
       </>}
     >
       <div style={{ padding: '6px 20px 10px' }}>
@@ -140,13 +134,13 @@ export default function ActionRegister({ data }) {
 
         {actions === null && <div className="flex flex-col gap-2" style={{ padding: '8px 0' }}>{[0, 1, 2, 3].map((i) => <Skeleton key={i} variant="card" style={{ height: 54 }} />)}</div>}
         {actions && filtered.length === 0 && (
-          <Empty title={filter === 'mine' ? 'Nothing assigned to you' : filter === 'done' ? 'Nothing completed yet' : 'No actions'}>
-            {filter === 'mine' ? 'No actions assigned to you.' : filter === 'done' ? 'No completed actions yet.' : 'No actions yet. Raise actions against agenda items in a meeting.'}
+          <Empty title={error && !actions.length ? 'Nothing to show' : filter === 'mine' ? 'Nothing assigned to you' : filter === 'done' ? 'Nothing completed yet' : filter === 'active' && actions.length ? 'Nothing outstanding' : 'No actions yet'}>
+            {error && !actions.length ? 'The reason is shown above.' : filter === 'mine' ? 'Actions assigned to you from any meeting appear here.' : filter === 'done' ? 'Tick an action when it is finished and it moves here.' : filter === 'active' && actions.length ? 'Every action has been completed.' : 'Open a meeting, choose Minute on an agenda item and add the actions that come out of it.'}
           </Empty>
         )}
 
         {filtered.map((a, i) => {
-          const overdue = isOverdue(a);
+          const late = isOverdue(a);
           const mtg = a.meeting_id ? meetings[a.meeting_id] : null;
           const done = a.status === 'done';
           const inProgress = a.status === 'in_progress';
@@ -154,7 +148,7 @@ export default function ActionRegister({ data }) {
           return (
             <div key={a.id} className="flex items-start gap-3" style={{ padding: '12px 0', borderTop: i ? '1px solid var(--sl-line)' : 0, opacity: done ? 0.62 : 1, transition: 'opacity 0.2s' }}>
               <span style={{ paddingTop: 1 }}>
-                <Check done={done} onClick={() => updateAction(a.id, { status: done ? 'open' : 'done' })} />
+                <Check done={done} name={a.description} onClick={() => updateAction(a.id, { status: done ? 'open' : 'done' })} />
               </span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-start justify-between gap-3">
@@ -162,7 +156,7 @@ export default function ActionRegister({ data }) {
                     <b className="block" style={{ fontWeight: 600, color: 'var(--g-text-max)', textDecoration: done ? 'line-through' : 'none', overflowWrap: 'anywhere' }}>{a.description}</b>
                     {/* Source meeting (always shown) */}
                     <span className="sl-d block" style={{ fontSize: 13 }}>
-                      {[a.assignee_name || 'Unassigned', mtg ? `from ${mtg.title}${mtg.date ? ` · ${fmtDate(mtg.date)}` : ''}` : null, (a.priority === 'high' && !done) ? 'high priority' : null].filter(Boolean).join(', ')}
+                      {[a.assignee_name || 'Unassigned', mtg ? `from ${mtg.title}${mtg.date ? `, ${fmtDate(mtg.date)}` : ''}` : 'not linked to a meeting', (a.priority === 'high' && !done) ? 'high priority' : null].filter(Boolean).join(' · ')}
                     </span>
                   </div>
                   <Chip tone={chip.tone} style={{ flex: 'none' }}>{chip.label}</Chip>
@@ -178,7 +172,8 @@ export default function ActionRegister({ data }) {
                       </ToneToggle>
                       {/* Assignee */}
                       <select
-                        aria-label="Assigned to"
+                        className="mt-field-sm"
+                        aria-label={`Assigned to, for: ${a.description}`}
                         value={a.assignee_user_id || ''}
                         onChange={(e) => {
                           const uid = e.target.value || null;
@@ -193,13 +188,14 @@ export default function ActionRegister({ data }) {
                       {/* Due date */}
                       <input
                         type="date"
-                        aria-label="Due date"
+                        className="mt-field-sm"
+                        aria-label={`Due date, for: ${a.description}`}
                         value={a.due_date || ''}
                         onChange={(e) => updateAction(a.id, { due_date: e.target.value || null })}
-                        style={{ ...fieldSm, ...(overdue ? { color: 'var(--sl-short-fg)' } : {}) }}
+                        style={{ ...fieldSm, ...(late ? { color: 'var(--sl-short-fg)' } : {}) }}
                       />
                       {/* Priority */}
-                      <select aria-label="Priority" value={a.priority || 'normal'} onChange={(e) => updateAction(a.id, { priority: e.target.value })} style={{ ...fieldSm, cursor: 'pointer' }}>
+                      <select className="mt-field-sm" aria-label={`Priority, for: ${a.description}`} value={a.priority || 'normal'} onChange={(e) => updateAction(a.id, { priority: e.target.value })} style={{ ...fieldSm, cursor: 'pointer' }}>
                         <option value="low">Low priority</option>
                         <option value="normal">Normal priority</option>
                         <option value="high">High priority</option>
@@ -210,9 +206,8 @@ export default function ActionRegister({ data }) {
                     type="button"
                     className="sl-link"
                     onClick={() => deleteAction(a.id, a.description)}
-                    title="Delete action"
-                    aria-label="Delete action"
-                    style={{ minHeight: 34, padding: '0 6px' }}
+                    aria-label={`Delete the action: ${a.description}`}
+                    style={{ minHeight: 34, padding: '0 6px', color: 'var(--sl-short-fg)' }}
                   >Delete</button>
                 </div>
               </div>

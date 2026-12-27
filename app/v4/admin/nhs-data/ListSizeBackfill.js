@@ -5,26 +5,14 @@
 // shows progress. Each batch handles up to 500 rows; longer than that hits
 // Vercel's 60s function timeout.
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { Card, Notice } from '@/app/_lib/public-ui';
 
 export default function ListSizeBackfill() {
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(null);
   const [error, setError] = useState('');
   const [autoLoop, setAutoLoop] = useState(false);
-
-  // Initial status check on mount
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        // Just call once with limit=0 to get status — no, the endpoint runs
-        // a batch. For initial state, just leave it null and let the user
-        // click "Run a batch" to see status.
-      } catch {}
-    })();
-    return () => { cancelled = true; };
-  }, []);
 
   async function runBatch() {
     setRunning(true);
@@ -39,11 +27,11 @@ export default function ListSizeBackfill() {
         json = JSON.parse(text);
       } catch {
         if (r.status === 504 || /timed?\s*out|gateway/i.test(text)) {
-          throw new Error('Server hit the 60s function timeout. The batch size has been reduced — try again. The progress so far has been saved (refresh to see).');
+          throw new Error('The server ran out of time (60 seconds) before the batch finished. Progress so far has been saved. Run it again to carry on.');
         }
-        throw new Error(`Server returned a non-JSON response (HTTP ${r.status}). First 120 chars: ${text.slice(0, 120)}`);
+        throw new Error(`The server gave an answer that could not be read (status ${r.status}): ${text.slice(0, 120)}`);
       }
-      if (!r.ok) throw new Error(json.error || `HTTP ${r.status}`);
+      if (!r.ok) throw new Error(json.error ? `The batch failed: ${json.error}` : `The batch failed (the server answered ${r.status}).`);
       setProgress(json);
       // Only auto-chain when there was forward progress (avoid runaway loops
       // on persistent errors). batch>0 means we processed at least one ODS.
@@ -63,110 +51,57 @@ export default function ListSizeBackfill() {
     : null;
 
   return (
-    <div style={{
-      background: 'rgba(255,255,255,0.03)',
-      border: '1px solid rgba(255,255,255,0.08)',
-      borderRadius: 'var(--r-lg)',
-      padding: 18,
-      marginTop: 16,
-    }}>
-      <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--g-text-soft)', marginBottom: 8 }}>
-        Practice list size backfill
-      </h3>
-      <p className="text-body text-slate-400 leading-body mb-3.5">
-        The NHS OC submissions data doesn't include practice list sizes, but we
-        need them to compute fair per-1000-patient demand benchmarks. This button
-        fetches list sizes from OpenPrescribing for any practices in
-        <code style={{ background: 'rgba(0,0,0,0.3)', padding: '1px 6px', borderRadius: 3, fontSize: 12, margin: '0 4px' }}>nhs_oc_baseline</code>
-        that don't have one yet. Idempotent — safe to re-run.
+    <Card title="Practice list sizes">
+      <p className="sl-d" style={{ fontSize: 14, lineHeight: 1.55, margin: '0 0 16px', maxWidth: '70ch' }}>
+        The NHS figures do not include how many patients each practice has, and that is needed
+        to compare demand fairly (per 1,000 patients). This fetches the list size from
+        OpenPrescribing for every practice that does not have one yet. It is safe to run again:
+        practices that already have a list size are left alone.
       </p>
 
-      {error && (
-        <div style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--c-red)', padding: 10, borderRadius: 'var(--r-sm)', fontSize: 13, marginBottom: 12 }}>
-          {error}
-        </div>
-      )}
+      {error && <Notice tone="short" style={{ marginBottom: 14 }}>{error}</Notice>}
 
-      <div className="flex items-center gap-3 flex-wrap mb-3">
-        <button
-          type="button"
-          onClick={runBatch}
-          disabled={running}
-          style={{
-            padding: '8px 16px',
-            background: running ? 'rgba(255,255,255,0.04)' : 'rgba(34,211,238,0.15)',
-            border: `1px solid ${running ? 'rgba(255,255,255,0.1)' : 'rgba(34,211,238,0.4)'}`,
-            color: running ? '#64748b' : 'var(--c-cyan-3)',
-            borderRadius: 'var(--r-md)',
-            fontSize: 14,
-            fontWeight: 500,
-            cursor: running ? 'wait' : 'pointer',
-          }}
-        >
-          {running ? 'Running…' : 'Run a batch (300 practices)'}
+      <div className="sl-r" style={{ flexWrap: 'wrap', gap: '8px 16px' }}>
+        <button type="button" onClick={runBatch} disabled={running} aria-busy={running || undefined} className="sl-btn">
+          {running ? 'Fetching…' : 'Fetch the next 300'}
         </button>
-        <label className="flex items-center gap-1.5 text-body-sm text-slate-400 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={autoLoop}
-            onChange={(e) => setAutoLoop(e.target.checked)}
-            style={{ accentColor: '#22d3ee' }}
-          />
-          Auto-loop until done (~10 min total)
+        <label className="sl-r" style={{ minHeight: 44, cursor: 'pointer', fontSize: 14, gap: 8 }}>
+          <input type="checkbox" checked={autoLoop} onChange={(e) => setAutoLoop(e.target.checked)} style={{ width: 18, height: 18, accentColor: '#6366f1' }} />
+          Keep going until finished (about 10 minutes)
         </label>
       </div>
 
       {progress && (
-        <div style={{
-          padding: 12,
-          background: 'rgba(0,0,0,0.2)',
-          borderRadius: 'var(--r-md)',
-          fontSize: 13,
-          color: 'var(--g-text-soft)',
-          lineHeight: 1.7,
-        }}>
+        <div className="sl-in" role="status" style={{ padding: '12px 14px', marginTop: 14, fontSize: 14, lineHeight: 1.6 }}>
           {pct != null && (
-            <div className="mb-2.5">
-              <div className="text-meta text-slate-400 mb-1">
-                Overall progress: {pct}% ({(progress.total - progress.remaining).toLocaleString()} of {progress.total.toLocaleString()} rows backfilled)
+            <div style={{ marginBottom: 10 }}>
+              <div className="sl-sb" style={{ marginBottom: 6, flexWrap: 'wrap' }}>
+                <span>{(progress.total - progress.remaining).toLocaleString('en-GB')} of {progress.total.toLocaleString('en-GB')} practices have a list size</span>
+                <span className="sl-m" style={{ color: 'var(--g-text-max)' }}>{pct}%</span>
               </div>
-              <div style={{
-                width: '100%',
-                height: 8,
-                background: 'rgba(0,0,0,0.4)',
-                borderRadius: 'var(--r-sm)',
-                overflow: 'hidden',
-              }}>
-                <div style={{
-                  width: `${pct}%`,
-                  height: '100%',
-                  background: 'linear-gradient(90deg, #06b6d4, #0891b2)',
-                  transition: 'width 0.3s ease',
-                }} />
+              <div role="progressbar" aria-label="List sizes fetched" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} style={{ width: '100%', height: 8, background: 'var(--sl-track)', borderRadius: 4, overflow: 'hidden' }}>
+                <div style={{ width: `${pct}%`, height: '100%', background: progress.done ? 'var(--sl-ok)' : 'var(--sl-over)', transition: 'width 0.3s ease' }} />
               </div>
             </div>
           )}
           {progress.done ? (
-            <div className="text-emerald-400 font-medium">
-              ✓ Backfill complete. All {progress.total?.toLocaleString() || ''} rows have list sizes.
+            <div style={{ color: 'var(--sl-ok-fg)', fontWeight: 600 }}>
+              Finished. {progress.total != null ? `All ${progress.total.toLocaleString('en-GB')} practices have a list size.` : 'Every practice has a list size.'}
             </div>
           ) : (
             <>
-              <div>Last batch: <strong>{progress.batch}</strong> practices fetched
-                {progress.elapsedMs != null ? ` in ${(progress.elapsedMs / 1000).toFixed(1)}s` : ''}
-                {progress.timedOut && (
-                  <span style={{ color: 'var(--c-amber-2)', fontStyle: 'italic', marginLeft: 8 }}>
-                    (stopped before 60s timeout — auto-loop will continue)
-                  </span>
-                )}
+              <div>
+                Last run: {progress.batch} practices looked up
+                {progress.elapsedMs != null ? ` in ${(progress.elapsedMs / 1000).toFixed(1)} seconds` : ''}.
+                {progress.timedOut && <span className="sl-d"> It stopped early to stay inside the 60-second server limit; run it again to carry on.</span>}
               </div>
-              <div className="text-slate-400 text-meta mt-1">
-                ✓ {progress.updated} updated · {progress.skipped} skipped (no list size in OpenPrescribing) · {progress.errors} errors
+              <div className="sl-d" style={{ fontSize: 13 }}>
+                {progress.updated} updated, {progress.skipped} skipped (OpenPrescribing has no list size for them), {progress.errors} failed
               </div>
               {progress.errorSamples?.length > 0 && (
-                <details className="mt-1.5">
-                  <summary className="text-slate-400 text-meta cursor-pointer">Show error samples</summary>
-                  <pre style={{ marginTop: 4, fontSize: 11, color: 'var(--c-red)', fontFamily: 'ui-monospace, monospace' }}>
+                <details style={{ marginTop: 4 }}>
+                  <summary className="sl-link" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>Show what failed</summary>
+                  <pre className="sl-m" style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--sl-short-fg)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                     {JSON.stringify(progress.errorSamples, null, 2)}
                   </pre>
                 </details>
@@ -175,6 +110,6 @@ export default function ListSizeBackfill() {
           )}
         </div>
       )}
-    </div>
+    </Card>
   );
 }

@@ -1,14 +1,19 @@
 'use client';
 
-// BuddyCoverSettings — workload-weight sliders for the buddy-cover algorithm.
-// Persists into practice_settings.buddy_settings JSONB.
+// BuddyCoverSettings — the public buddy page switch and the two workload
+// weights of the buddy-cover algorithm.
 //
-// Other things that used to live in the legacy "Settings" page have moved
-// elsewhere: TeamNet → Resources tab, capacity targets → Capacity Planning,
-// data cleanup → Danger zone tab. This page is now genuinely buddy-specific.
+// The weights live in practice_settings.buddy_settings, a JSON object the
+// dashboard also writes other keys into. So a save reads the column
+// fresh, changes its one key and writes it back, rather than writing the
+// copy this page loaded with. The public switch is a column on the
+// practices row. Both saves ask for the changed row back: the database
+// answers a change it will not allow with "nothing updated", not an error.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createClient } from '@/utils/supabase/client';
+import { markSaved, NOT_ALLOWED } from './settingsStore';
+import { FIELD_NUM, Note, PAD, PROSE, Row, SaveState, Switch } from './parts';
 
 const supabase = createClient();
 
@@ -18,276 +23,155 @@ export default function BuddyCoverSettings({ practiceId, practiceSlug, initialSe
   const [savedField, setSavedField] = useState(null);
   const [error, setError] = useState('');
   const [publicEnabled, setPublicEnabled] = useState(!!initialPublic);
+  // The address is built from where the page is being viewed, which is
+  // only known in the browser.
+  const [origin, setOrigin] = useState('');
+  useEffect(() => { setOrigin(window.location.origin); }, []);
+
+  const flashSaved = (field) => {
+    markSaved();
+    setSavedField(field);
+    setTimeout(() => setSavedField((f) => (f === field ? null : f)), 1500);
+  };
 
   async function saveSetting(field, value) {
-    const newSettings = { ...settings, [field]: value };
-    setSettings(newSettings);
-    // Both sliders share the same status row on the parent Card (it's a
-    // "Workload weights" group, not per-slider). Use the group's id as
-    // the saving/saved key so the tick shows up regardless of which one
-    // the user dragged.
+    const was = settings;
+    setSettings({ ...settings, [field]: value });
+    // Both weights share the one status in the panel's header.
     setSavingField('weights');
     setError('');
-    const { error: err } = await supabase
+    const fail = (message) => { setSavingField(null); setSettings(was); setError(`The weight was not saved. ${message}`); };
+    const { data: row, error: readErr } = await supabase
       .from('practice_settings')
-      .update({ buddy_settings: newSettings })
-      .eq('practice_id', practiceId);
+      .select('buddy_settings')
+      .eq('practice_id', practiceId)
+      .maybeSingle();
+    if (readErr) { fail(readErr.message); return; }
+    if (!row) { fail(NOT_ALLOWED); return; }
+    const next = { ...(row.buddy_settings || {}), [field]: value };
+    const { data, error: err } = await supabase
+      .from('practice_settings')
+      .update({ buddy_settings: next })
+      .eq('practice_id', practiceId)
+      .select('practice_id');
+    if (err) { fail(err.message); return; }
+    if (!data || data.length === 0) { fail(NOT_ALLOWED); return; }
     setSavingField(null);
-    if (err) {
-      setError(`Couldn't save: ${err.message}`);
-      return;
-    }
-    setSavedField('weights');
-    setTimeout(() => setSavedField(null), 1500);
+    setSettings(next);
+    flashSaved('weights');
   }
 
-  // Toggle the public flag on the practices row itself (not in
-  // practice_settings — it's a top-level practice attribute that
-  // affects routing).
+  // The public flag is on the practices row itself (it affects routing).
   async function togglePublic(next) {
-    setPublicEnabled(next); // optimistic
+    setPublicEnabled(next); // shown at once; put back if the save fails
     setSavingField('public');
     setError('');
-    const { error: err } = await supabase
+    const { data, error: err } = await supabase
       .from('practices')
       .update({ buddy_cover_public: next })
-      .eq('id', practiceId);
+      .eq('id', practiceId)
+      .select('id');
     setSavingField(null);
-    if (err) {
-      setPublicEnabled(!next); // revert
-      setError(`Couldn't save: ${err.message}`);
+    if (err || !data || data.length === 0) {
+      setPublicEnabled(!next);
+      setError(`The public page was not switched ${next ? 'on' : 'off'}. ${err ? err.message : NOT_ALLOWED}`);
       return;
     }
-    setSavedField('public');
-    setTimeout(() => setSavedField(null), 1500);
+    flashSaved('public');
   }
 
   const absentWeight = settings.absentWeight ?? 2;
   const dayOffWeight = settings.dayOffWeight ?? 1;
-
-  // Build the URL we'd show. Environment-aware: window.location.origin
-  // gives the host the user is currently on (preview.gpdash.net during
-  // preview, gpdash.net once we cut over). Computed lazily on client
-  // only — server-side this stays empty and the URL is hydrated.
-  const publicUrl = typeof window !== 'undefined' && practiceSlug
-    ? `${window.location.origin}/buddy/${practiceSlug}`
-    : (practiceSlug ? `/buddy/${practiceSlug}` : '');
+  const publicUrl = practiceSlug ? `${origin}/buddy/${practiceSlug}` : '';
+  const stateOf = (field) => (savingField === field ? 'saving' : savedField === field ? 'saved' : null);
 
   return (
-    <div className="flex flex-col gap-4">
-      {error && (
-        <div style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--c-red)', padding: 12, borderRadius: 'var(--r-md)', fontSize: 14 }}>
-          {error}
+    <>
+      {error && <Note tone="short">{error}</Note>}
+
+      <section className="sl-panel">
+        <div className="sl-head">
+          <h3 className="sl-title">Public buddy page</h3>
+          <SaveState state={stateOf('public')} />
         </div>
-      )}
+        <div style={{ ...PAD, paddingTop: 4 }}>
+          <Row label="Viewable without signing in"
+            help={publicEnabled
+              ? 'Anyone with the address can see today\'s buddy cover.'
+              : 'Only signed-in members of this practice can see buddy cover.'}>
+            <Switch checked={publicEnabled} onChange={togglePublic} disabled={savingField === 'public'}
+              label="Public buddy page" onWord="On" offWord="Off" />
+          </Row>
+          {publicEnabled && publicUrl && (
+            <Row label="Address" help="Paste this into EMIS so staff can open today's cover from there.">
+              <a href={publicUrl} target="_blank" rel="noopener noreferrer" className="sl-in sl-m"
+                style={{ display: 'block', padding: '11px 12px', fontSize: 13, color: 'var(--g-text-hi)', textDecoration: 'underline', textUnderlineOffset: 2, overflowWrap: 'anywhere' }}>
+                {publicUrl}
+              </a>
+            </Row>
+          )}
+          <Note tone="tight" style={{ marginTop: 12 }} title="What it shows.">
+            Your clinicians&apos; names, initials and roles, who is in or away today, and who is covering whom.
+            No patient data, ever. Switch it off and the address stops working at once.
+          </Note>
+        </div>
+      </section>
 
-      <Card title="Public buddy cover page" status={fieldStatus('public', savingField, savedField)}>
-        <p className="text-body text-mid leading-body mb-3.5">
-          A public page anyone can view without signing in — for pasting into EMIS
-          so staff can click through to today&apos;s allocations from there.
-        </p>
+      <section className="sl-panel">
+        <div className="sl-head">
+          <h3 className="sl-title">Workload weights</h3>
+          <SaveState state={stateOf('weights')} />
+        </div>
+        <div style={PAD}>
+          <p className="sl-d" style={PROSE}>
+            How much each kind of cover counts towards a clinician&apos;s load when cover is shared out.
+            A higher number makes that kind of cover weigh more.
+          </p>
+          <Weight id="bw-absent" label="Covering someone absent" description="File and action: the buddy acts on the absent clinician's results."
+            value={absentWeight} onChange={(v) => saveSetting('absentWeight', v)} />
+          <Weight id="bw-dayoff" label="Covering a day off" description="View only: the buddy keeps an eye on a colleague's results on their day off."
+            value={dayOffWeight} onChange={(v) => saveSetting('dayOffWeight', v)} />
+        </div>
+      </section>
 
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 14,
-          padding: 14,
-          background: 'var(--g-field)',
-          borderRadius: 'var(--r-md)',
-          marginBottom: 12,
-        }}>
-          <div className="flex-1 min-w-0">
-            <div className="text-body font-medium text-hi">
-              {publicEnabled ? 'Public access enabled' : 'Public access disabled'}
-            </div>
-            <div className="text-body-sm text-mid mt-0.5">
-              {publicEnabled
-                ? 'Anyone with the URL can view your buddy allocations.'
-                : 'Only signed-in members of this practice can view buddy allocations.'}
-            </div>
+      <section className="sl-panel">
+        <div className="sl-head"><h3 className="sl-title">How cover is shared out</h3></div>
+        <div style={PAD}>
+          <p style={PROSE}>
+            <strong style={{ fontWeight: 600 }}>One each first.</strong> Everyone gets one person to cover before anyone gets two.
+            The first-choice buddy is tried first, then the second choice, then anyone eligible.
+          </p>
+          <p style={{ ...PROSE, marginTop: 10 }}>
+            <strong style={{ fontWeight: 600 }}>Then the lightest load.</strong> When several clinicians are covering the same number of people,
+            the one with the lowest weighted load takes the next.
+          </p>
+          <div className="sl-in sl-m" style={{ marginTop: 14, padding: '11px 14px', fontSize: 13, color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>
+            load = (absent × {absentWeight}) + (day off × {dayOffWeight})
           </div>
-          <button
-            onClick={() => togglePublic(!publicEnabled)}
-            disabled={savingField === 'public'}
-            style={{
-              width: 52,
-              height: 28,
-              borderRadius: 'var(--r-pill)',
-              border: 'none',
-              background: publicEnabled ? '#14b8a6' : 'var(--g-line)',
-              position: 'relative',
-              cursor: savingField === 'public' ? 'wait' : 'pointer',
-              transition: 'background 0.15s',
-              flexShrink: 0,
-            }}
-            aria-pressed={publicEnabled}
-            aria-label="Toggle public buddy cover access"
-          >
-            <span style={{
-              position: 'absolute',
-              top: 3,
-              left: publicEnabled ? 27 : 3,
-              width: 22,
-              height: 22,
-              borderRadius: '50%',
-              background: 'white',
-              transition: 'left 0.15s',
-            }} />
-          </button>
         </div>
-
-        {publicEnabled && publicUrl && (
-          <div style={{
-            padding: '10px 14px',
-            background: 'rgba(20,184,166,0.10)',
-            border: '1px solid rgba(20,184,166,0.25)',
-            borderRadius: 'var(--r-md)',
-            marginBottom: 12,
-            fontSize: 13,
-          }}>
-            <div style={{ color: 'var(--g-text-mid)', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 }}>Public URL</div>
-            <a
-              href={publicUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ color: 'var(--c-cyan)', textDecoration: 'underline', wordBreak: 'break-all', fontFamily: 'ui-monospace, Menlo, monospace' }}
-            >
-              {publicUrl}
-            </a>
-          </div>
-        )}
-
-        <div style={{
-          padding: '10px 14px',
-          background: 'rgba(251,191,36,0.08)',
-          border: '1px solid rgba(251,191,36,0.20)',
-          borderRadius: 'var(--r-md)',
-          fontSize: 12,
-          color: 'var(--c-sand)',
-          lineHeight: 1.6,
-        }}>
-          <strong className="text-amber-300">What becomes visible:</strong>{' '}
-          When public, the URL above shows your clinicians&apos; names, initials, roles, who
-          is present/absent today, and the cover allocations. No patient data is ever shown.
-          You can switch this off any time — the URL will immediately return &quot;not found.&quot;
-        </div>
-      </Card>
-
-      <Card title="Workload weights" status={fieldStatus('weights', savingField, savedField)}>
-        <p className="text-body text-mid leading-body mb-[18px]">
-          Adjust how workload is calculated when balancing buddy cover allocations.
-          Higher values make that type of cover count more towards a clinician's load.
-        </p>
-
-        <Slider
-          label="Absent (File & Action)"
-          description="Multiplier when covering an absent clinician's slots"
-          value={absentWeight}
-          min={0.5}
-          max={10}
-          step={0.5}
-          onChange={(v) => saveSetting('absentWeight', v)}
-        />
-
-        <Slider
-          label="Day off (View Only)"
-          description="Multiplier when viewing a day-off colleague's results"
-          value={dayOffWeight}
-          min={0.5}
-          max={10}
-          step={0.5}
-          onChange={(v) => saveSetting('dayOffWeight', v)}
-        />
-      </Card>
-
-      <Card title="How the algorithm works">
-        <p style={{ fontSize: 14, color: 'var(--g-text-hi)', lineHeight: 1.7 }}>
-          <strong className="text-hi">Round-robin first.</strong> Everyone gets one allocation
-          before anyone gets two. Primary buddy is tried first, then secondary, then any eligible
-          clinician.
-        </p>
-        <p style={{ fontSize: 14, color: 'var(--g-text-hi)', lineHeight: 1.7, marginTop: 12 }}>
-          <strong className="text-hi">Weighted tiebreaking.</strong> When multiple clinicians
-          have the same allocation count, the lowest weighted load wins.
-        </p>
-        <div style={{
-          marginTop: 14,
-          padding: 12,
-          background: 'var(--g-field)',
-          borderRadius: 'var(--r-md)',
-          fontSize: 14,
-          color: 'var(--accent-pale)',
-          fontFamily: 'ui-monospace, Menlo, monospace',
-        }}>
-          load = (absent × {absentWeight}) + (day-off × {dayOffWeight})
-        </div>
-      </Card>
-    </div>
+      </section>
+    </>
   );
 }
 
-function Slider({ label, description, value, min, max, step, onChange }) {
+function Weight({ id, label, description, value, onChange }) {
+  const min = 0.5; const max = 10;
   return (
-    <div style={{
-      display: 'flex',
-      alignItems: 'center',
-      gap: 14,
-      padding: 14,
-      background: 'var(--g-field)',
-      borderRadius: 'var(--r-md)',
-      marginBottom: 10,
-    }}>
-      <div className="flex-1 min-w-0">
-        <div className="text-body font-medium text-hi">{label}</div>
-        <div className="text-body-sm text-mid mt-0.5">{description}</div>
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+    <Row label={label} htmlFor={id} help={description}>
+      <div className="sl-r">
         <input
+          id={id}
           type="number"
+          inputMode="decimal"
           min={min}
           max={max}
-          step={step}
+          step={0.5}
           value={value}
-          onChange={(e) => onChange(parseFloat(e.target.value) || min)}
-          style={{
-            width: 70,
-            padding: '6px 10px',
-            background: 'var(--g-field)',
-            border: '1px solid var(--g-line)',
-            borderRadius: 'var(--r-sm)',
-            color: 'var(--g-text-hi)',
-            fontSize: 15,
-            fontWeight: 600,
-            textAlign: 'center',
-          }}
+          onChange={(e) => onChange(Math.min(max, parseFloat(e.target.value) || min))}
+          style={FIELD_NUM}
         />
-        <span className="text-body-sm text-mid">× sessions</span>
+        <span className="sl-d" style={{ fontSize: 13 }}>times each session covered</span>
       </div>
-    </div>
+    </Row>
   );
-}
-
-function Card({ title, status, children }) {
-  return (
-    <div style={{
-      background: 'var(--g-tile-2)',
-      border: '1px solid var(--g-border-2)',
-      borderRadius: 'var(--r-lg)',
-      padding: 18,
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
-        <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--g-text-hi)' }}>{title}</h3>
-        {status === 'saving' && <span className="text-body-sm text-mid">Saving…</span>}
-        {status === 'saved' && <span className="text-body-sm text-emerald-400">✓ Saved</span>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function fieldStatus(field, savingField, savedField) {
-  if (savingField === field) return 'saving';
-  if (savedField === field) return 'saved';
-  return null;
 }

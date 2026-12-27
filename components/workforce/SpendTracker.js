@@ -22,10 +22,17 @@ import { canEditPracticeData } from '@/lib/permissions';
 import { logEvent } from '@/lib/data';
 import {
   findCandidateExtras, computeMonthlySpend, availableMonths,
-  isLocum, currentRate, withRateStep, findUnclassifiedNames, rateForDate,
+  isLocum, currentRate, withRateStep, findUnclassifiedNames, rateForDate, SLOTS,
 } from '@/lib/spend';
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+// Who is signed in, for the "by" on a decision. The server render hands the
+// page a display name (the linked clinician, else the profile name); a later
+// refetch of the data carries only the linked clinician and the email.
+const signedInName = (data) => {
+  const v = data?._v4 || {};
+  return v.userDisplayName || v.userName || v.linkedClinicianName || v.userEmail || null;
+};
 const thisMonth = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`; };
 const monthShort = (m) => {
   const [y, mo] = m.split('-').map(Number);
@@ -133,12 +140,12 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
       name: cand.name,
       slotLabel: cand.slotLabel,
       date: cand.date,
-      by: data?._v4?.userDisplayName || null,
+      by: signedInName(data),
       at: new Date().toISOString(),
     };
     const next = { ...data, spendDecisions: decisions };
     saveData(logEvent(next, 'settings',
-      `Locum spend: ${cand.name} ${cand.slotLabel.toLowerCase()} session on ${cand.date} marked ${verdict === 'extra' ? 'as a PAID EXTRA' : 'as NOT an extra (e.g. a swap)'}`));
+      `Locum spend: ${cand.name} ${cand.slotLabel.toLowerCase()} session on ${cand.date} marked ${verdict === 'extra' ? 'as a paid extra' : 'as not an extra (a swap, for example)'}`));
   };
 
   // Decide a whole group (one clinician, one week) at once. Each session
@@ -148,11 +155,11 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
     if (!canEdit) return;
     const decisions = { ...(data.spendDecisions || {}) };
     const at = new Date().toISOString();
-    const by = data?._v4?.userDisplayName || null;
+    const by = signedInName(data);
     group.items.forEach((c) => { decisions[c.key] = { verdict, name: c.name, slotLabel: c.slotLabel, date: c.date, by, at, group: true }; });
     const next = { ...data, spendDecisions: decisions };
     saveData(logEvent(next, 'settings',
-      `Locum spend: ${group.name}, ${group.items.length} session${group.items.length === 1 ? '' : 's'} in the week of ${group.weekStart} marked ${verdict === 'extra' ? 'as PAID EXTRAS' : 'as NOT extras (e.g. swaps)'}`));
+      `Locum spend: ${group.name}, ${group.items.length} session${group.items.length === 1 ? '' : 's'} in the week of ${group.weekStart} marked ${verdict === 'extra' ? (group.items.length === 1 ? 'as a paid extra' : 'as paid extras') : (group.items.length === 1 ? 'as not an extra (a swap, for example)' : 'as not extras (swaps, for example)')}`));
   };
 
   // The queue reads as one row per clinician per week, not one per session.
@@ -171,7 +178,7 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
     }
     const out = [...byKey.values()];
     for (const g of out) {
-      g.items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      g.items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : SLOTS.indexOf(a.slot) - SLOTS.indexOf(b.slot)));
       g.allSwap = g.items.every((c) => c.likelySwap);
       g.allExtra = g.items.every((c) => !c.likelySwap);
     }
@@ -189,16 +196,16 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
     if (!canEdit) return;
     const swaps = candidates.filter((c) => c.likelySwap);
     if (!swaps.length) return;
-    if (!(await confirmDialog({ title: `Mark ${swaps.length} likely swaps as not extras?`, message: 'Each one can still be undone individually afterwards.', confirmLabel: 'Mark all' }))) return;
+    if (!(await confirmDialog({ title: `Mark ${plural(swaps.length, 'likely swap', 'likely swaps')} as not ${swaps.length === 1 ? 'an extra' : 'extras'}?`, message: 'Each one goes to Recent decisions, where it can be undone on its own.', confirmLabel: swaps.length === 1 ? 'Mark it' : 'Mark all' }))) return;
     const decisions = { ...(data.spendDecisions || {}) };
     const at = new Date().toISOString();
-    const by = data?._v4?.userDisplayName || null;
+    const by = signedInName(data);
     swaps.forEach((c) => {
       decisions[c.key] = { verdict: 'not', name: c.name, slotLabel: c.slotLabel, date: c.date, by, at, bulk: true };
     });
     const next = { ...data, spendDecisions: decisions };
     saveData(logEvent(next, 'settings',
-      `Locum spend: ${swaps.length} likely swaps marked as not extras in bulk (${[...new Set(swaps.map((c) => c.name))].slice(0, 6).join(', ')}${new Set(swaps.map((c) => c.name)).size > 6 ? ' and others' : ''})`));
+      `Locum spend: ${plural(swaps.length, 'likely swap', 'likely swaps')} marked as not extras in bulk (${[...new Set(swaps.map((c) => c.name))].slice(0, 6).join(', ')}${new Set(swaps.map((c) => c.name)).size > 6 ? ' and others' : ''})`));
   };
 
   // Undo a decision - the candidate returns to the review queue. Audited.
@@ -210,14 +217,14 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
     delete decisions[key];
     const next = { ...data, spendDecisions: decisions };
     saveData(logEvent(next, 'settings',
-      `Locum spend: decision UNDONE for ${dec.name || key} (${dec.date || ''} ${dec.slotLabel || ''}) - back in the review queue`));
+      `Locum spend: decision undone for ${dec.name || key} (${[dec.date, dec.slotLabel].filter(Boolean).join(' ')}), back in the review queue`));
   };
 
   const setRate = (path, id, value) => {
     if (!canEdit) return;
     const todayIso = new Date().toISOString().slice(0, 10);
     const next = { ...(data.spendRates || {}) };
-    const n = Number(value) || 0;
+    const n = Math.max(0, Number(value) || 0);
     if (path === 'gpExtraDefault') {
       if (currentRate(next.gpExtraDefault) === n) return;
       next.gpExtraDefault = withRateStep(next.gpExtraDefault, n, todayIso);
@@ -230,7 +237,7 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
     const who = path === 'gpExtraDefault' ? 'practice-wide GP extra default'
       : `${(clinicians.find((c) => c.id === id) || {}).name || id} (${path === 'locums' ? 'locum' : 'GP extra'})`;
     saveData(logEvent({ ...data, spendRates: next }, 'settings',
-      `Locum spend: session rate for ${who} set to £${Number(value) || 0}`));
+      n ? `Locum spend: session rate for ${who} set to £${n}` : `Locum spend: session rate for ${who} cleared`));
   };
 
   if (!huddleData?.dates?.length) {
@@ -238,7 +245,7 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
       <div className="sl-page">
         <PageTop headline="Locum spend. No EMIS data yet." sub="Month-on-month spend on locums and extra GP sessions" />
         <Panel pad>
-          <EmptyState title="No EMIS data" description="Upload a CSV on the Today page first - spend is calculated from EMIS sessions." />
+          <EmptyState title="No EMIS data yet" description="Spend is worked out from the sessions in your EMIS export. Upload one on the Today page and the months will appear here." />
         </Panel>
       </div>
     );
@@ -257,7 +264,7 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
       decide={decide} decideGroup={decideGroup} clearLikelySwaps={clearLikelySwaps}
       onShowAll={review ? null : () => setView('review')}
       onRates={() => setShowRates((v) => !v)} ratesOpen={showRates}
-      onRegister={typeof setActiveSection === 'function' ? () => setActiveSection('team-members') : null}
+      onRegister={typeof setActiveSection === 'function' ? () => setActiveSection('team-people') : null}
     />
   );
 
@@ -274,7 +281,7 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
             <select value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month" className="sl-btn" style={{ paddingRight: 8 }}>
               {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
             </select>
-            <button type="button" className="sl-btn" onClick={exportCsv} title="Download this month as a CSV for your accountant">Export</button>
+            <button type="button" className="sl-btn" onClick={exportCsv} disabled={!spend} aria-label={`Export ${month ? monthLabel(month) : 'this month'} as a CSV file`} title="Download this month as a CSV file, for your accountant">Export</button>
           </>
         )}
       />

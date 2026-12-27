@@ -3,7 +3,7 @@
 // More opens the full list (the sidebar) as a sheet. Hidden from lg up,
 // where the sidebar is always there.
 const ITEMS = [
-  { id: 'huddle-today', label: 'Today', match: ['huddle-today', 'briefing'], fill: true, d: 'M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z' },
+  { id: 'huddle-today', label: 'Today', match: ['huddle-today', 'briefing'], fill: true, d: 'M4 4h6v7H4zM14 4h6v4h-6zM14 12h6v8h-6zM4 15h6v5H4z' },
   { id: 'buddy-cover', label: 'Buddy', match: ['buddy-cover'], d: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75' },
   { id: 'huddle-forward', label: 'Capacity', match: ['huddle-forward', 'huddle-forward-week', 'week-review', 'room-dashboard'], d: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z' },
   { id: 'huddle-rota', label: 'My rota', match: ['huddle-rota'], d: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8' },
@@ -16,7 +16,7 @@ export default function BottomNav({ activeSection, onNavigate, onMore }) {
     <button type="button" onClick={onClick} aria-current={active ? 'page' : undefined}
       className="flex-1 flex flex-col items-center justify-center gap-1"
       style={{ minHeight: 56, color: active ? '#ffffff' : '#94a3b8', fontSize: 11, fontWeight: active ? 600 : 500, background: 'none', border: 0 }}>
-      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill={fill && active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active ? 2.2 : 1.8} strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
       {label}
     </button>
   );

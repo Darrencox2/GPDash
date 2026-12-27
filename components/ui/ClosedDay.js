@@ -5,9 +5,9 @@
 // amber text in Rooms. Same fact, four languages. Every surface that says
 // "the practice is closed" renders one of these two.
 
-export function ClosedDayIcon({ size = 30, color = 'var(--meta)' }) {
+export function ClosedDayIcon({ size = 30, color = 'var(--g-text-mid)' }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none' }}>
       <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
       <path d="M9 22V12h6v10" />
     </svg>
@@ -17,10 +17,10 @@ export function ClosedDayIcon({ size = 30, color = 'var(--meta)' }) {
 // Full-size card for a page or panel body.
 export function ClosedDayCard({ reason, children, className = '' }) {
   return (
-    <div className={`glass rounded-xl p-8 text-center ${className}`}>
-      <div className="mb-3 flex justify-center"><ClosedDayIcon /></div>
-      <div className="text-lg font-medium text-ink-max mb-1" style={{ fontFamily: 'var(--font-heading)' }}>Practice closed</div>
-      {reason && <div className="text-sm" style={{ color: 'var(--meta)' }}>{reason}</div>}
+    <div className={`sl-panel ${className}`} role="status" style={{ padding: '32px 20px', textAlign: 'center' }}>
+      <div className="flex justify-center" style={{ marginBottom: 10 }}><ClosedDayIcon /></div>
+      <div className="sl-h" style={{ fontSize: 20, fontWeight: 500, lineHeight: 1.25, color: 'var(--g-text-max)' }}>Practice closed</div>
+      {reason && <div className="sl-d" style={{ fontSize: 14, marginTop: 4, overflowWrap: 'anywhere' }}>{reason}</div>}
       {children}
     </div>
   );
@@ -29,9 +29,9 @@ export function ClosedDayCard({ reason, children, className = '' }) {
 // Compact inline strip for tiles and rows.
 export function ClosedDayInline({ label = 'Bank holiday' }) {
   return (
-    <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--meta)' }}>
+    <span className="inline-flex items-center sl-d" style={{ gap: 6, fontSize: 14 }}>
       <ClosedDayIcon size={14} />
-      <span className="text-sm">{label}</span>
+      <span>{label}</span>
     </span>
   );
 }

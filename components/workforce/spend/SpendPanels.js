@@ -1,6 +1,7 @@
 'use client';
 // The quieter panels of the Locum spend page: the month-on-month chart,
 // recent decisions (where undo lives), the rate card and the month's lines.
+import { useState } from 'react';
 import { Panel } from '@/components/ui/slate';
 import { currentRate, describeRateHistory } from '@/lib/spend';
 
@@ -51,7 +52,7 @@ export function RecentDecisions({ recent, canEdit, onUndo }) {
             </span>
             {d.verdict === 'extra'
               ? <span className="sl-m" style={{ color: d.rateMissing ? 'var(--sl-short-fg)' : 'var(--g-text-hi)' }} title={d.rateMissing ? 'No rate set for this session' : undefined}>{d.rateMissing ? 'no rate' : gbp(d.amount)}</span>
-              : <span className="sl-d sl-m" title="Not paid as an extra">-</span>}
+              : <span className="sl-d" style={{ fontSize: 12 }}>not paid</span>}
             {canEdit && <button type="button" className="sl-link" style={{ minHeight: 44 }} title="Undo returns this session to the review queue" onClick={() => onUndo(d.key)}>Undo</button>}
           </div>
         ))}
@@ -60,17 +61,33 @@ export function RecentDecisions({ recent, canEdit, onUndo }) {
   );
 }
 
-function RateRow({ label, hint, entry, placeholder, onSave, note }) {
+// One rate: a name, the current figure, and (when the rate has changed
+// over time) a disclosure listing each step, since months already worked
+// keep the rate that was in force then.
+function RateRow({ label, hint, entry, placeholder, onSave }) {
+  const [open, setOpen] = useState(false);
+  const history = describeRateHistory(entry);
+  const steps = Array.isArray(entry) ? entry.length : 0;
   return (
-    <div className="sl-row" style={{ padding: '6px 0' }}>
-      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={describeRateHistory(entry).join('\n') || hint}>
-        {label}
-        {note && <span className="sl-d" style={{ fontSize: 12, marginLeft: 6 }}>{note}</span>}
-      </span>
-      <span className="sl-d" style={{ fontSize: 13 }}>{'\u00a3'}</span>
-      <input type="number" min="0" defaultValue={currentRate(entry) || ''} placeholder={placeholder} aria-label={`Session rate for ${label}`}
-        onBlur={(e) => onSave(e.target.value)}
-        className="sl-in sl-m" style={{ width: 96, minHeight: 40, padding: '0 10px', textAlign: 'right', fontSize: 14, color: 'var(--g-text-hi)', borderRadius: 10 }} />
+    <div style={{ borderBottom: '1px solid var(--sl-line)' }}>
+      <div className="sl-r" style={{ padding: '6px 0', gap: 10 }}>
+        <span style={{ flex: 1, minWidth: 0, lineHeight: 1.3 }}>
+          <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--g-text-hi)' }} title={label}>{label}</span>
+          {steps > 1
+            ? <button type="button" className="sl-link" style={{ fontSize: 12, minHeight: 24 }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? 'Hide rate history' : `${steps} rates over time`}</button>
+            : !currentRate(entry) && hint ? <span className="sl-d" style={{ fontSize: 12 }}>{hint}</span> : null}
+        </span>
+        <span className="sl-d" aria-hidden="true" style={{ fontSize: 13 }}>{'\u00a3'}</span>
+        <input type="number" min="0" step="1" inputMode="decimal" key={currentRate(entry) || 'none'} defaultValue={currentRate(entry) || ''} placeholder={placeholder} aria-label={`Session rate for ${label}, in pounds`}
+          onBlur={(e) => onSave(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+          className="sl-in sl-m" style={{ width: 96, minHeight: 44, padding: '0 10px', textAlign: 'right', fontSize: 14, color: 'var(--g-text-hi)', borderRadius: 10 }} />
+      </div>
+      {open && steps > 1 && (
+        <ul className="sl-d" style={{ fontSize: 12, margin: '0 0 8px', padding: 0, listStyle: 'none', lineHeight: 1.5 }}>
+          {history.map((line) => <li key={line}>{line}</li>)}
+        </ul>
+      )}
     </div>
   );
 }
@@ -81,10 +98,9 @@ export function RatesPanel({ locums, rates, gpRows, setRate, onClose }) {
       <div className="sl-grid sl-stack-md" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 24, padding: '10px 20px 16px' }}>
         <div>
           <div className="sl-k" style={{ marginBottom: 4 }}>Locums</div>
-          {locums.length === 0 && <div className="sl-d" style={{ fontSize: 13 }}>No locums on the staff register (role containing Locum).</div>}
+          {locums.length === 0 && <div className="sl-d" style={{ fontSize: 13 }}>No locums on the staff register. Anyone whose role contains the word Locum is listed here.</div>}
           {locums.map((lc) => (
             <RateRow key={lc.id} label={lc.name} hint="No rate set yet" entry={rates.locums?.[lc.id]}
-              note={Array.isArray(rates.locums?.[lc.id]) && rates.locums[lc.id].length > 1 ? `(${rates.locums[lc.id].length} rate changes - hover)` : null}
               onSave={(v) => setRate('locums', lc.id, v)} />
           ))}
         </div>
@@ -96,7 +112,7 @@ export function RatesPanel({ locums, rates, gpRows, setRate, onClose }) {
               onSave={(v) => setRate('gpExtra', gp.id, v)} />
           ))}
           <p className="sl-d" style={{ fontSize: 12, margin: '8px 0 0', lineHeight: 1.45 }}>
-            The default is used for every confirmed extra unless a GP has their own rate. Rate changes apply from today - earlier months keep the rate that was in force at the time.
+            The default is used for every confirmed extra unless a GP has their own rate. A new rate applies from today. Months already worked keep the rate that was in force at the time.
           </p>
         </div>
       </div>
@@ -130,7 +146,7 @@ export function MonthDetail({ spend, label }) {
           ? <div className="sl-d" style={{ fontSize: 13, padding: '8px 0' }}>No confirmed extras this month.</div>
           : spend.extraLines.map((l) => (
             <Line key={`${l.id}-${l.date}-${l.slot}`} name={l.name}
-              mid={`${new Date(l.date + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${l.slotLabel.toLowerCase()}${l.rateMissing ? ' - no rate set' : ''}`}
+              mid={`${new Date(l.date + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${l.slotLabel.toLowerCase()}${l.rateMissing ? ', no rate set' : ''}`}
               total={l.total} missing={l.rateMissing} />
           ))}
       </div>

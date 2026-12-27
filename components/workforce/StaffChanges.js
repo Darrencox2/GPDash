@@ -13,6 +13,7 @@ import { createClient } from '@/utils/supabase/client';
 import { canEditPracticeData } from '@/lib/permissions';
 import StaffFilter, { staffRoleOptions, usePersistedRoles } from '@/components/ui/StaffFilter';
 import { PageTop, Panel, Chip, Seg, useShell } from '@/components/ui/slate';
+import { confirmDialog } from '@/components/ui';
 import { applyTransition } from '@/lib/status-transitions';
 import { logEvent, toLocalIso } from '@/lib/data';
 import { classifyStaffRole } from '@/lib/site-staffing';
@@ -30,10 +31,14 @@ import { CellEditor, PlannedPersonEditor, AddPersonDialog, PickPersonDialog } fr
 export { roleCode, eventTitle };
 
 const ROLE_FILTER_KEY = 'gpdash-staff-changes-roles';
-const HALF_COLS = 'minmax(150px, 1.7fr) repeat(6, minmax(0, 1fr))';
+const HALF_COLS = 'minmax(190px, 2.1fr) repeat(6, minmax(0, 1fr))';
 const cap = (w) => `${String(w).charAt(0).toUpperCase()}${String(w).slice(1)}`;
 const dayOf = (iso) => Number(String(iso || '').slice(8, 10)) || '';
 const TYPE_WORD = { join: 'Joins', leave: 'Leaves', temp_leave: 'Away', change: 'Sessions' };
+const Chevron = ({ dir = 'right', open = false }) => (
+  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+    style={{ flex: 'none', transform: open ? 'rotate(90deg)' : dir === 'left' ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}><path d="M9 6l6 6-6 6" /></svg>
+);
 
 export default function StaffChanges({ data, saveData }) {
   const canEdit = canEditPracticeData(data);
@@ -57,6 +62,7 @@ export default function StaffChanges({ data, saveData }) {
   const [showPast, setShowPast] = useState(false);
   const [justAdded, setJustAdded] = useState(null);
   const [newPerson, setNewPerson] = useState({ name: '', role: 'Salaried GP' });
+  const [fromPeople, setFromPeople] = useState(false);   // arrived by "Plan a new starter" on People
   const [listSizeByMonth, setListSizeByMonth] = useState(null);
 
   const plan = data?.staffPlan || { plannedPeople: [], events: [] };
@@ -66,12 +72,13 @@ export default function StaffChanges({ data, saveData }) {
   const pageBy = year ? 12 : 6;
   const changeSpan = (next) => { setSpan(next); setViewStart(next === 'year' ? aprilStart() : todayMk); };
 
-  // People sends "Add a person" here: planned people live on this page.
+  // People sends "Plan a new starter" here: planned people live on this
+  // page. The dialog opens on arrival and carries the way back.
   useEffect(() => {
     try {
       if (sessionStorage.getItem(ADD_PERSON_FLAG) !== '1') return;
       sessionStorage.removeItem(ADD_PERSON_FLAG);
-      if (canEdit) setAddOpen(true);
+      if (canEdit) { setAddOpen(true); setFromPeople(true); }
     } catch { /* no session storage: the dialog is one click away */ }
   }, [canEdit]);
 
@@ -133,7 +140,12 @@ export default function StaffChanges({ data, saveData }) {
     () => listSizeLookup(listSizeByMonth, data?._v4?.practiceListSize),
     [listSizeByMonth, data?._v4?.practiceListSize]
   );
-  const suggestions = useMemo(() => suggestedEventsFromWindDowns(realPeople, plan.events), [realPeople, plan.events]);
+  // A leave recorded here sets its own wind-down on the board, dated to the
+  // end of the results cover, so the suggestion for it lands in a later
+  // month than the change and would be offered back. Leave those out.
+  const suggestions = useMemo(() => suggestedEventsFromWindDowns(realPeople, plan.events)
+    .filter(sg => !(plan.events || []).some(e => e.personRef === sg.personRef && e.type === sg.type && sg.absenceStart && (e.absenceStart || e.startDate) === sg.absenceStart)),
+  [realPeople, plan.events]);
 
   const whoAmI = data?._v4?.linkedClinicianName || data?._v4?.userEmail || 'someone';
   // Fall back to the raw register: wind-downs are precisely about people
@@ -199,9 +211,16 @@ export default function StaffChanges({ data, saveData }) {
 
   // Removing has to undo everything the event switched on, or the buddy
   // board keeps covering someone whose leave was deleted here.
-  const removeEvent = (id) => {
+  // Resolves true once it is removed, false when the user thought better.
+  const removeEvent = async (id) => {
     const ev = (plan.events || []).find(e => e.id === id);
-    if (!ev) return;
+    if (!ev) return false;
+    const onBoard = (ev.absenceId || ev.absenceStart) && (ev.type === 'leave' || ev.type === 'temp_leave');
+    if (!(await confirmDialog({
+      title: 'Remove this change?',
+      message: `${nameOfRef(ev.personRef)}: ${eventTitle(ev)}.\n${onBoard ? 'The cover it set up on Buddy cover is removed with it.' : 'The sessions and the chart go back to how they were without it.'}`,
+      confirmLabel: 'Remove', danger: true,
+    }))) return false;
     let payload = { ...data, staffPlan: { ...plan, events: withFrom((plan.events || []).filter(e => e.id !== id)), savedAt: new Date().toISOString() } };
     // The absence must not merely share the start day - it must look like
     // the cover this event created, or a holiday booked from the same date
@@ -232,6 +251,7 @@ export default function StaffChanges({ data, saveData }) {
     }
     payload = logEvent(payload, 'staff', `${eventTitle(ev)} for ${nameOfRef(ev.personRef)} removed in staff changes by ${whoAmI}${ev.absenceId ? ' - buddy cover updated' : ''}`);
     saveData(payload);
+    return true;
   };
 
   const addPlannedPerson = () => {
@@ -247,8 +267,11 @@ export default function StaffChanges({ data, saveData }) {
       { ...plan, plannedPeople: [...(plan.plannedPeople || []), { id, name, role, group: classifyStaffRole(role) }] },
       `${name} (${role}) added as a planned person in staff changes by ${whoAmI}`
     );
-    setAddOpen(false); setNewPerson({ name: '', role: 'Salaried GP' });
+    setAddOpen(false); setFromPeople(false); setNewPerson({ name: '', role: 'Salaried GP' });
     setRowsMode('all');
+    // Straight on to when they start: a planned person with no join adds
+    // nothing to any month.
+    setEditor({ personRef: id, month: todayMk, date: today, personName: name, isPlanned: true, mode: 'join' });
     // Planned people join the bottom of a long grid, well below the fold,
     // so adding one looked like nothing happening at all. Take the eye
     // there and hold it for a moment.
@@ -355,7 +378,12 @@ export default function StaffChanges({ data, saveData }) {
 
   // Removing one here takes the cover off the board and clears any marker
   // that goes with it, the same as removing an event does.
-  const removeBoardAbsence = (a) => {
+  const removeBoardAbsence = async (a) => {
+    if (!(await confirmDialog({
+      title: 'Remove from Buddy cover?',
+      message: `${nameOfRef(a.clinicianId)}: ${(a.reason || 'long absence').toLowerCase()}, ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)}.\nBuddy cover stops covering them for these dates.`,
+      confirmLabel: 'Remove', danger: true,
+    }))) return;
     const clins = Array.isArray(data.clinicians) ? data.clinicians : Object.values(data.clinicians || {});
     let payload = {
       ...data,
@@ -374,7 +402,7 @@ export default function StaffChanges({ data, saveData }) {
   // sessions change reads "+2" - the absolute was being read as a workload.
   // The six-month view has room for words; the year view keeps them short.
   const chipText = (e, mk) => {
-    if (e.type === 'join') return year ? `Joins ${e.sessions ?? ''}`.trim() : (e.sessions != null ? `Starts on ${e.sessions}` : 'Starts');
+    if (e.type === 'join') return year ? `Joins ${e.sessions ?? ''}`.trim() : (e.sessions != null ? `Starts · ${e.sessions}` : 'Starts');
     if (e.type === 'leave') return year ? 'Leaves' : `Leaves ${dayOf(e.endDate || e.startDate)}`.trim();
     if (e.type === 'temp_leave') {
       const endMk = e.toMonth || e.month;
@@ -383,7 +411,7 @@ export default function StaffChanges({ data, saveData }) {
     }
     const d = deltas[e.id];
     if (!Number.isFinite(d)) return year ? `${e.sessions}` : `To ${e.sessions} sessions`;
-    return year ? signedSessions(d) : `${signedSessions(d)} ${Math.abs(d) === 1 ? 'session' : 'sessions'}`;
+    return year ? signedSessions(d) : `${signedSessions(d)} a week`;
   };
 
   const withChange = people.filter(p => p.id === justAdded || months.some(mk => cellEvents(p.id, mk).length > 0));
@@ -410,20 +438,28 @@ export default function StaffChanges({ data, saveData }) {
   const active = rows.filter(r => r.state === 'active').sort((x, y) => x.from.localeCompare(y.from));
   const upcoming = rows.filter(r => r.state === 'upcoming').sort((x, y) => x.from.localeCompare(y.from));
   const past = rows.filter(r => r.state === 'past').sort((x, y) => y.from.localeCompare(x.from));
-  const renderRow = (row) => (
-    <div key={row.key} className="sl-row" style={{ padding: '10px 20px', flexWrap: 'wrap', rowGap: 4 }}>
-      <Chip tone={EVENT_TONE[row.ev.type]?.tone || 'mute'} style={{ minWidth: 76, justifyContent: 'center' }}>{TYPE_WORD[row.ev.type] || row.ev.type}</Chip>
-      <b style={{ color: 'var(--g-text-max)', minWidth: 150 }}>{nameOfRef(row.ev.personRef)}</b>
-      <span style={{ flex: '1 1 220px', minWidth: 0 }}>{eventTitle(row.ev)}</span>
-      {(row.ev.absenceId || row.ev.absenceStart) && <Chip tone="mute" title="Pushed to the buddy board">Buddy cover</Chip>}
-      {row.ev.by && <span className="sl-d hidden lg:inline" style={{ fontSize: 13 }}>by {row.ev.by}</span>}
-      {canEdit && <button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)' }} onClick={() => removeEvent(row.ev.id)}>Remove</button>}
-    </div>
-  );
+  const renderRow = (row) => {
+    const onBoard = row.ev.absenceId || row.ev.absenceStart;
+    return (
+      <div key={row.key} className="sl-row" style={{ padding: '10px 20px', alignItems: 'flex-start' }}>
+        <Chip tone={EVENT_TONE[row.ev.type]?.tone || 'mute'} style={{ minWidth: 76, justifyContent: 'center', flex: 'none' }}>{TYPE_WORD[row.ev.type] || row.ev.type}</Chip>
+        <div style={{ flex: 1, minWidth: 0, lineHeight: 1.45 }}>
+          <b style={{ color: 'var(--g-text-max)', marginRight: 10 }}>{nameOfRef(row.ev.personRef)}</b>
+          <span>{eventTitle(row.ev)}</span>
+          {(row.ev.by || onBoard || row.ev.note) && (
+            <div className="sl-d" style={{ fontSize: 13 }}>
+              {[row.ev.note, row.ev.by ? `Added by ${row.ev.by}` : '', onBoard ? 'Sent to Buddy cover' : ''].filter(Boolean).join(' · ')}
+            </div>
+          )}
+        </div>
+        {canEdit && <button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)', flex: 'none', minHeight: 24 }} aria-label={`Remove: ${nameOfRef(row.ev.personRef)}, ${eventTitle(row.ev)}`} onClick={() => removeEvent(row.ev.id)}>Remove</button>}
+      </div>
+    );
+  };
   const fold = (label, n, open, toggle) => (
     <button type="button" onClick={toggle} aria-expanded={open} className="sl-d"
       style={{ width: '100%', textAlign: 'left', padding: '0 20px', minHeight: 44, display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, background: 'none', border: 0, borderTop: '1px solid var(--sl-line)', cursor: 'pointer' }}>
-      <span aria-hidden="true" style={{ display: 'inline-block', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}>▶</span>
+      <Chevron open={open} />
       {label} <span className="sl-m">{n}</span>
     </button>
   );
@@ -432,7 +468,7 @@ export default function StaffChanges({ data, saveData }) {
     <div>
       <PageTop
         headline={{ ...headline, title: `Team. ${headline.title}` }}
-        sub={`Planned changes, ${rangeLabel}`}
+        sub={`Planned changes, ${rangeLabel}${roles.length > 0 ? ', for the roles chosen' : ''}`}
         actions={canEdit ? <button type="button" className="sl-btn sl-btn-primary" onClick={() => setPickOpen(true)}>Add a change</button> : null}
       />
       <h2 className="sr-only">Staff changes</h2>
@@ -445,12 +481,12 @@ export default function StaffChanges({ data, saveData }) {
               ? `${people.length} ${people.length === 1 ? 'person' : 'people'}${roles.length > 0 ? ` of ${allPeople.length}` : ''}`
               : `${withChange.length} ${withChange.length === 1 ? 'person' : 'people'} with a change${roles.length > 0 ? `, of ${people.length} in the roles chosen` : ''}`}
             right={<StaffFilter label="Roles" options={roleOptions} selected={roles} onChange={setRolesPersisted}
-              allLabel="Everyone" width={230} hintLabel="people · sess/wk" />}>
+              allLabel="Everyone" width={230} hintLabel="people · sessions a week" />}>
             <div className="sl-sb" style={{ padding: '10px 20px', flexWrap: 'wrap', borderBottom: '1px solid var(--sl-line)' }}>
               <span className="sl-r" style={{ gap: 6, flexWrap: 'wrap' }}>
-                <button type="button" className="sl-btn sl-btn-sm" aria-label={year ? 'Previous year' : 'Previous six months'} onClick={() => setViewStart(addMonths(viewStart, -pageBy))}>◀</button>
+                <button type="button" className="sl-btn sl-btn-sm" aria-label={year ? 'Previous year' : 'Previous six months'} onClick={() => setViewStart(addMonths(viewStart, -pageBy))}><Chevron dir="left" /></button>
                 <b style={{ color: 'var(--g-text-max)', fontWeight: 600 }}>{rangeLabel}</b>
-                <button type="button" className="sl-btn sl-btn-sm" aria-label={year ? 'Next year' : 'Next six months'} onClick={() => setViewStart(addMonths(viewStart, pageBy))}>▶</button>
+                <button type="button" className="sl-btn sl-btn-sm" aria-label={year ? 'Next year' : 'Next six months'} onClick={() => setViewStart(addMonths(viewStart, pageBy))}><Chevron /></button>
                 {viewStart !== homeStart && <button type="button" className="sl-link" onClick={() => setViewStart(homeStart)}>{year ? 'This year' : 'From this month'}</button>}
               </span>
               <span className="sl-r" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -469,7 +505,7 @@ export default function StaffChanges({ data, saveData }) {
                     per1000={per1000} listSizeAt={listSizeAt} view={chartView} onViewChange={setChartView} />
                 )}
                 <div style={{ display: 'grid', gridTemplateColumns: cols, borderBottom: '1px solid var(--sl-line)' }}>
-                  <div className="sl-k" style={{ padding: year ? '12px 12px' : '12px 12px 12px 0' }}>Person</div>
+                  <div className="sl-k" style={{ position: 'sticky', left: 0, zIndex: 1, background: 'var(--g-panel)', padding: year ? '12px 12px' : '12px 12px 12px 0' }}>Person</div>
                   {months.map(mk => (
                     <div key={mk} className="sl-k" style={{ padding: '12px 4px', textAlign: year ? 'center' : 'left', color: mk === todayMk ? 'var(--g-text-max)' : undefined, fontWeight: mk === todayMk ? 700 : undefined }}
                       title={`${monthLabel(mk)} ${mk.slice(0, 4)}${mk === todayMk ? ', this month' : ''}`}>{monthLabel(mk)}</div>
@@ -483,15 +519,16 @@ export default function StaffChanges({ data, saveData }) {
                         borderBottom: p.kind === 'planned' ? '1px dashed var(--sl-edge)' : '1px solid var(--sl-line)',
                         background: justAdded === p.id ? 'var(--sl-ok-soft)' : undefined,
                         transition: 'background 0.6s ease' }}>
-                      <div className="sl-r" style={{ gap: 8, padding: year ? '6px 12px' : '6px 12px 6px 0', minWidth: 0 }}>
+                      <div className="sl-r" style={{ position: 'sticky', left: 0, zIndex: 1, background: 'var(--g-panel)', gap: 8, padding: year ? '6px 12px' : '6px 12px 6px 0', minWidth: 0 }}>
                         {p.kind === 'planned' && (
                           <span className="sl-m" title={p.role}
-                            style={{ fontSize: 11, fontWeight: 700, padding: '0 4px', borderRadius: 4, flex: 'none',
+                            style={{ fontSize: 12, fontWeight: 700, padding: '0 4px', borderRadius: 4, flex: 'none',
                               color: isTemporaryRole(p.role) ? 'var(--sl-tight-fg)' : 'var(--sl-ok-fg)',
                               border: `1px solid ${isTemporaryRole(p.role) ? 'var(--sl-tight)' : 'var(--sl-ok)'}` }}>{roleCode(p.role)}</span>
                         )}
                         {p.kind === 'planned' && canEdit ? (
                           <button type="button" onClick={() => setPlannedEdit({ id: p.id, name: p.name, role: p.role || '' })}
+                            aria-label={`${p.name}, planned ${p.role || 'person'}: edit or link`}
                             title={`${p.name}, ${p.role || 'no role'}. Edit, or link them to a clinician once they start`}
                             className="truncate" style={{ background: 'none', border: 0, padding: 0, font: 'inherit', fontWeight: 600, textAlign: 'left', cursor: 'pointer', color: 'var(--g-text-max)', fontStyle: 'italic', textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: 3 }}>
                             {p.name}
@@ -532,7 +569,7 @@ export default function StaffChanges({ data, saveData }) {
                   </div>
                 )}
                 <div style={{ display: 'grid', gridTemplateColumns: cols, borderTop: '1px solid var(--sl-edge)' }}>
-                  <div style={{ padding: year ? '10px 12px' : '10px 12px 10px 0', fontWeight: 600, color: 'var(--g-text-max)' }}>Total {unit}</div>
+                  <div style={{ position: 'sticky', left: 0, zIndex: 1, background: 'var(--g-panel)', padding: year ? '10px 12px' : '10px 12px 10px 0', fontWeight: 600, color: 'var(--g-text-max)' }}>Total {unit}</div>
                   {months.map(mk => (
                     <div key={mk} className="sl-m" style={{ padding: '10px 4px', textAlign: year ? 'center' : 'left', fontWeight: 700, color: 'var(--g-text-hi)', borderLeft: year ? '1px solid var(--sl-line)' : 0 }}>
                       {monthValue(mk) ?? '–'}
@@ -545,9 +582,9 @@ export default function StaffChanges({ data, saveData }) {
             <div className="sl-sb sl-d" style={{ padding: '10px 20px', borderTop: '1px solid var(--sl-line)', fontSize: 13, flexWrap: 'wrap' }}>
               <span className="sl-r" style={{ gap: 6, flexWrap: 'wrap' }}>
                 <Chip tone="ok">Joins</Chip><Chip tone="short">Leaves</Chip><Chip tone="tight">Away</Chip><Chip tone="over">Sessions</Chip>
-                <span>{canEdit ? 'Choose a square to add or remove a change.' : 'View only.'}</span>
+                <span>{canEdit ? 'Choose a square to add or remove a change.' : 'View only: changes are made by managers and partners.'}</span>
               </span>
-              {canEdit && <button type="button" className="sl-link" onClick={() => setAddOpen(true)}>Add a planned person</button>}
+              {canEdit && <button type="button" className="sl-link" onClick={() => setAddOpen(true)}>Plan a new starter</button>}
             </div>
           </Panel>
 
@@ -613,12 +650,12 @@ export default function StaffChanges({ data, saveData }) {
                   </div>
                 ))}
               </div>
-              {!year && (
-                <p className="sl-d" style={{ fontSize: 13, margin: '12px 0 0', lineHeight: 1.45 }}>
-                  Counts {roles.length > 0 ? 'the roles chosen' : 'everyone on the rota'}. For the day-by-day line, and who moves it, open the{' '}
-                  <button type="button" className="sl-link" onClick={() => changeSpan('year')}>year view</button>.
-                </p>
-              )}
+              <p className="sl-d" style={{ fontSize: 13, margin: '12px 0 0', lineHeight: 1.45 }}>
+                {dips && <><span aria-hidden="true" style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 3, background: 'var(--sl-tight)', marginRight: 6 }} />Amber marks the low point of the months on view. </>}
+                Each month counts the working patterns of {roles.length > 0 ? 'the roles chosen' : 'everyone on the rota'}, less anyone recorded as away or gone that month.
+                {!year && <> For the day-by-day line, and who moves it, open the{' '}
+                  <button type="button" className="sl-link" onClick={() => changeSpan('year')}>year view</button>.</>}
+              </p>
             </div>
           </Panel>
 
@@ -672,7 +709,7 @@ export default function StaffChanges({ data, saveData }) {
       {pickOpen && (
         <PickPersonDialog people={allPeople} onClose={() => setPickOpen(false)}
           onPick={(p) => { setPickOpen(false); openEditor(p, todayMk, today); }}
-          onNewPerson={() => { setPickOpen(false); setAddOpen(true); }} />
+          onNewPerson={() => { setPickOpen(false); setFromPeople(false); setAddOpen(true); }} />
       )}
       {/* cell editor */}
       {editor && (
@@ -689,12 +726,13 @@ export default function StaffChanges({ data, saveData }) {
       {plannedEdit && (
         <PlannedPersonEditor edit={plannedEdit} onChange={setPlannedEdit} roleOptions={roleOptions}
           candidates={realPeople} onSave={savePlannedPerson} onLink={linkPlannedPerson}
-          onRemove={() => { removePlannedPerson(plannedEdit.id); setPlannedEdit(null); }}
+          onRemove={() => { removePlannedPerson(plannedEdit.id); setPlannedEdit(null); }}   // the dialog has already asked
           onClose={() => setPlannedEdit(null)} />
       )}
       {addOpen && (
         <AddPersonDialog person={newPerson} onChange={setNewPerson} roleOptions={roleOptions}
-          onAdd={addPlannedPerson} onClose={() => setAddOpen(false)} />
+          onAdd={addPlannedPerson} onClose={() => { setAddOpen(false); setFromPeople(false); }}
+          onBack={fromPeople ? () => { setAddOpen(false); setFromPeople(false); navigate?.('team-people'); } : undefined} />
       )}
     </div>
   );

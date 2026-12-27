@@ -4,12 +4,12 @@
 
 import { notFound } from 'next/navigation';
 import { cookies } from 'next/headers';
-import Link from 'next/link';
 import { createClient } from '@/utils/supabase/server';
 import { requireAdmin } from '@/lib/admin-guard';
-import AdminNav from '../../AdminNav';
+import { AdminShell, mono } from '../../_ui';
+import { Card, ConfigError, Notice, Row, fmtDateTime } from '@/app/_lib/public-ui';
 import PasswordResetButton from './PasswordResetButton';
-import UserActions from './UserActions';
+import UserActions, { DeleteUserCard } from './UserActions';
 import GenerateLinkButton from './GenerateLinkButton';
 import SuspensionCard from './SuspensionCard';
 import UserActivityTimeline from './UserActivityTimeline';
@@ -17,13 +17,16 @@ import ImpersonateButton from './ImpersonateButton';
 import CopyableValue from '@/components/CopyableValue';
 
 export const dynamic = 'force-dynamic';
+export const metadata = { title: 'User, platform admin' };
+
+const BACK = { href: '/v4/admin/users', label: 'All users' };
 
 export default async function AdminUserDetailPage({ params }) {
   const { id: userId } = await params;
 
   const cookieStore = await cookies();
   const supabase = createClient(cookieStore);
-  if (!supabase) return <div className="p-8 text-ink-max">Configuration error.</div>;
+  if (!supabase) return <ConfigError />;
 
   const { user } = await requireAdmin(supabase, { returnTo: `/v4/admin/users/${userId}` });
 
@@ -32,12 +35,9 @@ export default async function AdminUserDetailPage({ params }) {
   });
   if (error) {
     return (
-      <div className="p-8 text-red-300">
-        <AdminNav active="users" />
-        <div style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', padding: 16, borderRadius: 'var(--r-md)' }}>
-          {error.message}
-        </div>
-      </div>
+      <AdminShell active="users" title="User" back={BACK} width={980}>
+        <Notice tone="short" title="This user could not be loaded">{error.message}</Notice>
+      </AdminShell>
     );
   }
   if (!details) notFound();
@@ -47,123 +47,71 @@ export default async function AdminUserDetailPage({ params }) {
   const allPractices = (practiceRows || []).map(p => ({ id: p.id, name: p.name, slug: p.slug }));
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      background: 'linear-gradient(135deg, #0f172a, #1e293b, #0f172a)',
-      color: 'var(--g-text-hi)',
-      padding: '32px 32px 64px',
-    }}>
-      <div style={{ maxWidth: 980, margin: '0 auto' }}>
-        <AdminNav active="users" />
+    <AdminShell
+      active="users"
+      back={BACK}
+      width={980}
+      title={<span style={{ overflowWrap: 'anywhere' }}>{details.email}</span>}
+      sub={details.name || null}
+      actions={(details.suspended_at || details.is_platform_admin || !details.email_confirmed_at) ? (
+        <>
+          {details.suspended_at && <span className="sl-chip sl-chip-short">Suspended</span>}
+          {details.is_platform_admin && <span className="sl-chip sl-chip-over">Platform admin</span>}
+          {!details.email_confirmed_at && <span className="sl-chip sl-chip-tight">Email unconfirmed</span>}
+        </>
+      ) : null}
+    >
+      {/* Identity (read-only: name editing is handled by UserActions) */}
+      <Card title="Account" pad="4px 20px">
+        <Row label="Email">
+          <CopyableValue value={details.email} title="Copy email"><span style={{ overflowWrap: 'anywhere' }}>{details.email}</span></CopyableValue>
+        </Row>
+        <Row label="User ID">
+          <CopyableValue value={details.id} title="Copy user ID">
+            <span className="sl-d" style={{ ...mono, fontSize: 12, overflowWrap: 'anywhere' }}>{details.id}</span>
+          </CopyableValue>
+        </Row>
+        <Row label="Created">{fmtDateTime(details.created_at)}</Row>
+        <Row label="Last sign-in">{details.last_sign_in_at ? fmtDateTime(details.last_sign_in_at) : 'Never'}</Row>
+      </Card>
 
-        <Link href="/v4/admin/users" style={{ fontSize: 13, color: 'var(--g-text-soft)', textDecoration: 'none', display: 'inline-block', marginBottom: 18 }}>
-          ← All users
-        </Link>
+      {/* Profile editing and membership management */}
+      <UserActions user={details} allPractices={allPractices} />
 
-        {/* Identity (read-only — name editing now handled by UserActions) */}
-        <div style={card}>
-          <div className="flex justify-between items-start mb-[18px] flex-wrap gap-3">
-            <div>
-              <h2 style={{ fontFamily: "var(--font-heading)", fontSize: 22, fontWeight: 600, color: 'var(--g-text-max)', marginBottom: 6, letterSpacing: -0.3 }}>
-                <CopyableValue value={details.email} title="Copy email">{details.email}</CopyableValue>
-              </h2>
-              {details.name && <div className="text-slate-300 text-body">{details.name}</div>}
-            </div>
-            <div className="flex gap-2 flex-wrap">
-              {details.suspended_at && (
-                <span style={{ fontSize: 12, padding: '4px 12px', background: 'rgba(245,158,11,0.18)', color: 'var(--c-amber-2)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: 'var(--r-pill)', fontWeight: 600 }}>
-                  Suspended
-                </span>
-              )}
-              {details.is_platform_admin && (
-                <span style={{ fontSize: 12, padding: '4px 12px', background: 'rgba(34,211,238,0.15)', color: 'var(--c-cyan)', border: '1px solid rgba(34,211,238,0.3)', borderRadius: 'var(--r-pill)', fontWeight: 600 }}>
-                  Platform admin
-                </span>
-              )}
-              {!details.email_confirmed_at && (
-                <span style={{ fontSize: 12, padding: '4px 12px', background: 'rgba(245,158,11,0.15)', color: 'var(--c-amber)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: 'var(--r-pill)' }}>
-                  Email unconfirmed
-                </span>
-              )}
-            </div>
-          </div>
+      {/* Activity timeline: recent audit + auth events for this user
+          across every practice they touch. Cross-practice support
+          view: "what has this person actually been doing?" */}
+      <Card title="Recent activity" pad="4px 20px 8px">
+        <UserActivityTimeline userId={details.id} />
+      </Card>
 
-          <Row label="User ID">
-            <CopyableValue value={details.id} title="Copy user ID">
-              <span style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12 }}>{details.id}</span>
-            </CopyableValue>
-          </Row>
-          <Row label="Created">{new Date(details.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</Row>
-          <Row label="Last sign-in">{details.last_sign_in_at ? new Date(details.last_sign_in_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'never'}</Row>
-        </div>
+      {/* Impersonation: sign in as this user for support / debugging.
+          Powerful capability; every session is logged with reason +
+          time-limited to 1 hour. See ImpersonateButton for the
+          list of refusal cases (self / suspended / other admin). */}
+      <Card title="Sign in as this user">
+        <ImpersonateButton user={details} currentUserIsTarget={user.id === details.id} />
+      </Card>
 
-        {/* All admin actions: profile editing, membership management, delete user */}
-        <UserActions user={details} allPractices={allPractices} />
+      {/* Sign-in / confirmation link generation. Useful for users
+          stuck on email_unconfirmed, or anyone who can't access their
+          email but the admin can verify identity by other means. */}
+      <Card title="Sign-in link">
+        <GenerateLinkButton email={details.email} emailUnconfirmed={!details.email_confirmed_at} />
+      </Card>
 
-        {/* Activity timeline — recent audit + auth events for this user
-            across every practice they touch. Cross-practice support
-            view: "what has this person actually been doing?" */}
-        <div style={card}>
-          <h3 style={cardHeader}>Recent activity</h3>
-          <UserActivityTimeline userId={details.id} />
-        </div>
+      {/* Password reset stays separate: it's a one-shot transactional action */}
+      <Card title="Password reset">
+        <PasswordResetButton email={details.email} />
+      </Card>
 
-        {/* Suspend / unsuspend — less drastic than delete. Reversible. */}
-        <div style={card}>
-          <h3 style={cardHeader}>Suspension</h3>
-          <SuspensionCard user={details} />
-        </div>
+      {/* Suspend / unsuspend: less drastic than delete. Reversible. */}
+      <Card title="Suspension" tone={details.suspended_at ? 'tight' : null}>
+        <SuspensionCard user={details} />
+      </Card>
 
-        {/* Impersonation — sign in as this user for support / debugging.
-            Powerful capability; every session is logged with reason +
-            time-limited to 1 hour. See ImpersonateButton for the
-            list of refusal cases (self / suspended / other admin). */}
-        <div style={card}>
-          <h3 style={cardHeader}>Impersonate</h3>
-          <ImpersonateButton user={details} currentUserIsTarget={user.id === details.id} />
-        </div>
-
-        {/* Sign-in / confirmation link generation. Useful for users
-            stuck on email_unconfirmed, or anyone who can't access their
-            email but the admin can verify identity by other means. */}
-        <div style={card}>
-          <h3 style={cardHeader}>Sign-in & email links</h3>
-          <GenerateLinkButton email={details.email} emailUnconfirmed={!details.email_confirmed_at} />
-        </div>
-
-        {/* Password reset stays separate — it's a one-shot transactional action */}
-        <div style={card}>
-          <h3 style={cardHeader}>Password reset</h3>
-          <PasswordResetButton email={details.email} />
-        </div>
-
-        <div style={{
-          marginTop: 36,
-          paddingTop: 20,
-          borderTop: '1px solid rgba(255,255,255,0.06)',
-          fontSize: 12,
-          color: 'var(--meta)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 12,
-        }}>
-          <span>GPDash · Platform admin</span>
-          <Link href="/v4/admin/users" style={{ color: 'var(--meta)', textDecoration: 'none' }}>← All users</Link>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const card = { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 'var(--r-lg)', padding: 22, marginBottom: 18 };
-const cardHeader = { fontSize: 15, fontWeight: 600, color: 'var(--g-text-hi)', marginBottom: 14, fontFamily: "var(--font-heading)" };
-
-function Row({ label, children }) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '6px 0', gap: 12 }}>
-      <span style={{ color: 'var(--g-text-mid)', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.6, fontWeight: 600 }}>{label}</span>
-      <span className="text-slate-200 text-body">{children}</span>
-    </div>
+      {/* Permanent deletion, last on the page. */}
+      <DeleteUserCard user={details} />
+    </AdminShell>
   );
 }

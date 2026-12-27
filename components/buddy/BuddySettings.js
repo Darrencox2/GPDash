@@ -1,16 +1,29 @@
 'use client';
+// The dashboard's own settings: the TeamNet calendar sync, the capacity
+// targets the Today and Capacity planning pages are judged against, the
+// weights buddy cover is shared out by, stored data, and the audit log.
 import { useState } from 'react';
 import { calculateHistoricalTargets } from '@/lib/huddle';
-import { getDefaultData } from '@/lib/data';
-import { Button, confirmDialog, PageHeader } from '@/components/ui';
+import { DAYS } from '@/lib/data';
+import { canEditPracticeData } from '@/lib/permissions';
+import { confirmDialog, useToast } from '@/components/ui';
+import { PageTop, Panel } from '@/components/ui/slate';
 import AuditLog from '@/components/AuditLog';
-import { onKeyActivate } from '@/lib/a11y';
 
-export default function BuddySettings({ data, saveData, password, syncStatus, setSyncStatus, helpers, huddleData }) {
+const FIELD = { minHeight: 44, padding: '0 12px', borderRadius: 10, fontSize: 14, boxSizing: 'border-box', background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-hi)' };
+const NUM = { ...FIELD, width: 76, padding: '0 6px', textAlign: 'center' };
+const PROSE = { margin: 0, lineHeight: 1.5, maxWidth: '70ch' };
+const dayMonth = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+const stamp = (v) => { const d = new Date(v); return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} at ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
+
+export default function BuddySettings({ data, saveData, syncStatus, helpers, huddleData }) {
   const { ensureArray, getTodayKey, syncTeamNet } = helpers;
+  const toast = useToast();
+  const canEdit = canEditPracticeData(data);
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [showAbsences, setShowAbsences] = useState(false);
   const hs = data?.huddleSettings || {};
+  const slug = data?._v4?.practiceSlug;
 
   const updateSettings = (field, value) => {
     const newSettings = { ...data.settings, [field]: parseFloat(value) || 1 };
@@ -18,127 +31,220 @@ export default function BuddySettings({ data, saveData, password, syncStatus, se
     setSettingsSaved(true);
     setTimeout(() => setSettingsSaved(false), 2000);
   };
-
   const updateHs = (newHs) => saveData({ ...data, huddleSettings: newHs }, false);
+  const setExpected = (day, session, value) => updateHs({
+    ...hs,
+    expectedCapacity: { ...(hs.expectedCapacity || {}), [day]: { ...(hs.expectedCapacity?.[day] || {}), [session]: parseInt(value, 10) || 0 } },
+  });
+  const autoFill = () => {
+    const calculated = calculateHistoricalTargets(huddleData, hs);
+    if (Object.keys(calculated).length === 0) { toast?.('There is not enough EMIS history to work out targets yet', 'warning'); return; }
+    updateHs({ ...hs, expectedCapacity: { ...hs.expectedCapacity, ...calculated } });
+    toast?.('Urgent targets filled from the EMIS history', 'success');
+  };
+
+  const allAbsences = ensureArray(data.plannedAbsences);
+  const upcoming = allAbsences.filter((a) => a.endDate >= getTodayKey()).sort((a, b) => a.startDate.localeCompare(b.startDate));
+  const removeAbsence = async (a, who) => {
+    const when = a.startDate === a.endDate ? dayMonth(a.startDate) : `${dayMonth(a.startDate)} to ${dayMonth(a.endDate)}`;
+    if (!(await confirmDialog({
+      title: `Remove this leave for ${who}?`,
+      message: `${a.reason || 'Leave'}, ${when}. Buddy cover stops treating them as away for these dates. If it is still in the TeamNet calendar, the next sync adds it back.`,
+      confirmLabel: 'Remove', danger: true,
+    }))) return;
+    saveData({ ...data, plannedAbsences: allAbsences.filter((x) => x !== a) });
+  };
+
+  const clear = async ({ title, message, next, done }) => {
+    if (!(await confirmDialog({ title, message, confirmLabel: 'Clear', danger: true }))) return;
+    saveData(next());
+    toast?.(done, 'success');
+  };
+  const syncBad = /error|fail|first/i.test(syncStatus || '');
+  const absentWeight = data.settings?.absentWeight || 2;
+  const dayOffWeight = data.settings?.dayOffWeight || 1;
+
+  const cleanups = [
+    {
+      label: 'Room allocation history', sub: 'Saved room allocations for past dates, and room changes made by hand',
+      run: () => clear({ title: 'Clear room allocation history?', message: 'Every saved room allocation and every room change made by hand is deleted. Room settings and the rooms themselves are kept. This cannot be undone.', next: () => ({ ...data, roomAllocation: { ...(data.roomAllocation || {}), allocationHistory: {}, dailyOverrides: {} } }), done: 'Room allocation history cleared' }),
+    },
+    {
+      label: 'EMIS appointment report', sub: 'The uploaded report that Today, Capacity planning and attendance read',
+      run: () => clear({ title: 'Clear the EMIS appointment report?', message: 'The uploaded report is deleted. Today and Capacity planning show nothing, and attendance falls back to working days and TeamNet, until a new report is uploaded. This cannot be undone.', next: () => ({ ...data, huddleCsvData: null, huddleCsvUploadedAt: null }), done: 'EMIS appointment report cleared' }),
+    },
+    {
+      label: 'Buddy cover history', sub: 'Who covered whom on every saved day, including cover reassigned by hand',
+      run: () => clear({ title: 'Clear buddy cover history?', message: 'The saved cover for every day is deleted, including cover reassigned by hand. Cover for today onwards is worked out again; past days stay empty. This cannot be undone.', next: () => ({ ...data, allocationHistory: {} }), done: 'Buddy cover history cleared' }),
+    },
+  ];
 
   return (
-    <div className="space-y-6">
-      <PageHeader title="Settings" subtitle="General settings, capacity targets, and TeamNet sync" className="mb-0" />
+    <div>
+      <PageTop
+        headline="Targets and TeamNet sync."
+        sub="Capacity targets, the TeamNet calendar, buddy cover weights and stored data"
+        actions={slug ? <a href={`/v4/practice/${slug}`} className="sl-btn">Practice settings</a> : null}
+      />
 
-      {/* TeamNet Calendar Sync */}
-      <div className="card p-5">
-        <h2 className="text-base font-semibold text-slate-900 mb-4">TeamNet Calendar Sync</h2>
-        <p className="text-sm text-slate-400 mb-4">Import planned absences from your TeamNet calendar. The app syncs automatically when you open it.</p>
-        <div className="space-y-4">
-          <div><label className="block text-sm font-medium text-slate-400 mb-1">TeamNet Calendar URL</label><input type="url" value={data.teamnetUrl || ''} onChange={e => saveData({ ...data, teamnetUrl: e.target.value }, false)} onBlur={() => data.teamnetUrl && saveData(data)} placeholder="https://teamnet.clarity.co.uk/Diary/Sync/..." className="w-full px-3 py-2 rounded-md border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent" /></div>
-          <div className="flex items-center gap-3"><button role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => syncTeamNet()} className="btn-primary">Sync Now</button>{syncStatus && <span className={`text-sm ${syncStatus.includes('Error') || syncStatus.includes('failed') ? 'text-red-600' : 'text-emerald-600'}`}>{syncStatus}</span>}{data.lastSyncTime && <span className="text-xs text-slate-400">Last: {new Date(data.lastSyncTime).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>}</div>
-        </div>
-        {(ensureArray(data.plannedAbsences).length > 0) && (
-          <div className="mt-6 pt-4 border-t border-slate-200">
-            <button onClick={() => setShowAbsences(!showAbsences)} className="flex items-center justify-between w-full text-left" style={{background:'none',border:'none',cursor:'pointer'}}>
-              <h3 className="text-sm font-medium text-slate-900">Upcoming Planned Absences</h3>
-              <span className="text-sm text-slate-400">{showAbsences ? '▾' : '›'} {ensureArray(data.plannedAbsences).filter(a => a.endDate >= getTodayKey()).length}</span>
-            </button>
-            {showAbsences && (
-              <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">
-                {ensureArray(data.plannedAbsences).filter(a => a.endDate >= getTodayKey()).sort((a, b) => a.startDate.localeCompare(b.startDate)).slice(0, 20).map((a, i) => {
-                  const c = ensureArray(data.clinicians).find(c => c.id === a.clinicianId);
-                  if (!c) return null;
-                  const sd = new Date(a.startDate + 'T12:00:00');
-                  const ed = new Date(a.endDate + 'T12:00:00');
-                  const ds = a.startDate === a.endDate ? sd.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : `${sd.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${ed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
-                  return <div key={i} className="flex items-center justify-between p-2 bg-slate-50 rounded text-sm"><div><span className="font-medium">{c.initials}</span><span className="text-slate-400 ml-2">{ds}</span><span className="text-slate-400 ml-2">({a.reason})</span></div><button role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => { const abs = ensureArray(data.plannedAbsences); saveData({ ...data, plannedAbsences: abs.filter((_, j) => j !== abs.indexOf(a)) }); }} className="text-xs text-red-500 hover:text-red-700">Remove</button></div>;
-                })}
+      <div className="flex flex-col" style={{ gap: 14 }}>
+        {!canEdit && (
+          <Panel pad tone="tight">
+            <p style={PROSE}>You can see these settings but not change them. Only practice managers and partners can.</p>
+          </Panel>
+        )}
+
+        <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', alignItems: 'start' }}>
+          <div className="flex flex-col min-w-0" style={{ gap: 14 }}>
+            <Panel title="TeamNet calendar">
+              <div style={{ padding: '14px 20px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <p className="sl-d" style={PROSE}>Leave is read from your TeamNet calendar. It syncs by itself once a day when the dashboard is opened.</p>
+                <div>
+                  <label htmlFor="bs-teamnet-url" className="sl-k" style={{ display: 'block', marginBottom: 6 }}>TeamNet calendar address</label>
+                  <input id="bs-teamnet-url" type="url" inputMode="url" autoComplete="off" spellCheck={false} disabled={!canEdit}
+                    value={data.teamnetUrl || ''}
+                    onChange={(e) => saveData({ ...data, teamnetUrl: e.target.value }, false)}
+                    onBlur={() => data.teamnetUrl && saveData(data)}
+                    placeholder="https://teamnet.clarity.co.uk/Diary/Sync/..."
+                    style={{ ...FIELD, width: '100%' }} />
+                </div>
+                <div className="sl-r" style={{ flexWrap: 'wrap', gap: '8px 12px' }}>
+                  {canEdit && <button type="button" className="sl-btn" onClick={() => syncTeamNet()}>Sync now</button>}
+                  <span className="sl-d" style={{ fontSize: 13 }}>{data.lastSyncTime ? `Last synced ${stamp(data.lastSyncTime)}` : 'Not synced yet'}</span>
+                  {syncStatus && <span role="status" style={{ fontSize: 13, fontWeight: 500, color: syncBad ? 'var(--sl-short-fg)' : 'var(--sl-ok-fg)' }}>{syncStatus}</span>}
+                </div>
+
+                {allAbsences.length > 0 && (
+                  <div style={{ borderTop: '1px solid var(--sl-line)', paddingTop: 10 }}>
+                    <button type="button" aria-expanded={showAbsences} aria-controls="bs-absences" onClick={() => setShowAbsences(!showAbsences)}
+                      className="sl-sb w-full text-left" style={{ minHeight: 44, background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'var(--g-text-hi)' }}>
+                      <span style={{ fontWeight: 600 }}>Upcoming leave</span>
+                      <span className="sl-r sl-d" style={{ gap: 8, fontSize: 13 }}>
+                        {upcoming.length}
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ transform: showAbsences ? 'rotate(90deg)' : 'none' }}><path d="M9 6l6 6-6 6" /></svg>
+                      </span>
+                    </button>
+                    {showAbsences && (
+                      <div id="bs-absences">
+                        {upcoming.length === 0 && <p className="sl-d" style={{ ...PROSE, fontSize: 13 }}>No leave from today onwards.</p>}
+                        <ul style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 320, overflowY: 'auto' }}>
+                          {upcoming.slice(0, 20).map((a) => {
+                            const c = ensureArray(data.clinicians).find((x) => x.id === a.clinicianId);
+                            if (!c) return null;
+                            const when = a.startDate === a.endDate ? dayMonth(a.startDate) : `${dayMonth(a.startDate)} to ${dayMonth(a.endDate)}`;
+                            return (
+                              <li key={a.id || `${a.clinicianId}-${a.startDate}-${a.endDate}`} className="sl-row" style={{ padding: '8px 0', justifyContent: 'space-between' }}>
+                                <span className="min-w-0" style={{ lineHeight: 1.4 }}>
+                                  <b style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{c.name}</b>
+                                  <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>{when}{a.reason ? `, ${a.reason}` : ''}</span>
+                                </span>
+                                {canEdit && <button type="button" className="sl-btn sl-btn-sm" style={{ flex: 'none', minHeight: 36 }} aria-label={`Remove leave for ${c.name}, ${when}`} onClick={() => removeAbsence(a, c.name)}>Remove</button>}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        {upcoming.length > 20 && <p className="sl-d" style={{ ...PROSE, fontSize: 13, marginTop: 6 }}>Showing the next 20 of {upcoming.length}.</p>}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
+            </Panel>
+
+            <Panel title="Buddy cover weights" right={<span role="status" style={{ color: 'var(--sl-ok-fg)', fontWeight: 500 }}>{settingsSaved ? 'Saved' : ''}</span>}>
+              <div style={{ padding: '14px 20px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <p className="sl-d" style={PROSE}>How heavily each kind of cover counts when cover is shared out between the people who are in.</p>
+                {[
+                  { field: 'absentWeight', value: absentWeight, label: 'Away: file and action', sub: 'Covering someone who is away' },
+                  { field: 'dayOffWeight', value: dayOffWeight, label: 'Day off: view only', sub: 'Watching the results of someone on a day off' },
+                ].map((w) => (
+                  <div key={w.field} className="sl-in sl-sb" style={{ padding: '10px 14px', flexWrap: 'wrap' }}>
+                    <label htmlFor={`bs-${w.field}`} style={{ lineHeight: 1.4 }}>
+                      <span style={{ display: 'block', fontWeight: 600, color: 'var(--g-text-hi)' }}>{w.label}</span>
+                      <span className="sl-d" style={{ fontSize: 13 }}>{w.sub}</span>
+                    </label>
+                    <span className="sl-r" style={{ gap: 8 }}>
+                      <input id={`bs-${w.field}`} type="number" inputMode="decimal" min="0.5" max="10" step="0.5" disabled={!canEdit} value={w.value} onChange={(e) => updateSettings(w.field, e.target.value)} style={NUM} />
+                      <span className="sl-d" style={{ fontSize: 13 }}>times sessions</span>
+                    </span>
+                  </div>
+                ))}
+                <div className="sl-d" style={{ fontSize: 13, lineHeight: 1.5, maxWidth: '70ch' }}>
+                  <p style={{ margin: 0 }}><b style={{ fontWeight: 600, color: 'var(--g-text-soft)' }}>Everyone gets one first.</b> Nobody is given a second person to cover until everyone in has one. A person&apos;s first buddy is tried, then their second, then anyone who can cover.</p>
+                  <p style={{ margin: '6px 0 0' }}><b style={{ fontWeight: 600, color: 'var(--g-text-soft)' }}>Ties go to the lightest load.</b> Load is away cover times {absentWeight}, plus day off cover times {dayOffWeight}.</p>
+                </div>
+              </div>
+            </Panel>
+          </div>
+
+          <div className="flex flex-col min-w-0" style={{ gap: 14 }}>
+            <Panel title="Urgent targets"
+              right={huddleData && canEdit ? <button type="button" className="sl-btn sl-btn-sm" onClick={autoFill} title="Set each session to what the EMIS history shows was usual">Fill from history</button> : null}>
+              <div style={{ padding: '14px 20px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <p className="sl-d" style={PROSE}>The urgent slots expected in each session. Today and Capacity planning judge a session against this: on target at 90% or more, tight from 80%, short below 80%.</p>
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="sl-table" style={{ minWidth: 480 }}>
+                    <thead>
+                      <tr><th scope="col"><span className="sr-only">Session</span></th>{DAYS.map((d) => <th key={d} scope="col" style={{ textAlign: 'center' }}><abbr title={d} style={{ textDecoration: 'none' }}>{d.slice(0, 3)}</abbr></th>)}</tr>
+                    </thead>
+                    <tbody>
+                      {['am', 'pm'].map((session) => (
+                        <tr key={session}>
+                          <th scope="row" style={{ color: 'var(--g-text-hi)', fontWeight: 500 }}>{session === 'am' ? 'Morning' : 'Afternoon'}</th>
+                          {DAYS.map((d) => (
+                            <td key={d} style={{ textAlign: 'center', padding: '8px 4px' }}>
+                              <input type="number" inputMode="numeric" min="0" max="999" disabled={!canEdit} placeholder="0"
+                                aria-label={`${d} ${session === 'am' ? 'morning' : 'afternoon'} urgent target`}
+                                value={hs.expectedCapacity?.[d]?.[session] || ''}
+                                onChange={(e) => setExpected(d, session, e.target.value)}
+                                style={NUM} />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </Panel>
+
+            <Panel title="Routine weekly target">
+              <div style={{ padding: '14px 20px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <p className="sl-d" style={PROSE}>The routine appointment slots expected in a week. Capacity planning judges each week&apos;s routine total against it.</p>
+                <label className="sl-r" style={{ gap: 10, flexWrap: 'wrap' }}>
+                  <span style={{ color: 'var(--g-text-hi)' }}>Routine slots a week</span>
+                  <input type="number" inputMode="numeric" min="0" max="9999" disabled={!canEdit} value={hs.routineWeeklyTarget || ''} placeholder="0"
+                    onChange={(e) => updateHs({ ...hs, routineWeeklyTarget: parseInt(e.target.value, 10) || 0 })} style={{ ...NUM, width: 96 }} />
+                </label>
+              </div>
+            </Panel>
+
+            {canEdit && (
+              <Panel title="Stored data">
+                <div style={{ padding: '14px 20px 8px' }}>
+                  <p className="sl-d" style={PROSE}>Clear one kind of stored data without touching anything else. Each asks first, and none can be undone.</p>
+                  <div style={{ marginTop: 4 }}>
+                    {cleanups.map((c) => (
+                      <div key={c.label} className="sl-row" style={{ justifyContent: 'space-between' }}>
+                        <span className="min-w-0" style={{ lineHeight: 1.4 }}>
+                          <span style={{ display: 'block', fontWeight: 600, color: 'var(--g-text-hi)' }}>{c.label}</span>
+                          <span className="sl-d" style={{ fontSize: 13 }}>{c.sub}</span>
+                        </span>
+                        <button type="button" className="sl-btn sl-btn-sm" style={{ flex: 'none', minHeight: 36, color: 'var(--sl-short-fg)' }} aria-label={`Clear ${c.label.toLowerCase()}`} onClick={c.run}>Clear</button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </Panel>
             )}
           </div>
-        )}
-      </div>
-
-      {/* Urgent Expected Capacity */}
-      <div className="card p-5">
-        <div className="flex items-center justify-between mb-2">
-          <h2 className="text-base font-semibold text-slate-900">Urgent Expected Capacity</h2>
-          {huddleData && (
-            <Button size="sm" variant="secondary" onClick={() => {
-              const calculated = calculateHistoricalTargets(huddleData, hs);
-              if (Object.keys(calculated).length === 0) return;
-              updateHs({ ...hs, expectedCapacity: { ...hs.expectedCapacity, ...calculated } });
-            }}>
-              Auto-fill from history
-            </Button>
-          )}
         </div>
-        <p className="text-xs text-slate-400 mb-3">Set expected urgent slots per session. These targets colour-code the Today page and Capacity Planning: green (≥90%), amber (80–89%), red (&lt;80%).</p>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead><tr className="text-xs text-slate-400 uppercase"><th className="text-left py-2 font-medium w-24"></th>{['Monday','Tuesday','Wednesday','Thursday','Friday'].map(d => <th key={d} className="text-center py-2 font-medium px-2">{d.slice(0,3)}</th>)}</tr></thead>
-            <tbody>
-              {['am','pm'].map(session => (
-                <tr key={session} className="border-t border-slate-100">
-                  <td className={`py-2 text-xs font-medium ${session === 'am' ? 'text-amber-600' : 'text-blue-600'}`}>{session === 'am' ? 'Morning' : 'Afternoon'}</td>
-                  {['Monday','Tuesday','Wednesday','Thursday','Friday'].map(d => (
-                    <td key={d} className="text-center px-1 py-2">
-                      <input type="number" min="0" max="999" value={hs.expectedCapacity?.[d]?.[session] || ''} onChange={e => {
-                        const newHs = { ...hs }; if (!newHs.expectedCapacity) newHs.expectedCapacity = {}; if (!newHs.expectedCapacity[d]) newHs.expectedCapacity[d] = {};
-                        newHs.expectedCapacity[d][session] = parseInt(e.target.value) || 0; updateHs(newHs);
-                      }} placeholder="–" className="w-16 px-2 py-1 rounded-lg border border-slate-200 text-center text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" />
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
 
-      {/* Routine Weekly Target */}
-      <div className="card p-5">
-        <h2 className="text-base font-semibold text-slate-900 mb-2">Routine Weekly Target</h2>
-        <p className="text-xs text-slate-400 mb-3">Set a weekly target for routine appointment slots. Used in Capacity Planning to colour-code weekly routine totals.</p>
-        <div className="flex items-center gap-3">
-          <label className="text-sm font-medium text-slate-400">Target slots per week</label>
-          <input type="number" min="0" max="9999" value={hs.routineWeeklyTarget || ''} onChange={e => updateHs({ ...hs, routineWeeklyTarget: parseInt(e.target.value) || 0 })} placeholder="e.g. 200" className="w-24 px-3 py-1.5 rounded-lg border border-slate-200 text-center text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" />
-        </div>
-      </div>
+        <AuditLog data={data} saveData={saveData} />
 
-      {/* Workload Weights */}
-      <div className="card p-5">
-        <div className="flex items-center justify-between mb-5"><h2 className="text-base font-semibold text-slate-900">Workload Weights</h2>{settingsSaved && <span className="text-xs text-emerald-600 font-medium">Saved</span>}</div>
-        <p className="text-sm text-slate-400 mb-6">Adjust how workload is calculated when balancing buddy allocations.</p>
-        <div className="space-y-4">
-          <div className="flex items-center justify-between p-4 bg-slate-50 rounded-lg"><div><div className="text-sm font-medium text-slate-900">Absent (File & Action)</div><div className="text-xs text-slate-400 mt-0.5">Multiplier when covering absent clinician</div></div><div className="flex items-center gap-2"><input type="number" min="0.5" max="10" step="0.5" value={data.settings?.absentWeight || 2} onChange={e => updateSettings('absentWeight', e.target.value)} className="w-20 px-3 py-2 rounded-md border border-slate-300 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent" /><span className="text-sm text-slate-400">× sessions</span></div></div>
-          <div className="flex items-center justify-between p-4 bg-slate-50 rounded-lg"><div><div className="text-sm font-medium text-slate-900">Day Off (View Only)</div><div className="text-xs text-slate-400 mt-0.5">Multiplier when viewing day-off results</div></div><div className="flex items-center gap-2"><input type="number" min="0.5" max="10" step="0.5" value={data.settings?.dayOffWeight || 1} onChange={e => updateSettings('dayOffWeight', e.target.value)} className="w-20 px-3 py-2 rounded-md border border-slate-300 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent" /><span className="text-sm text-slate-400">× sessions</span></div></div>
-        </div>
-      </div>
-      <div className="card p-4 bg-slate-50 border-slate-200"><h3 className="text-xs font-medium text-slate-400 mb-1">How the algorithm works</h3><p className="text-xs text-slate-400 leading-relaxed"><strong>Round-robin first:</strong> Everyone gets 1 allocation before anyone gets 2. Primary buddy is tried first, then secondary, then any eligible clinician.<br/><br/><strong>Weighted tiebreaking:</strong> When multiple clinicians have same count, lowest weighted load wins. Load = (absent × {data.settings?.absentWeight || 2}) + (day-off × {data.settings?.dayOffWeight || 1}).</p></div>
-
-      {/* Data Cleanup */}
-      <div className="card p-5">
-        <h2 className="text-base font-semibold text-slate-900 mb-2">Data Cleanup</h2>
-        <p className="text-sm text-slate-400 mb-4">Clear specific data without resetting everything.</p>
-        <div className="space-y-2">
-          <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50">
-            <div><div className="text-sm font-medium text-slate-400">Room allocation history</div><div className="text-xs text-slate-400">Saved room assignments for past dates</div></div>
-            <button onClick={async () => { if (!(await confirmDialog({ message: 'Clear all room allocation history?', danger: true }))) return; const ra = { ...(data.roomAllocation || {}), allocationHistory: {}, dailyOverrides: {} }; saveData({ ...data, roomAllocation: ra }); toast('Room history cleared', 'success'); }} className="text-xs px-3 py-1.5 rounded bg-amber-50 text-amber-700 hover:bg-amber-100 font-medium">Clear</button>
-          </div>
-          <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50">
-            <div><div className="text-sm font-medium text-slate-400">Huddle CSV data</div><div className="text-xs text-slate-400">Parsed appointment data — will need re-upload</div></div>
-            <button onClick={async () => { if (!(await confirmDialog({ message: 'Clear CSV data? You will need to re-upload.', danger: true }))) return; saveData({ ...data, huddleCsvData: null, huddleCsvUploadedAt: null }); toast('CSV data cleared', 'success'); }} className="text-xs px-3 py-1.5 rounded bg-amber-50 text-amber-700 hover:bg-amber-100 font-medium">Clear</button>
-          </div>
-          <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50">
-            <div><div className="text-sm font-medium text-slate-400">Buddy allocation history</div><div className="text-xs text-slate-400">Past buddy cover assignments</div></div>
-            <button onClick={async () => { if (!(await confirmDialog({ message: 'Clear all buddy allocation history?', danger: true }))) return; saveData({ ...data, allocationHistory: {} }); toast('Buddy history cleared', 'success'); }} className="text-xs px-3 py-1.5 rounded bg-amber-50 text-amber-700 hover:bg-amber-100 font-medium">Clear</button>
-          </div>
-        </div>
-      </div>
-
-      {/* Danger Zone */}
-      <AuditLog data={data} saveData={saveData} />
-
-      <div className="card p-5 border-red-200">
-        <h2 className="text-base font-semibold text-red-700 mb-4">Danger Zone</h2>
-        <p className="text-sm text-slate-400">Practice-wide reset is disabled in the multi-tenant version. To clear specific data, use the Team Members or settings pages instead.</p>
+        <p className="sl-d" style={{ ...PROSE, fontSize: 13 }}>
+          A whole-practice reset is not offered here. Clear one kind of data above, or manage people in Team and everything else in Practice settings.
+        </p>
       </div>
     </div>
   );

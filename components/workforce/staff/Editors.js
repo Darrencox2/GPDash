@@ -1,7 +1,10 @@
 'use client';
 // The dialogs Staff changes opens: add or remove a change in one month,
-// add a planned person, edit or link one, and pick who a new change is for.
-import { useEffect, useState } from 'react';
+// plan a new starter, edit or link a planned person, and pick who a new
+// change is for.
+import { useId, useState } from 'react';
+import { confirmDialog } from '@/components/ui';
+import { useDialog, Labelled } from '@/components/team/parts';
 import { monthKey, monthLabel, addMonths, monthEndDate } from '@/lib/staff-plan';
 import { roleCode, isTemporaryRole, eventTitle } from './labels';
 
@@ -11,22 +14,21 @@ const FIELD = {
 };
 const NOTE = { fontSize: 13, lineHeight: 1.45, margin: 0 };
 
-// One dialog shell: a dimmed page, a panel, Escape and a click outside close it.
+// One dialog shell: a dimmed page and a panel. Focus stays inside, Escape
+// and a click outside close it, and focus goes back to what opened it.
 function Modal({ title, kicker, onClose, onSubmit, width = 440, children }) {
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const ref = useDialog(onClose);
+  const titleId = useId();
   const Tag = onSubmit ? 'form' : 'div';
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)', padding: 12 }} onClick={onClose}>
-      <Tag role="dialog" aria-modal="true" aria-label={title} className="sl-panel" onClick={(e) => e.stopPropagation()}
+    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(2,6,23,0.62)', padding: 12 }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <Tag ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className="sl-panel sl-page"
         onSubmit={onSubmit ? (e) => { e.preventDefault(); onSubmit(); } : undefined}
-        style={{ width, maxWidth: '100%', maxHeight: '100%', overflowY: 'auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        style={{ width, maxWidth: '100%', maxHeight: '100%', overflowY: 'auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 12, background: 'var(--g-panel)' }}>
         <div>
           {kicker && <div className="sl-k" style={{ marginBottom: 4 }}>{kicker}</div>}
-          <h2 className="sl-title">{title}</h2>
+          <h2 id={titleId} className="sl-title">{title}</h2>
         </div>
         {children}
       </Tag>
@@ -39,14 +41,15 @@ export function PickPersonDialog({ people, onPick, onNewPerson, onClose }) {
   const [id, setId] = useState('');
   return (
     <Modal title="Add a change" onClose={onClose} onSubmit={() => { const p = people.find((x) => x.id === id); if (p) onPick(p); }}>
-      <label className="sl-d" style={{ fontSize: 13 }} htmlFor="sc-pick-person">Who is it for?</label>
-      <select id="sc-pick-person" autoFocus value={id} onChange={(e) => setId(e.target.value)} style={{ ...FIELD, width: '100%' }}>
-        <option value="">Choose a person…</option>
-        {people.map((p) => <option key={p.id} value={p.id}>{p.name}{p.kind === 'planned' ? ' (planned)' : ` · ${p.sessions} a week`}</option>)}
-      </select>
+      <Labelled label="Who is it for?">
+        <select autoFocus value={id} onChange={(e) => setId(e.target.value)} style={{ ...FIELD, width: '100%' }}>
+          <option value="">Choose a person</option>
+          {people.map((p) => <option key={p.id} value={p.id}>{p.name}{p.kind === 'planned' ? ' (planned)' : ` · ${p.sessions} a week`}</option>)}
+        </select>
+      </Labelled>
       <p className="sl-d" style={NOTE}>Next you choose what changes and from which date: a join, a leaver, temporary leave or a change to their sessions.</p>
       <div className="sl-sb" style={{ flexWrap: 'wrap' }}>
-        <button type="button" className="sl-link" onClick={onNewPerson}>Someone new: add a planned person</button>
+        <button type="button" className="sl-link" onClick={onNewPerson}>Someone new? Plan a new starter</button>
         <span className="sl-r" style={{ gap: 8 }}>
           <button type="button" className="sl-btn" onClick={onClose}>Cancel</button>
           <button type="submit" className="sl-btn sl-btn-primary" disabled={!id}>Next</button>
@@ -57,21 +60,32 @@ export function PickPersonDialog({ people, onPick, onNewPerson, onClose }) {
 }
 
 // A form, not loose inputs: pressing Enter after typing a name did nothing
-// at all, which read as the button being broken.
-export function AddPersonDialog({ person, onChange, roleOptions, onAdd, onClose }) {
+// at all, which read as the button being broken. `onBack` is there when
+// the dialog was opened from People, and goes back to it.
+export function AddPersonDialog({ person, onChange, roleOptions, onAdd, onClose, onBack }) {
   return (
-    <Modal title="Add a planned person" onClose={onClose} onSubmit={onAdd} width={400}>
-      <input autoFocus value={person.name} onChange={(e) => onChange({ ...person, name: e.target.value })}
-        placeholder="e.g. Dr Locum, New salaried GP?" aria-label="Name" style={{ ...FIELD, width: '100%' }} />
-      <input value={person.role} list="staff-changes-roles" onChange={(e) => onChange({ ...person, role: e.target.value })}
-        placeholder="Role" aria-label="Role" style={{ ...FIELD, width: '100%' }} />
+    <Modal title="Plan a new starter" onClose={onClose} onSubmit={onAdd} width={440}>
+      <p className="sl-d" style={NOTE}>
+        For someone who is due to join and is not on EMIS yet. Clinicians already on EMIS arrive on People by themselves with the next report upload.
+      </p>
+      <Labelled label="Name">
+        <input autoFocus value={person.name} onChange={(e) => onChange({ ...person, name: e.target.value })}
+          placeholder="Dr Patel, or New salaried GP" autoComplete="off" style={{ ...FIELD, width: '100%' }} />
+      </Labelled>
+      <Labelled label="Role">
+        <input value={person.role} list="staff-changes-roles" onChange={(e) => onChange({ ...person, role: e.target.value })}
+          placeholder="Salaried GP, Locum" autoComplete="off" style={{ ...FIELD, width: '100%' }} />
+      </Labelled>
       <datalist id="staff-changes-roles">
         {roleOptions.map((o) => <option key={o.id} value={o.id} />)}
       </datalist>
-      <p className="sl-d" style={NOTE}>Planned people are drawn italic. Give them a join to add their sessions. Once they are on EMIS they appear on People, and can be linked from their row here.</p>
-      <div className="sl-r" style={{ gap: 8, justifyContent: 'flex-end' }}>
-        <button type="button" className="sl-btn" onClick={onClose}>Cancel</button>
-        <button type="submit" className="sl-btn sl-btn-primary" disabled={!person.name.trim()}>Add</button>
+      <p className="sl-d" style={NOTE}>Next you choose the date they start and their sessions a week. A planned person is drawn in italics until they are on EMIS, when they can be linked to their real entry from their row.</p>
+      <div className="sl-sb" style={{ flexWrap: 'wrap' }}>
+        {onBack ? <button type="button" className="sl-link" onClick={onBack}>Back to People</button> : <span />}
+        <span className="sl-r" style={{ gap: 8 }}>
+          <button type="button" className="sl-btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="sl-btn sl-btn-primary" disabled={!person.name.trim()}>Add and set a start date</button>
+        </span>
       </div>
     </Modal>
   );
@@ -81,10 +95,13 @@ export function PlannedPersonEditor({ edit, onChange, roleOptions, candidates, o
   const [linkTo, setLinkTo] = useState('');
   return (
     <Modal title="Planned person" onClose={onClose} onSubmit={() => onSave(edit)} width={460}>
-      <input autoFocus value={edit.name} onChange={(e) => onChange({ ...edit, name: e.target.value })}
-        placeholder="Name" aria-label="Name" style={{ ...FIELD, width: '100%' }} />
-      <input value={edit.role} list="staff-changes-roles-edit" onChange={(e) => onChange({ ...edit, role: e.target.value })}
-        placeholder="Role: Locum, Salaried GP…" aria-label="Role" style={{ ...FIELD, width: '100%' }} />
+      <Labelled label="Name">
+        <input autoFocus value={edit.name} onChange={(e) => onChange({ ...edit, name: e.target.value })} autoComplete="off" style={{ ...FIELD, width: '100%' }} />
+      </Labelled>
+      <Labelled label="Role">
+        <input value={edit.role} list="staff-changes-roles-edit" onChange={(e) => onChange({ ...edit, role: e.target.value })}
+          placeholder="Salaried GP, Locum" autoComplete="off" style={{ ...FIELD, width: '100%' }} />
+      </Labelled>
       <datalist id="staff-changes-roles-edit">
         {roleOptions.map((o) => <option key={o.id} value={o.id} />)}
       </datalist>
@@ -99,15 +116,22 @@ export function PlannedPersonEditor({ edit, onChange, roleOptions, candidates, o
         </p>
         <div className="sl-r" style={{ gap: 8 }}>
           <select value={linkTo} onChange={(e) => setLinkTo(e.target.value)} aria-label="The clinician this person now is" style={{ ...FIELD, flex: 1, minWidth: 0 }}>
-            <option value="">This person is now…</option>
-            {candidates.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.sessions}/wk</option>)}
+            <option value="">This person is now</option>
+            {candidates.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.sessions} a week</option>)}
           </select>
           <button type="button" className="sl-btn" disabled={!linkTo} onClick={() => onLink(edit.id, linkTo)}>Link</button>
         </div>
       </div>
 
       <div className="sl-sb" style={{ flexWrap: 'wrap' }}>
-        <button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)' }} onClick={onRemove}>Remove person</button>
+        <button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)' }}
+          onClick={async () => {
+            if (await confirmDialog({
+              title: `Remove ${edit.name || 'this planned person'}?`,
+              message: 'They and every change planned for them are taken out of Staff changes. This cannot be undone.',
+              confirmLabel: 'Remove', danger: true,
+            })) onRemove();
+          }}>Remove this person</button>
         <span className="sl-r" style={{ gap: 8 }}>
           <button type="button" className="sl-btn" onClick={onClose}>Cancel</button>
           <button type="submit" className="sl-btn sl-btn-primary" disabled={!edit.name.trim()}>Save</button>
@@ -125,7 +149,7 @@ const MODES = [
 ];
 
 export function CellEditor({ editor, onClose, onAdd, onRemove, existing, today, sessionsBefore }) {
-  const [mode, setMode] = useState(null);
+  const [mode, setMode] = useState(editor.mode || null);
   const [reason, setReason] = useState('maternity');
   // Exact dates, not just the month. The buddy board covers people day by
   // day, so "October" is not enough to know who needs cover on the 3rd.
@@ -156,7 +180,8 @@ export function CellEditor({ editor, onClose, onAdd, onRemove, existing, today, 
                 {eventTitle(e)}
                 {e.by && <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>added by {e.by}</span>}
               </span>
-              <button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)' }} onClick={() => { onRemove(e.id); onClose(); }}>Remove</button>
+              <button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)' }} aria-label={`Remove: ${eventTitle(e)}`}
+                onClick={async () => { if (await onRemove(e.id)) onClose(); }}>Remove</button>
             </div>
           ))}
         </div>
@@ -180,7 +205,7 @@ export function CellEditor({ editor, onClose, onAdd, onRemove, existing, today, 
         <>
           {(mode === 'join' || mode === 'change') && (
             <div className="sl-r" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <label>{mode === 'join' ? 'Joins on' : (suggestedFrom != null ? 'From' : 'New total')}</label>
+              <span>{mode === 'join' ? 'Joins on' : (suggestedFrom != null ? 'From' : 'New total')}</span>
               {mode === 'change' && suggestedFrom != null && (
                 <>
                   <input type="number" min="0" max="12" step="0.5" value={fromSessions} aria-label="Sessions a week before the change"
@@ -206,7 +231,7 @@ export function CellEditor({ editor, onClose, onAdd, onRemove, existing, today, 
             <>
               <div className="sl-r" style={{ gap: 8, flexWrap: 'wrap' }}>
                 <select value={reason} aria-label="Reason" onChange={(e) => setReason(e.target.value)} style={FIELD}>
-                  {['maternity', 'paternity', 'sickness', 'sabbatical', 'other'].map((r) => <option key={r} value={r}>{r}</option>)}
+                  {['maternity', 'paternity', 'sickness', 'sabbatical', 'other'].map((r) => <option key={r} value={r}>{r.charAt(0).toUpperCase()}{r.slice(1)}</option>)}
                 </select>
                 <span className="sl-d">from</span>
                 <input type="date" value={startDate} aria-label="From date" onChange={(e) => setStartDate(e.target.value)} style={FIELD} />
@@ -219,14 +244,15 @@ export function CellEditor({ editor, onClose, onAdd, onRemove, existing, today, 
 
           <p className="sl-d" style={NOTE}>
             {mode === 'leave' || mode === 'temp_leave'
-              ? 'These exact dates are pushed to the buddy board, so cover is arranged for the right days.'
+              ? (editor.isPlanned ? 'A planned person is not on Buddy cover yet, so these dates only move the sessions here.' : 'These exact dates are sent to Buddy cover, so cover is arranged for the right days.')
               : mode === 'change' && inThePast && suggestedFrom != null
                 ? 'This date has passed, so the rota already shows the new number. Check the from figure: it is what draws the step on the chart and in the months before.'
-                : 'Sessions step from this date; the graph and totals follow.'}
+                : 'Their sessions count from this date. The totals and the chart follow.'}
           </p>
 
           <div className="sl-r" style={{ gap: 8, justifyContent: 'flex-end' }}>
             <button type="button" className="sl-btn" onClick={() => setMode(null)}>Back</button>
+            {editor.mode && <button type="button" className="sl-btn" onClick={onClose}>Not now</button>}
             <button type="button" className="sl-btn sl-btn-primary"
               disabled={mode === 'temp_leave' && endsBeforeStart}
               onClick={() => {

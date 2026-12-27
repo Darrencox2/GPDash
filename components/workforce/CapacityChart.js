@@ -167,20 +167,17 @@ export default function CapacityChart({
               so a gridline value can never be crossed by the line it
               describes - which is what happened when they lived inside. */}
           {!empty && niceTicks(lo, hi, !per1000).map((t) => (
-            <span key={t} className="font-mono-data" aria-hidden="true"
-              style={{
-                position: 'absolute', right: 6, top: Y(t) - 7, fontSize: 11,
-                color: 'var(--meta)', lineHeight: '14px', whiteSpace: 'nowrap',
-              }}>
+            <span key={t} className="sl-m sl-d" aria-hidden="true"
+              style={{ position: 'absolute', right: 6, top: Y(t) - 8, fontSize: 12, lineHeight: '16px', whiteSpace: 'nowrap' }}>
               {isDelta && t > 0 ? `+${t}` : String(t).replace('-', MINUS)}
             </span>
           ))}
           <div className="sl-seg" role="group" aria-label="What the line shows" style={{ padding: 2, borderRadius: 9, width: 'fit-content' }}>
-            {[['level', 'Sessions'], ['delta', 'vs today']].map(([k, label]) => (
+            {[['level', 'Sessions'], ['delta', 'Change']].map(([k, label]) => (
               <button key={k} type="button" onClick={() => onViewChange(k)} aria-pressed={isDelta === (k === 'delta')}
                 disabled={k === 'delta' && !todayInWindow}
-                title={k === 'delta' && !todayInWindow ? 'Today is outside the year on view' : undefined}
-                style={{ minHeight: 28, padding: '0 8px', fontSize: 12, borderRadius: 7, opacity: k === 'delta' && !todayInWindow ? 0.4 : 1 }}>{label}</button>
+                title={k === 'delta' ? (todayInWindow ? 'Sessions a week above or below today' : 'Today is outside the year on view') : 'Total sessions a week'}
+                style={{ minHeight: 32, padding: '0 8px', fontSize: 12.5, borderRadius: 7, opacity: k === 'delta' && !todayInWindow ? 0.45 : 1 }}>{label}</button>
             ))}
           </div>
           {/* Hovering swaps this panel to that month's detail. The readout
@@ -189,44 +186,44 @@ export default function CapacityChart({
               covers nothing. */}
           {hoverInfo ? (
             <div>
-              <div className="sl-k" style={{ fontSize: 11 }}>
+              <div className="sl-k">
                 {monthLabel(hoverInfo.mk)} {hoverInfo.mk.slice(0, 4)}
               </div>
-              <div className="font-mono-data font-bold" style={{ fontSize: 16, color: 'var(--g-text-hi)', lineHeight: 1.25 }}>
-                {hoverInfo.end ? `${isDelta && hoverInfo.end.y > 0 ? '+' : ''}${String(hoverInfo.end.y).replace('-', MINUS)}` : '—'}
-                <span className="text-[11px] font-normal" style={{ color: 'var(--meta)' }}> {unit}</span>
+              <div className="sl-m" style={{ fontSize: 17, fontWeight: 700, color: 'var(--g-text-max)', lineHeight: 1.25 }}>
+                {hoverInfo.end ? `${isDelta && hoverInfo.end.y > 0 ? '+' : ''}${String(hoverInfo.end.y).replace('-', MINUS)}` : '–'}
+                <span className="sl-d" style={{ fontSize: 12, fontWeight: 400 }}> {unit}</span>
               </div>
               {hoverInfo.start && hoverInfo.end && hoverInfo.start.y !== hoverInfo.end.y && (
-                <div className="text-[11px]" style={{ color: 'var(--meta)', lineHeight: 1.3 }}>
+                <div className="sl-d" style={{ fontSize: 12, lineHeight: 1.3 }}>
                   from {String(hoverInfo.start.y).replace('-', MINUS)} on the 1st
                 </div>
               )}
               {hoverInfo.marks.slice(0, 3).map((m, i) => (
-                <div key={i} className="text-[11px] truncate" style={{ color: (EVENT_TONE[m.type] || EVENT_TONE.change).fg, lineHeight: 1.45 }}
+                <div key={i} className="truncate" style={{ fontSize: 12, color: (EVENT_TONE[m.type] || EVENT_TONE.change).fg, lineHeight: 1.45 }}
                   title={`${m.name}${m.code ? ` · ${m.code}` : ''} ${m.delta > 0 ? '+' : MINUS}${Math.abs(m.delta)} on ${Number(m.date.slice(8, 10))} ${monthLabel(m.date.slice(0, 7))}`}>
                   {Number(m.date.slice(8, 10))} {m.tag}{m.code ? ` ${m.code}` : ''}{' '}
                   <b style={{ fontFamily: 'var(--font-mono)' }}>{m.delta > 0 ? '+' : MINUS}{Math.abs(m.delta)}</b>
                 </div>
               ))}
               {hoverInfo.marks.length > 3 && (
-                <div className="text-[11px]" style={{ color: 'var(--meta)' }}>+{hoverInfo.marks.length - 3} more</div>
+                <div className="sl-d" style={{ fontSize: 12 }}>and {hoverInfo.marks.length - 3} more</div>
               )}
             </div>
           ) : (
             <>
               {/* What the axis is counting - it had no unit anywhere except
                   the end-of-line label. */}
-              <div className="sl-k" style={{ fontSize: 11 }}>
+              <div className="sl-k">
                 {per1000 ? 'Per 1,000 patients' : 'Sessions a week'}
               </div>
               {/* The split today (or at the start of a paged-away year), which
                   the line itself cannot show: it is what says a dip is GPs
                   rather than the practice as a whole. */}
-              <div className="font-mono-data" style={{ fontSize: 11, color: 'var(--meta)', lineHeight: 1.6 }}>
+              <div className="sl-d" style={{ fontSize: 12.5, lineHeight: 1.6 }} title={todayInWindow ? 'Sessions a week today, by staff group' : 'Sessions a week at the start of this year, by staff group'}>
                 {GROUP_ROWS.filter(([k]) => nowGroups[k]).map(([k, label]) => (
                   <div key={k} className="flex justify-between gap-2">
                     <span>{label}</span>
-                    <span style={{ color: 'var(--g-text-hi)', fontWeight: 700 }}>{val(nowGroups[k], todayIso) ?? '—'}</span>
+                    <span className="sl-m" style={{ color: 'var(--g-text-hi)', fontWeight: 700 }}>{val(nowGroups[k], todayIso) ?? '–'}</span>
                   </div>
                 ))}
               </div>
@@ -237,7 +234,7 @@ export default function CapacityChart({
         <div ref={plotRef} style={{ gridColumn: '2 / -1', position: 'relative' }}
           onMouseLeave={() => setHover(null)}>
           {empty ? (
-            <div className="flex items-center justify-center text-sm" style={{ height: H, color: 'var(--meta)' }}>
+            <div className="flex items-center justify-center sl-d" style={{ height: H, fontSize: 14 }}>
               Per 1,000 needs a list size and none is recorded for this practice yet.
             </div>
           ) : (
@@ -269,7 +266,7 @@ export default function CapacityChart({
               <>
                 <path d={areaPath} fill="var(--sl-ok-soft)" clipPath="url(#cc-up)" />
                 <path d={areaPath} fill="var(--sl-short-soft)" clipPath="url(#cc-down)" />
-                <line x1="0" x2={W} y1={Y(0)} y2={Y(0)} stroke="var(--meta)" strokeWidth="1.5" />
+                <line x1="0" x2={W} y1={Y(0)} y2={Y(0)} stroke="var(--g-text-mid)" strokeWidth="1.5" />
               </>
             ) : null}
 
@@ -281,7 +278,7 @@ export default function CapacityChart({
             {todayInWindow && (
               <>
                 <line x1={todayX} x2={todayX} y1="0" y2={H} stroke="var(--sl-ok)" strokeOpacity="0.6" />
-                <text x={todayX + 5} y={PT - 4} fontSize="11" fill="var(--sl-ok-fg)" fontFamily="var(--font-mono)">today</text>
+                <text x={Math.min(todayX + 5, W - 44)} y={PT - 3} fontSize="12" fill="var(--sl-ok-fg)" fontFamily="var(--font-mono)">Today</text>
               </>
             )}
 
@@ -295,13 +292,13 @@ export default function CapacityChart({
 
             {/* two direct labels only: the low point and where the year ends */}
             {plotted.length > 1 && low && low.y < endY && (
-              <text x={Math.min(X(low.x) + 6, W - 46)} y={Y(low.y) + 15} fontSize="11" fontWeight="700"
+              <text x={Math.min(X(low.x) + 6, W - 46)} y={Y(low.y) + 16} fontSize="12" fontWeight="700"
                 fill="var(--sl-tight-fg)" fontFamily="var(--font-mono)"
                 stroke="var(--g-panel)" strokeWidth="3.5" paintOrder="stroke">
                 {isDelta && low.y > 0 ? '+' : ''}{String(low.y).replace('-', MINUS)}
               </text>
             )}
-            <text x={W - 4} y={Y(endY) - 8} fontSize="12" fontWeight="700" textAnchor="end"
+            <text x={W - 4} y={Y(endY) - 8} fontSize="13" fontWeight="700" textAnchor="end"
               fill="var(--g-text-hi)" fontFamily="var(--font-mono)"
               stroke="var(--g-panel)" strokeWidth="4" paintOrder="stroke">
               {isDelta && endY > 0 ? '+' : ''}{String(endY).replace('-', MINUS)}{unit}
@@ -309,7 +306,7 @@ export default function CapacityChart({
 
             {months.map((mk, i) => (
               <rect key={mk} x={X(i)} y="0" width={X(1)} height={H} fill="transparent"
-                onMouseEnter={() => setHover(i)} style={{ cursor: 'crosshair' }} />
+                onMouseEnter={() => setHover(i)} onClick={() => setHover(i)} style={{ cursor: 'crosshair' }} />
             ))}
           </svg>
           )}
@@ -320,34 +317,38 @@ export default function CapacityChart({
       {/* ── the ribbon: folded away until asked for ─────────────────────── */}
       <div style={{ display: 'grid', gridTemplateColumns: GRID_COLS, borderBottom: '1px solid var(--sl-line)' }}>
         <div className="px-3 py-1.5" style={{ borderRight: '1px solid var(--sl-line)' }}>
-          <button onClick={() => setOpenRibbon((v) => !v)} aria-expanded={openRibbon}
-            className="text-[11px] flex items-center gap-1.5" style={{ color: 'var(--meta)' }}>
-            <span style={{ display: 'inline-block', transform: openRibbon ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}>▶</span>
+          <button type="button" onClick={() => setOpenRibbon((v) => !v)} aria-expanded={openRibbon}
+            className="sl-d flex items-center gap-1.5" style={{ fontSize: 13, minHeight: 32, background: 'none', border: 0, padding: 0, cursor: 'pointer', textAlign: 'left' }}>
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+              style={{ flex: 'none', transform: openRibbon ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}><path d="M9 6l6 6-6 6" /></svg>
             What moves the line
-            <span className="font-mono-data" style={{ color: 'var(--meta)' }}>{timeline.marks.length}</span>
+            <span className="sl-m">{timeline.marks.length}</span>
           </button>
         </div>
-        <div style={{ gridColumn: '2 / -1', position: 'relative', minHeight: 26, height: openRibbon ? laneCount * 30 + 8 : 26 }}>
+        <div style={{ gridColumn: '2 / -1', position: 'relative', minHeight: 44, height: openRibbon ? Math.max(44, laneCount * 38 + 8) : undefined }}>
           {openRibbon ? lanes.map(({ m, left, lane }, i) => {
             const tone = EVENT_TONE[m.type] || EVENT_TONE.change;
             return (
               <div key={i} title={`${m.name} · ${Number(m.date.slice(8, 10))} ${monthLabel(m.date.slice(0, 7))} ${m.date.slice(0, 4)}`}
                 style={{
-                  position: 'absolute', left, top: lane * 30 + 4, width: CHIP_W,
+                  position: 'absolute', left, top: lane * 38 + 4, width: CHIP_W,
                   background: tone.bg, border: `1px solid ${tone.bd}`, color: tone.fg,
                   borderRadius: 6, padding: '2px 3px 3px', textAlign: 'center', fontFamily: 'var(--font-mono)',
                 }}>
-                <span style={{ display: 'block', fontSize: 11, lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'block', fontSize: 12, lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {m.tag}{m.code ? ` ${m.code}` : ''}
                 </span>
-                <span style={{ display: 'block', fontSize: 12, fontWeight: 700, lineHeight: 1.2 }}>
+                <span style={{ display: 'block', fontSize: 13, fontWeight: 700, lineHeight: 1.2 }}>
                   {m.delta > 0 ? '+' : MINUS}{Math.abs(m.delta)}
                 </span>
               </div>
             );
           }) : (
-            <div className="px-3 py-1.5 text-[11px]" style={{ color: 'var(--meta)' }}>
-              {timeline.marks.length === 0 ? 'Nothing recorded in this year' : 'Every join, leave, absence and session change, on the day it lands'}
+            <div className="sl-d sl-r" style={{ padding: '6px 12px', minHeight: 44, fontSize: 13, gap: '4px 16px', flexWrap: 'wrap' }}>
+              <span className="sl-r" style={{ gap: 6 }}><svg aria-hidden="true" width="26" height="6"><line x1="0" x2="26" y1="3" y2="3" stroke="var(--accent-2)" strokeWidth="2.5" /></svg>So far</span>
+              <span className="sl-r" style={{ gap: 6 }}><svg aria-hidden="true" width="26" height="6"><line x1="0" x2="26" y1="3" y2="3" stroke="var(--accent-2)" strokeWidth="2.5" strokeDasharray="5 4" /></svg>Planned</span>
+              <span className="sl-r" style={{ gap: 6 }}><svg aria-hidden="true" width="10" height="10"><circle cx="5" cy="5" r="3.5" fill="var(--g-text-mid)" /></svg>A change, on the day it lands</span>
+              <span>{timeline.marks.length === 0 ? 'Nothing is recorded in this year.' : 'Point at a month for its figures.'}</span>
             </div>
           )}
         </div>

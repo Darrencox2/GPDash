@@ -12,11 +12,17 @@
 //      invites" → calls bulk_invite_users_to_practice RPC. Result panel
 //      shows per-row outcome (created / already a member / already
 //      invited / error).
+//
+// The invitation emails are sent by GPDash itself once the invites exist;
+// nothing is emailed from this dialog.
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import { parseEmails } from '@/lib/parse-emails';
+import { markSaved } from './settingsStore';
+import { Dialog, FIELD, FIELD_MONO, Note } from './parts';
+import { assignableRoles, roleLabel } from './roles';
 
 export default function BulkInviteButton({ practiceId, canMakeOwner, canAssignLeadership }) {
   const router = useRouter();
@@ -30,20 +36,17 @@ export default function BulkInviteButton({ practiceId, canMakeOwner, canAssignLe
 
   const close = () => {
     setShowModal(false);
-    // Reset after the close animation would complete
-    setTimeout(() => {
-      setStage('paste');
-      setRawInput('');
-      setRows([]);
-      setResults(null);
-      setError('');
-    }, 200);
+    setStage('paste');
+    setRawInput('');
+    setRows([]);
+    setResults(null);
+    setError('');
   };
 
   const parse = () => {
     const parsed = parseEmails(rawInput);
     if (parsed.length === 0) {
-      setError("Couldn't find any email addresses in that. Try pasting again or check the format.");
+      setError('No email addresses were found in that. Check what was pasted and try again.');
       return;
     }
     setError('');
@@ -77,297 +80,141 @@ export default function BulkInviteButton({ practiceId, canMakeOwner, canAssignLe
       invitees: includedRows.map(r => ({ email: r.email, role: r.role })),
     });
     if (err) {
-      setError(err.message);
+      setError(`No invites were sent. ${err.message}`);
       setStage('review');
       return;
     }
     setResults(data);
     setStage('done');
+    markSaved();
     router.refresh();
   };
 
+  const roles = assignableRoles({ canAssignLeadership, canMakeOwner });
+  const n = includedRows.length;
+  const others = results ? (results.results || []).filter((r) => r.status !== 'created') : [];
+
+  const title = stage === 'paste' ? 'Invite several people'
+    : stage === 'review' ? `Check ${rows.length} ${rows.length === 1 ? 'address' : 'addresses'}`
+      : stage === 'submitting' ? 'Sending invites'
+        : 'Invites sent';
+
+  const footer = stage === 'paste' ? (
+    <>
+      <button type="button" className="sl-btn" onClick={close}>Cancel</button>
+      <button type="button" className="sl-btn sl-btn-primary" onClick={parse} disabled={!rawInput.trim()}>Find the addresses</button>
+    </>
+  ) : stage === 'review' ? (
+    <>
+      <button type="button" className="sl-btn" onClick={() => { setStage('paste'); setError(''); }}>Back</button>
+      <button type="button" className="sl-btn sl-btn-primary" onClick={submit} disabled={n === 0}>
+        {n === 0 ? 'Nobody selected' : `Send ${n} ${n === 1 ? 'invite' : 'invites'}`}
+      </button>
+    </>
+  ) : stage === 'done' ? (
+    <button type="button" className="sl-btn sl-btn-primary" onClick={close}>Done</button>
+  ) : null;
+
   return (
     <>
-      <button
-        onClick={() => setShowModal(true)}
-        style={{
-          padding: '7px 14px',
-          fontSize: 12,
-          color: 'var(--g-text-hi)',
-          background: 'var(--g-tile)',
-          border: '1px solid var(--g-line)',
-          borderRadius: 'var(--r-sm)',
-          cursor: 'pointer',
-          fontWeight: 500,
-        }}
-      >
-        + Bulk invite
-      </button>
+      <button type="button" className="sl-btn" onClick={() => setShowModal(true)}>Invite several</button>
 
       {showModal && (
-        <div style={overlay}>
-          <div style={modal}>
-            {/* Close button */}
-            <button onClick={close} aria-label="Close" style={closeBtn}>×</button>
+        <Dialog title={title} onClose={close} footer={footer} width={600} busy={stage === 'submitting'}>
+          {/* ─── Paste ─────────────────────────────────────────── */}
+          {stage === 'paste' && (
+            <>
+              <label htmlFor="bulk-paste" className="sl-d" style={{ display: 'block', lineHeight: 1.55, marginBottom: 10 }}>
+                Paste a list of email addresses in any form: one per line, separated by commas, as name and address pairs, or copied straight from Outlook.
+                You choose each person&apos;s role in the next step.
+              </label>
+              <textarea
+                id="bulk-paste"
+                data-autofocus
+                value={rawInput}
+                onChange={(e) => { setRawInput(e.target.value); setError(''); }}
+                placeholder={'sarah@example.com\nJohn Smith <john@example.com>\nrachel@example.com, mark@example.com'}
+                rows={8}
+                style={{ ...FIELD_MONO, minHeight: 160, padding: '10px 12px', fontSize: 13, lineHeight: 1.5, resize: 'vertical', display: 'block' }}
+              />
+              {error && <Note tone="short" style={{ marginTop: 10 }}>{error}</Note>}
+            </>
+          )}
 
-            {/* ─── Stage: paste ──────────────────────────────────── */}
-            {stage === 'paste' && (
-              <>
-                <h3 style={modalTitle}>Bulk invite</h3>
-                <p style={modalDesc}>
-                  Paste a list of emails — anything goes. Plain emails, name-and-email pairs,
-                  comma-separated, line-separated, or copied straight from Outlook contacts.
-                  We'll extract the addresses; you assign roles in the next step.
-                </p>
-                <textarea
-                  value={rawInput}
-                  onChange={(e) => setRawInput(e.target.value)}
-                  placeholder={'sarah@example.com\nJohn Smith <john@example.com>\nrachel@example.com, mark@example.com'}
-                  rows={8}
-                  autoFocus
-                  style={textarea}
-                />
-                {error && <div style={errorBox}>{error}</div>}
-                <div style={buttonRow}>
-                  <button onClick={close} style={btnSubtle}>Cancel</button>
-                  <button onClick={parse} disabled={!rawInput.trim()} style={{ ...btnPrimary, opacity: rawInput.trim() ? 1 : 0.5 }}>
-                    Parse →
-                  </button>
-                </div>
-              </>
-            )}
-
-            {/* ─── Stage: review ─────────────────────────────────── */}
-            {stage === 'review' && (
-              <>
-                <h3 style={modalTitle}>
-                  Confirm {rows.length} email{rows.length === 1 ? '' : 's'}
-                </h3>
-                <p style={modalDesc}>
-                  Tick the addresses you want to invite, untick any that look wrong. Each invitee will receive an email with their invite link.
-                </p>
-
-                {/* Select-all / select-none controls — handy when there are
-                    many parsed rows and the admin wants to invert their
-                    decision quickly. */}
-                <div className="flex items-center gap-3 mb-2.5 text-meta">
-                  <span className="text-mid">
-                    {includedRows.length} of {rows.length} selected
-                  </span>
-                  <span className="text-faint">·</span>
-                  <button onClick={() => setAllIncluded(true)} style={miniBtn}>Select all</button>
-                  <button onClick={() => setAllIncluded(false)} style={miniBtn}>Select none</button>
-                </div>
-
-                <div style={{ maxHeight: 320, overflowY: 'auto', marginBottom: 14, border: '1px solid var(--g-border)', borderRadius: 'var(--r-md)' }}>
-                  {rows.map((r, idx) => (
-                    <div
-                      key={r.email}
-                      onClick={() => toggleInclude(idx)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                        padding: '10px 12px',
-                        borderBottom: idx < rows.length - 1 ? '1px solid var(--g-tile)' : 'none',
-                        cursor: 'pointer',
-                        opacity: r.include ? 1 : 0.45,
-                        background: r.include ? 'transparent' : 'var(--g-tile)',
-                        transition: 'opacity 0.15s, background 0.15s',
-                      }}
-                    >
-                      {/* Tick / cross indicator. Tick = green checkmark in
-                          a green circle. Cross = grey × in a grey circle.
-                          Whole row is clickable to toggle. */}
-                      <div
-                        aria-checked={r.include}
-                        role="checkbox"
-                        style={{
-                          width: 22, height: 22, borderRadius: '50%',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          background: r.include ? 'rgba(16,185,129,0.15)' : 'rgba(100,116,139,0.15)',
-                          border: `1px solid ${r.include ? 'rgba(16,185,129,0.5)' : 'rgba(100,116,139,0.4)'}`,
-                          color: r.include ? 'var(--c-green-2)' : 'var(--g-text-mid)',
-                          fontSize: 13, fontWeight: 700, lineHeight: 1,
-                          flexShrink: 0,
-                        }}
-                      >
-                        {r.include ? '✓' : '×'}
-                      </div>
-
-                      <div className="flex-1 min-w-0">
-                        <div style={{ fontSize: 13, color: 'var(--g-text-hi)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {r.email}
-                        </div>
-                        {r.displayName && (
-                          <div className="text-caption text-mid mt-0.5">{r.displayName}</div>
-                        )}
-                      </div>
-                      <select
-                        value={r.role}
-                        onChange={(e) => updateRole(idx, e.target.value)}
-                        onClick={(e) => e.stopPropagation()}
-                        style={{ ...roleSelect, opacity: r.include ? 1 : 0.5 }}
-                      >
-                        <option value="user">User</option>
-                        <option value="admin">Admin</option>
-                        {canAssignLeadership && <option value="practice_manager">Practice manager</option>}
-                        {canAssignLeadership && <option value="partner">Partner</option>}
-                        {canMakeOwner && <option value="owner">Owner</option>}
-                      </select>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); removeRow(idx); }}
-                        title="Remove from list entirely"
-                        aria-label="Remove from list"
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: 'var(--g-text-mid)',
-                          fontSize: 18,
-                          cursor: 'pointer',
-                          padding: 4,
-                          lineHeight: 1,
-                        }}
-                      >×</button>
-                    </div>
-                  ))}
-                </div>
-                {error && <div style={errorBox}>{error}</div>}
-                <div style={buttonRow}>
-                  <button onClick={() => { setStage('paste'); setError(''); }} style={btnSubtle}>← Back</button>
-                  <button onClick={submit} disabled={includedRows.length === 0} style={{ ...btnPrimary, opacity: includedRows.length === 0 ? 0.5 : 1 }}>
-                    Send {includedRows.length} invite{includedRows.length === 1 ? '' : 's'} & email{includedRows.length === 1 ? '' : 's'}
-                  </button>
-                </div>
-              </>
-            )}
-
-            {/* ─── Stage: submitting ─────────────────────────────── */}
-            {stage === 'submitting' && (
-              <div style={{ padding: '40px 0', textAlign: 'center' }}>
-                <div className="text-body text-mid">Sending invites…</div>
+          {/* ─── Review ────────────────────────────────────────── */}
+          {stage === 'review' && (
+            <>
+              <p className="sl-d" style={{ margin: '0 0 10px', lineHeight: 1.55 }}>
+                Untick anyone who should not be invited and set each role. Everyone ticked is emailed an invitation.
+              </p>
+              <div className="sl-r" style={{ flexWrap: 'wrap', marginBottom: 8 }}>
+                <span className="sl-d" role="status" style={{ fontSize: 13, flex: 1, minWidth: 120 }}>{n} of {rows.length} selected</span>
+                <button type="button" className="sl-link" style={{ minHeight: 32 }} onClick={() => setAllIncluded(true)}>Select all</button>
+                <button type="button" className="sl-link" style={{ minHeight: 32 }} onClick={() => setAllIncluded(false)}>Select none</button>
               </div>
-            )}
+              <ul className="sl-in" style={{ listStyle: 'none', margin: 0, padding: '0 12px', maxHeight: 320, overflowY: 'auto' }}>
+                {rows.map((r, idx) => (
+                  <li key={r.email} className="sl-row" style={{ flexWrap: 'wrap', gap: '6px 10px', padding: '8px 0' }}>
+                    <label className="sl-r" style={{ flex: '1 1 200px', minWidth: 0, minHeight: 44, cursor: 'pointer', opacity: r.include ? 1 : 0.6 }}>
+                      <input type="checkbox" checked={r.include} onChange={() => toggleInclude(idx)}
+                        style={{ flex: 'none', width: 18, height: 18, accentColor: 'var(--accent-2)' }} />
+                      <span style={{ minWidth: 0, lineHeight: 1.35 }}>
+                        <span style={{ display: 'block', color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>{r.email}</span>
+                        {r.displayName && <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>{r.displayName}</span>}
+                      </span>
+                    </label>
+                    <span className="sl-r" style={{ gap: 6, flex: 'none' }}>
+                      <select value={r.role} onChange={(e) => updateRole(idx, e.target.value)} disabled={!r.include}
+                        aria-label={`Role for ${r.email}`} style={{ ...FIELD, width: 170 }}>
+                        {roles.map((role) => <option key={role} value={role}>{roleLabel(role)}</option>)}
+                      </select>
+                      <button type="button" className="sl-btn" onClick={() => removeRow(idx)} aria-label={`Take ${r.email} off the list`} title="Take off the list"
+                        style={{ width: 44, padding: 0, border: 0, background: 'transparent' }}>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12" /></svg>
+                      </button>
+                    </span>
+                  </li>
+                ))}
+                {rows.length === 0 && <li className="sl-d" style={{ padding: '14px 0' }}>Nobody left on the list. Go back to paste again.</li>}
+              </ul>
+              {error && <Note tone="short" style={{ marginTop: 10 }}>{error}</Note>}
+            </>
+          )}
 
-            {/* ─── Stage: done ───────────────────────────────────── */}
-            {stage === 'done' && results && (
-              <>
-                <h3 style={modalTitle}>Done</h3>
-                <div className="flex gap-2 mb-3.5 flex-wrap">
-                  <SummaryStat label="Created" value={results.created} colour="var(--c-green-2)" />
-                  {results.skipped > 0 && <SummaryStat label="Skipped" value={results.skipped} colour="var(--g-text-mid)" />}
-                  {results.errored > 0 && <SummaryStat label="Errored" value={results.errored} colour="var(--c-red)" />}
-                </div>
-                {(results.skipped > 0 || results.errored > 0) && (
-                  <div style={{ maxHeight: 240, overflowY: 'auto', marginBottom: 14, border: '1px solid var(--g-border)', borderRadius: 'var(--r-md)' }}>
-                    {results.results.filter(r => r.status !== 'created').map((r, idx) => (
-                      <div key={idx} style={{
-                        padding: '8px 12px',
-                        fontSize: 12,
-                        borderBottom: '1px solid var(--g-tile)',
-                      }}>
-                        <span className="text-hi">{r.email}</span>
-                        {' · '}
-                        <span style={{ color: r.status === 'error' ? 'var(--c-red)' : 'var(--g-text-mid)' }}>
-                          {r.message || r.status}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="text-caption text-mid mb-3.5 leading-normal">
-                  {results.created > 0 ? (
-                    <>
-                      Invite emails are being sent in the background. If a recipient
-                      doesn't receive theirs, you can copy their link from the Pending
-                      invites list and forward it manually.
-                    </>
-                  ) : (
-                    <>No new invites created — every email was already a member or had a pending invite.</>
-                  )}
-                </div>
-                <div style={buttonRow}>
-                  <button onClick={close} style={btnPrimary}>Done</button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
+          {/* ─── Sending ───────────────────────────────────────── */}
+          {stage === 'submitting' && (
+            <p className="sl-d" role="status" style={{ margin: 0, padding: '28px 0', textAlign: 'center' }}>
+              Sending {n} {n === 1 ? 'invite' : 'invites'}…
+            </p>
+          )}
+
+          {/* ─── Done ──────────────────────────────────────────── */}
+          {stage === 'done' && results && (
+            <>
+              <div className="sl-r" style={{ flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                <span className="sl-chip sl-chip-ok">{results.created} invited</span>
+                {results.skipped > 0 && <span className="sl-chip sl-chip-mute">{results.skipped} skipped</span>}
+                {results.errored > 0 && <span className="sl-chip sl-chip-short">{results.errored} failed</span>}
+              </div>
+              {others.length > 0 && (
+                <ul className="sl-in" style={{ listStyle: 'none', margin: '0 0 12px', padding: '0 12px', maxHeight: 240, overflowY: 'auto' }}>
+                  {others.map((r) => (
+                    <li key={r.email} className="sl-row" style={{ flexWrap: 'wrap', gap: '2px 10px', padding: '8px 0', fontSize: 13 }}>
+                      <span style={{ color: 'var(--g-text-hi)', overflowWrap: 'anywhere' }}>{r.email}</span>
+                      <span style={{ color: r.status === 'error' ? 'var(--sl-short-fg)' : 'var(--g-text-mid)' }}>{r.message || r.status}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="sl-d" style={{ margin: 0, lineHeight: 1.55 }}>
+                {results.created > 0
+                  ? 'The invitation emails are going out now. Each invite is listed under Pending invites, which shows whether its email was delivered and lets you copy its link.'
+                  : 'No new invites were needed: everyone on the list is already a member or already has an invite waiting.'}
+              </p>
+            </>
+          )}
+        </Dialog>
       )}
     </>
   );
 }
-
-function SummaryStat({ label, value, colour }) {
-  return (
-    <div style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border)', borderRadius: 'var(--r-md)', padding: '6px 12px' }}>
-      <div style={{ fontSize:11, color: 'var(--g-text-mid)', textTransform: 'uppercase', letterSpacing: 0.5 }}>{label}</div>
-      <div style={{ fontSize: 16, fontWeight: 600, color: colour, fontFamily: "var(--font-heading)" }}>{value}</div>
-    </div>
-  );
-}
-
-// ─── Styles ──────────────────────────────────────────────────────────
-const overlay = {
-  position: 'fixed',
-  inset: 0,
-  background: 'rgba(0,0,0,0.7)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  zIndex: 9999,
-  padding: 20,
-};
-const modal = {
-  background: 'var(--g-surface)',
-  border: '1px solid var(--g-line)',
-  borderRadius: 'var(--r-lg)',
-  padding: 24,
-  maxWidth: 520,
-  width: '100%',
-  maxHeight: '90vh',
-  overflowY: 'auto',
-  position: 'relative',
-};
-const closeBtn = {
-  position: 'absolute', top: 14, right: 14,
-  background: 'transparent', border: 'none', color: 'var(--g-text-mid)',
-  fontSize: 24, lineHeight: 1, cursor: 'pointer', padding: 4,
-};
-const modalTitle = { fontSize: 16, fontWeight: 600, color: 'var(--g-text-hi)', marginBottom: 8, fontFamily: "var(--font-heading)" };
-const modalDesc = { fontSize: 13, color: 'var(--g-text-mid)', lineHeight: 1.6, marginBottom: 14 };
-const textarea = {
-  width: '100%',
-  padding: '10px 12px',
-  background: 'var(--g-tile)',
-  border: '1px solid var(--g-border-2)',
-  borderRadius: 'var(--r-md)',
-  color: 'var(--g-text-hi)',
-  fontSize: 13,
-  fontFamily: 'ui-monospace, Menlo, monospace',
-  resize: 'vertical',
-  minHeight: 140,
-  marginBottom: 12,
-};
-const roleSelect = {
-  padding: '4px 8px',
-  background: 'var(--g-tile)',
-  border: '1px solid var(--g-border-2)',
-  borderRadius: 'var(--r-sm)',
-  color: 'var(--g-text-hi)',
-  fontSize: 12,
-  cursor: 'pointer',
-};
-const errorBox = {
-  padding: '8px 12px',
-  background: 'rgba(239,68,68,0.12)',
-  border: '1px solid rgba(239,68,68,0.3)',
-  color: 'var(--c-red)',
-  fontSize: 12,
-  borderRadius: 'var(--r-sm)',
-  marginBottom: 12,
-};
-const buttonRow = { display: 'flex', gap: 8, justifyContent: 'flex-end' };
-const btnPrimary = { padding: '8px 16px', background: '#0891b2', color: 'white', border: 'none', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500, cursor: 'pointer' };
-const btnSubtle = { padding: '8px 16px', background: 'var(--g-border)', color: 'var(--g-text-hi)', border: '1px solid var(--g-border-2)', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500, cursor: 'pointer' };
-const miniBtn = { padding: '3px 8px', background: 'var(--g-tile)', color: 'var(--g-text-mid)', border: '1px solid var(--g-border-2)', borderRadius: 'var(--r-sm)', fontSize: 11, fontWeight: 500, cursor: 'pointer' };

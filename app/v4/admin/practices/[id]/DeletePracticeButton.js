@@ -1,13 +1,16 @@
 'use client';
 
-// DeletePracticeButton — typed-confirmation delete used in the danger zone
-// of the platform-admin practice detail page. Same pattern as the user-
+// DeletePracticeButton: typed-confirmation delete at the foot of the
+// platform-admin practice detail page. Same pattern as the user-
 // delete UI: type the slug to enable the red button. Calls the existing
 // admin_delete_practice RPC (migration 018).
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
+import { dangerButton } from '../../_ui';
+import { Notice, TextField } from '@/app/_lib/public-ui';
+import { useErrorFocus } from '@/app/_lib/useErrorFocus';
 
 export default function DeletePracticeButton({ practiceId, practiceName, practiceSlug }) {
   const router = useRouter();
@@ -15,6 +18,7 @@ export default function DeletePracticeButton({ practiceId, practiceName, practic
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const errorRef = useErrorFocus(error);
 
   const ready = confirm === practiceSlug;
 
@@ -27,7 +31,7 @@ export default function DeletePracticeButton({ practiceId, practiceName, practic
     });
     setBusy(false);
     if (err) {
-      setError(err.message);
+      setError(`The practice could not be deleted: ${err.message}`);
       return;
     }
     router.push('/v4/admin');
@@ -35,59 +39,24 @@ export default function DeletePracticeButton({ practiceId, practiceName, practic
 
   return (
     <>
-      {error && (
-        <div style={{
-          padding: '10px 14px',
-          background: 'rgba(239,68,68,0.12)',
-          border: '1px solid rgba(239,68,68,0.3)',
-          color: 'var(--c-red)',
-          borderRadius: 'var(--r-md)',
-          fontSize: 13,
-          marginBottom: 12,
-        }}>{error}</div>
-      )}
-      <p className="text-body-sm text-slate-400 mb-3 leading-normal">
-        Deleting <strong className="text-slate-300">{practiceName}</strong> removes all of its
-        clinicians, working patterns, absences, rota notes, buddy allocations, CSV history, settings,
-        and members. The members' user accounts are not deleted, just unlinked from this practice.
+      <p style={{ fontSize: 14, color: 'var(--g-text-soft)', lineHeight: 1.55, margin: '0 0 14px', maxWidth: '70ch' }}>
+        Deleting <strong style={{ color: 'var(--g-text-max)' }}>{practiceName}</strong> removes all of its
+        clinicians, working patterns, absences, rota notes, buddy allocations, uploaded reports,
+        settings and memberships. Its members keep their accounts but lose this practice.
         This cannot be undone.
       </p>
-      <div className="flex gap-2 flex-wrap">
-        <input
-          type="text"
-          value={confirm}
-          onChange={(e) => setConfirm(e.target.value)}
-          placeholder={`Type "${practiceSlug}" to enable delete`}
-          style={{
-            flex: '1 1 220px',
-            padding: '8px 10px',
-            fontSize: 13,
-            color: 'var(--g-text-hi)',
-            background: 'rgba(0,0,0,0.3)',
-            border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: 'var(--r-sm)',
-            outline: 'none',
-            fontFamily: 'inherit',
-          }}
+      {error && <Notice tone="short" ref={errorRef} style={{ marginBottom: 14 }}>{error}</Notice>}
+      <form onSubmit={(e) => { e.preventDefault(); remove(); }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <TextField
+          id="delete-practice-confirm" type="text" autoComplete="off" spellCheck={false} autoCapitalize="none"
+          label={<>Type <strong className="sl-m" style={{ color: 'var(--g-text-max)' }}>{practiceSlug}</strong> to confirm</>}
+          value={confirm} onChange={(e) => setConfirm(e.target.value)}
+          style={{ flex: '1 1 220px', marginBottom: 0 }}
         />
-        <button
-          onClick={remove}
-          disabled={!ready || busy}
-          style={{
-            padding: '8px 14px',
-            fontSize: 13,
-            fontWeight: 500,
-            color: 'var(--g-text-max)',
-            background: '#dc2626',
-            border: 'none',
-            borderRadius: 'var(--r-sm)',
-            cursor: ready ? 'pointer' : 'not-allowed',
-            opacity: ready ? 1 : 0.4,
-          }}
-        >
+        <button type="submit" disabled={!ready || busy} className="sl-btn" style={dangerButton}>
           {busy ? 'Deleting…' : 'Delete practice'}
         </button>
-      </div>
+      </form>
     </>
   );
 }

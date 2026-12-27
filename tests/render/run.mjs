@@ -37,6 +37,11 @@ import TeamPeople from '@/components/team/TeamPeople';
 import SectionTabs from '@/components/SectionTabs';
 import PageSettingsIndex from '@/app/v4/practice/[id]/PageSettingsIndex';
 import CommandPalette from '@/components/CommandPalette';
+import Meetings from '@/components/meetings/Meetings';
+import TeamRota from '@/components/buddy/TeamRota';
+import BuddySettings from '@/components/buddy/BuddySettings';
+import RoomDashboard from '@/components/room/RoomDashboard';
+import RoomSettings from '@/components/room/RoomSettings';
 
 const f = buildFixture();
 const noop = () => {};
@@ -74,6 +79,11 @@ const SECTIONS = [
   ['Settings · page settings', PageSettingsIndex, { practiceSlug: 'winscombe' }, 'Staffing minimums'],
   ['Section tabs', SectionTabs, { activeSection: 'huddle-forward', onSelect: noop, data: f.data }, 'Week review'],
   ['Sidebar', Sidebar, { activeSection: 'huddle-today', setActiveSection: noop, sidebarOpen: true, setSidebarOpen: noop, data: f.data }, 'Capacity planning'],
+  ['Meetings', Meetings, { ...common }, 'Meetings'],
+  ['Working days', TeamRota, { ...common, helpers }, 'Working days'],
+  ['Buddy settings', BuddySettings, { ...common, helpers, password: '', syncStatus: '', setSyncStatus: noop }, 'TeamNet'],
+  ['Rooms', RoomDashboard, { ...common, toast: noop, setActiveSection: noop }, 'Rooms'],
+  ['Room setup', RoomSettings, { ...common, toast: noop }, 'Room'],
   ['Command palette', CommandPalette, { data: f.data, activeSection: 'huddle-today' }, ''],
 ];
 

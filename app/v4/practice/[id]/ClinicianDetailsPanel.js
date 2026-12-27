@@ -1,84 +1,69 @@
 'use client';
 
-// ClinicianDetailsPanel — slide-out from the right when a row is clicked.
-// Surfaces the per-clinician details that don't fit in the main table:
-//   - Title, full name, initials, role, status
-//   - Aliases (chips, add/remove)
-//   - Buddy preferences (primary + secondary)
-//   - Room preferences per site
-//   - Working pattern mini-summary with link to grid
-//   - Free-form notes
+// One person's details, in a drawer from the right. It holds what does not
+// fit a table row: title, aliases, preferred buddies, preferred rooms, notes,
+// and a read-only picture of their working week.
 //
-// Saves direct to Supabase RLS-enforced. Most fields live on the
-// clinicians table; v3-era extras (buddy preferences, room preferences,
-// notes) sit in clinicians.metadata jsonb (migration 033). The main
-// table's local state stays in sync via the onPatch callback so the
-// row immediately reflects edits made in the panel.
+// Saving: every change is written half a second after the last one, straight
+// to the clinicians table under the signed-in user's own permissions. Name,
+// title, initials, role, status and aliases are columns; buddies, rooms and
+// notes sit in clinicians.metadata. Closing writes anything still waiting.
+// onPatch hands each saved change back so the list behind stays in step.
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@/utils/supabase/client';
+import { allRoles } from '@/lib/data';
+import { Sq, Chip } from '@/components/ui/slate';
+import { useDialog, FIELD, Labelled, SaveNote, plural } from '@/components/team/parts';
 
 const TITLES = ['', 'Dr', 'Mr', 'Mrs', 'Ms', 'Miss', 'Mx', 'Prof'];
-const ROLES = [
-  'GP Partner', 'Associate Partner', 'Salaried GP', 'GP Registrar', 'Locum',
-  'ANP', 'Paramedic Practitioner', 'Pharmacist', 'Physiotherapist',
-  'Practice Nurse', 'Nurse Associate', 'HCA',
-  'Medical Student', 'Admin',
-];
+const ROLES = allRoles();
 const STATUSES = [
   { value: 'active', label: 'Active' },
-  { value: 'left', label: 'Left' },
   { value: 'administrative', label: 'Administrative' },
+  { value: 'left', label: 'Left' },
 ];
-const DAY_LABELS = [
-  { key: 'mon', label: 'Mon' },
-  { key: 'tue', label: 'Tue' },
-  { key: 'wed', label: 'Wed' },
-  { key: 'thu', label: 'Thu' },
-  { key: 'fri', label: 'Fri' },
-];
+const STATUS_WORD = Object.fromEntries(STATUSES.map((s) => [s.value, s.label]));
+const DAYS = [['mon', 'Mon', 'Monday'], ['tue', 'Tue', 'Tuesday'], ['wed', 'Wed', 'Wednesday'], ['thu', 'Thu', 'Thursday'], ['fri', 'Fri', 'Friday']];
+const SESSIONS = [['am', 'AM', 'morning'], ['pm', 'PM', 'afternoon'], ['eve', 'Eve', 'evening']];
+const tri = (v) => (v === 'in' ? 'in' : v === 'half' ? 'half' : 'off');
+const TRI_WORD = { in: 'working', half: 'half a session', off: 'off' };
 
 export default function ClinicianDetailsPanel({
   clinician,
   allClinicians,
   workingPattern,
   sites,
-  practiceId,
   onClose,
   onPatch,
   onOpenWorkingGrid,
 }) {
-  const supabase = createClient();
+  const supabaseRef = useRef(null);
+  if (!supabaseRef.current) supabaseRef.current = createClient();
   const [local, setLocal] = useState(clinician);
-  const [saving, setSaving] = useState(false);
-  const [savedAt, setSavedAt] = useState(null);
+  const [saveState, setSaveState] = useState('idle');   // idle | dirty | saving | saved | error
   const [error, setError] = useState('');
   const saveTimer = useRef(null);
+  const waiting = useRef(null);        // the change still on its timer
+  const onPatchRef = useRef(onPatch);
+  onPatchRef.current = onPatch;
+  const alive = useRef(true);
 
-  // Reset local state if the clinician we're viewing changes.
-  //
-  // Keyed on the id, NOT on the clinician object. The parent rebuilds that
-  // object on every render, so depending on it would blow away whatever the
-  // user has typed into this panel each time anything upstream re-rendered.
+  // A different person: start again from their row. Keyed on the id, not
+  // the object, which the parent rebuilds on every render; depending on it
+  // would wipe whatever is being typed here.
   useEffect(() => {
     setLocal(clinician);
     setError('');
+    setSaveState('idle');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clinician?.id]);
 
-  // Escape key closes
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  // Save with debounce. Update both clinician columns and metadata jsonb.
-  const saveNow = async (next) => {
-    setSaving(true);
-    setError('');
+  const saveNow = useCallback(async (next) => {
+    waiting.current = null;
+    if (alive.current) { setSaveState('saving'); setError(''); }
     try {
-      const { error: err } = await supabase
+      const { error: err } = await supabaseRef.current
         .from('clinicians')
         .update({
           name: next.name,
@@ -96,424 +81,267 @@ export default function ClinicianDetailsPanel({
         })
         .eq('id', next.id);
       if (err) throw err;
-      setSavedAt(new Date());
-      // Echo the patch up to the table so the row stays in sync.
-      onPatch?.(next);
+      if (alive.current) setSaveState('saved');
+      // Hand the change up so the row behind shows it.
+      onPatchRef.current?.(next);
     } catch (e) {
-      setError(e.message || 'Save failed');
-    } finally {
-      setSaving(false);
+      if (alive.current) { setError(`${next.name || 'This person'} was not saved: ${e.message || 'the request failed'}`); setSaveState('error'); }
     }
-  };
+  }, []);
+
+  // Write whatever is still waiting, now.
+  const flush = useCallback(() => {
+    clearTimeout(saveTimer.current);
+    if (waiting.current) saveNow(waiting.current);
+  }, [saveNow]);
+  // Closed some other way (the parent took the drawer away): still write it.
+  useEffect(() => { alive.current = true; return () => { alive.current = false; flush(); }; }, [flush]);
+
+  const close = () => { flush(); onClose(); };
+  const dialogRef = useDialog(close);
 
   const updateField = (field, value) => {
     const next = { ...local, [field]: value };
     setLocal(next);
-    if (saveTimer.current) clearTimeout(saveTimer.current);
+    setSaveState('dirty');
+    waiting.current = next;
+    clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => saveNow(next), 500);
   };
 
   const updateRoomPref = (siteId, slot, roomId) => {
     const cur = local.roomPreferences || {};
-    const curForSite = cur[siteId] || {};
-    const nextForSite = { ...curForSite, [slot]: roomId || null };
-    // Drop the site entry entirely if both prefs cleared
+    const nextForSite = { ...(cur[siteId] || {}), [slot]: roomId || null };
     const nextRooms = { ...cur };
-    if (!nextForSite.preferred && !nextForSite.secondary) {
-      delete nextRooms[siteId];
-    } else {
-      nextRooms[siteId] = nextForSite;
-    }
+    // No first or second choice left: drop the site's entry altogether.
+    if (!nextForSite.preferred && !nextForSite.secondary) delete nextRooms[siteId];
+    else nextRooms[siteId] = nextForSite;
     updateField('roomPreferences', nextRooms);
   };
 
   const addAlias = (raw) => {
     const v = (raw || '').trim();
-    if (!v) return;
     const cur = local.aliases || [];
-    if (cur.includes(v)) return;
+    if (!v || cur.includes(v)) return;
     updateField('aliases', [...cur, v]);
   };
+  const removeAlias = (alias) => updateField('aliases', (local.aliases || []).filter((a) => a !== alias));
 
-  const removeAlias = (alias) => {
-    updateField('aliases', (local.aliases || []).filter(a => a !== alias));
-  };
+  // Who could be a preferred buddy: everyone else who is active and in buddy cover.
+  const buddyCandidates = useMemo(() => (allClinicians || [])
+    .filter((c) => c.id !== local.id && c.status === 'active' && c.buddyCover)
+    .sort((a, b) => (a.name || '').localeCompare(b.name || '')), [allClinicians, local.id]);
+  const buddyLabel = (b) => `${b.name}${b.initials ? ` (${b.initials})` : ''}`;
 
-  // Buddy candidates: other clinicians in the buddy system who can provide cover
-  const buddyCandidates = useMemo(() => {
-    return (allClinicians || [])
-      .filter(c => c.id !== local.id && c.status === 'active' && c.buddyCover)
-      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-  }, [allClinicians, local.id]);
+  const week = DAYS.map(([key]) => {
+    const row = workingPattern?.pattern?.[key] || {};
+    return { am: tri(row.am), pm: tri(row.pm), eve: tri(row.eve) };
+  });
+  const sessions = week.reduce((n, d) => n + SESSIONS.reduce((m, [k]) => m + (d[k] === 'in' ? 1 : d[k] === 'half' ? 0.5 : 0), 0), 0);
+  const hasEve = week.some((d) => d.eve !== 'off');
+  const shownSessions = hasEve ? SESSIONS : SESSIONS.slice(0, 2);
 
-  const sessionsFromPattern = useMemo(() => {
-    if (!workingPattern) return 0;
-    let n = 0;
-    for (const d of DAY_LABELS) {
-      const row = workingPattern.pattern?.[d.key] || {};
-      if (row.am === 'in') n++;
-      if (row.pm === 'in') n++;
-    }
-    return n;
-  }, [workingPattern]);
+  const fullName = local.title && !String(local.name || '').toLowerCase().startsWith(String(local.title).toLowerCase()) ? `${local.title} ${local.name}` : (local.name || 'No name');
+  const customRole = local.role && !ROLES.includes(local.role);
 
   return (
-    <div
-      onClick={onClose}
-      style={{
-        position: 'fixed', inset: 0,
-        background: 'rgba(0,0,0,0.55)',
-        backdropFilter: 'blur(3px)',
-        zIndex: 998,
-        display: 'flex', justifyContent: 'flex-end',
-      }}
-    >
-      <div
-        onClick={e => e.stopPropagation()}
-        style={{
-          width: 'min(540px, 100vw)',
-          height: '100vh',
-          background: 'linear-gradient(135deg, var(--g-ink), var(--g-ink-2))',
-          borderLeft: '1px solid var(--g-border-2)',
-          color: 'var(--g-text-hi)',
-          fontFamily: "'DM Sans', sans-serif",
-          overflowY: 'auto',
-          animation: 'slideIn 0.18s ease-out',
-        }}
-      >
-        <style>{`@keyframes slideIn { from { transform: translateX(20px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }`}</style>
+    <div onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,0.62)', zIndex: 998, display: 'flex', justifyContent: 'flex-end' }}>
+      <style>{'@keyframes cdpIn { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }'}</style>
+      <aside ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="cdp-title" tabIndex={-1} className="sl-page"
+        style={{ width: 'min(520px, 100vw)', height: '100%', background: 'var(--g-panel)', borderLeft: '1px solid var(--sl-edge)', display: 'flex', flexDirection: 'column', animation: 'cdpIn 0.18s ease-out', boxShadow: '-24px 0 48px -28px rgba(0,0,0,0.8)' }}>
 
-        <div style={{
-          position: 'sticky', top: 0,
-          background: 'linear-gradient(135deg, var(--g-ink), var(--g-ink-2))',
-          padding: '18px 22px 14px',
-          borderBottom: '1px solid var(--g-border)',
-          display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12,
-          zIndex: 1,
-        }}>
-          <div className="flex items-center gap-3 min-w-0">
-            <div style={{
-              width: 44, height: 44, borderRadius: '50%',
-              background: 'rgba(148,163,184,0.15)',
-              border: '1px solid var(--g-line)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontWeight: 600, fontSize: 14, color: 'var(--g-text-hi)',
-              flexShrink: 0,
-            }}>
-              {(local.initials || '?').toUpperCase()}
-            </div>
-            <div className="min-w-0">
-              <div style={{ fontFamily: "var(--font-heading)", fontSize: 18, fontWeight: 600, color: 'var(--g-text-hi)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {local.title ? `${local.title} ${local.name}` : local.name}
-              </div>
-              <div className="text-meta text-mid mt-0.5">
-                {local.role || 'Unassigned'} · {local.status === 'active' ? 'Active' : (local.status || 'active')}
+        <header className="sl-sb" style={{ padding: '16px 20px', borderBottom: '1px solid var(--sl-line)', alignItems: 'flex-start', flex: 'none' }}>
+          <div className="sl-r" style={{ gap: 12, minWidth: 0 }}>
+            <Sq size={44}>{(local.initials || '?').toUpperCase()}</Sq>
+            <div style={{ minWidth: 0 }}>
+              <h2 id="cdp-title" className="sl-title" style={{ fontSize: 20, overflowWrap: 'anywhere' }}>{fullName}</h2>
+              <div className="sl-r" style={{ gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                <span className="sl-d" style={{ fontSize: 13 }}>{local.role || 'No role set'}</span>
+                <Chip tone={local.status === 'left' || local.status === 'administrative' ? 'mute' : 'ok'}>{STATUS_WORD[local.status || 'active'] || local.status}</Chip>
+                <Chip tone="mute" title={local.linkedUserId ? 'Linked to a GPDash login' : 'No GPDash login is linked to this person'}>{local.linkedUserId ? 'Login linked' : 'No login'}</Chip>
               </div>
             </div>
           </div>
-          <button onClick={onClose} aria-label="Close" style={{
-            background: 'transparent', border: '1px solid var(--g-line)',
-            color: 'var(--g-text-mid)', borderRadius: 'var(--r-sm)',
-            fontSize: 18, padding: '4px 10px',
-            cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0,
-          }}>×</button>
-        </div>
+          <button type="button" className="sl-btn sl-btn-sm" onClick={close} aria-label={`Close details for ${fullName}`}>Close</button>
+        </header>
 
-        <div style={{ padding: '18px 22px 60px', display: 'flex', flexDirection: 'column', gap: 18 }}>
-          {/* Identity */}
-          <Section label="Identity">
-            <Field label="Title">
-              <select value={local.title || ''} onChange={e => updateField('title', e.target.value)} style={selectStyle}>
-                {TITLES.map(t => <option key={t} value={t}>{t || '— none —'}</option>)}
-              </select>
-            </Field>
-            <Field label="Full name">
-              <input
-                type="text" value={local.name || ''}
-                onChange={e => updateField('name', e.target.value)}
-                style={inputStyle}
-              />
-            </Field>
-            <Field label="Initials">
-              <input
-                type="text" value={local.initials || ''}
-                onChange={e => updateField('initials', e.target.value.toUpperCase().slice(0, 4))}
-                style={{ ...inputStyle, fontFamily: "var(--font-mono)", maxWidth: 100, textTransform: 'uppercase' }}
-              />
-            </Field>
-            <Field label="Role">
-              <select value={local.role || ''} onChange={e => updateField('role', e.target.value)} style={selectStyle}>
-                <option value="">— select —</option>
-                {ROLES.map(r => <option key={r} value={r}>{r}</option>)}
-                {local.role && !ROLES.includes(local.role) && (
-                  <option value={local.role}>{local.role} (custom)</option>
-                )}
-              </select>
-            </Field>
-            <Field label="Status">
-              <select value={local.status || 'active'} onChange={e => updateField('status', e.target.value)} style={selectStyle}>
-                {STATUSES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-              </select>
-            </Field>
-          </Section>
-
-          {/* Working pattern mini-view */}
-          <Section label={`Working pattern (${sessionsFromPattern} session${sessionsFromPattern === 1 ? '' : 's'}/week)`}>
-            <div style={{
-              padding: 12,
-              background: 'var(--g-field)',
-              border: '1px solid var(--g-tile)',
-              borderRadius: 'var(--r-md)',
-              display: 'flex', flexDirection: 'column', gap: 8,
-            }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
-                {DAY_LABELS.map(d => {
-                  const row = workingPattern?.pattern?.[d.key] || {};
-                  return (
-                    <div key={d.key} className="text-center">
-                      <div style={{ fontSize:11, color: 'var(--g-text-mid)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.4 }}>{d.label}</div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>
-                        <ReadOnlyHalf on={row.am === 'in'} label="AM" />
-                        <ReadOnlyHalf on={row.pm === 'in'} label="PM" />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              <button
-                onClick={() => { onOpenWorkingGrid?.(); onClose(); }}
-                style={{
-                  marginTop: 4, padding: '6px 12px',
-                  background: 'rgba(16,185,129,0.10)',
-                  border: '1px solid rgba(16,185,129,0.30)',
-                  borderRadius: 'var(--r-sm)', color: 'var(--c-green-2)',
-                  fontSize: 11, fontWeight: 500,
-                  cursor: 'pointer', fontFamily: 'inherit',
-                }}
-              >Edit in working-days grid →</button>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '18px 20px 24px', display: 'flex', flexDirection: 'column', gap: 22 }}>
+          <Section label="Name and role">
+            <div className="sl-grid" style={{ gridTemplateColumns: '110px minmax(0, 1fr) 96px', gap: 10 }}>
+              <Labelled label="Title">
+                <select value={local.title || ''} onChange={(e) => updateField('title', e.target.value)} style={FIELD}>
+                  {TITLES.map((t) => <option key={t} value={t}>{t || 'None'}</option>)}
+                </select>
+              </Labelled>
+              <Labelled label="Name">
+                <input type="text" value={local.name || ''} onChange={(e) => updateField('name', e.target.value)} style={FIELD} autoComplete="off" />
+              </Labelled>
+              <Labelled label="Initials">
+                <input type="text" value={local.initials || ''} maxLength={4} className="sl-m" autoComplete="off"
+                  onChange={(e) => updateField('initials', e.target.value.toUpperCase().slice(0, 4))} style={{ ...FIELD, textTransform: 'uppercase' }} />
+              </Labelled>
+            </div>
+            <div className="sl-grid" style={{ gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr)', gap: 10 }}>
+              <Labelled label="Role">
+                <select value={local.role || ''} onChange={(e) => updateField('role', e.target.value)} style={FIELD}>
+                  <option value="">Choose a role</option>
+                  {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                  {customRole && <option value={local.role}>{local.role} (custom)</option>}
+                </select>
+              </Labelled>
+              <Labelled label="Status">
+                <select value={local.status || 'active'} onChange={(e) => updateField('status', e.target.value)} style={FIELD}>
+                  {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                </select>
+              </Labelled>
             </div>
           </Section>
 
-          {/* Aliases */}
-          <Section label="Aliases">
-            <p style={hint}>
-              Alternative names this clinician appears under in the CSV — useful when
-              EMIS exports slightly different name formats (e.g. "Dr Smith" vs
-              "Smith, J"). The matcher checks all aliases when assigning appointments.
-            </p>
-            <AliasEditor
-              aliases={local.aliases || []}
-              onAdd={addAlias}
-              onRemove={removeAlias}
-            />
+          <Section label="Working days" aside={plural(sessions, 'session', 'sessions') + ' a week'}>
+            <div className="sl-in" style={{ padding: 12 }}>
+              <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '6px 4px', tableLayout: 'fixed' }}>
+                <thead>
+                  <tr>
+                    <td style={{ width: 34 }} />
+                    {DAYS.map(([key, short, long]) => <th key={key} scope="col" className="sl-k" style={{ textAlign: 'center', fontSize: 12 }}><abbr title={long} style={{ textDecoration: 'none' }}>{short}</abbr></th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {shownSessions.map(([k, short, long]) => (
+                    <tr key={k}>
+                      <th scope="row" className="sl-d" style={{ fontSize: 12, fontWeight: 400, textAlign: 'left' }}><abbr title={long} style={{ textDecoration: 'none' }}>{short}</abbr></th>
+                      {week.map((d, i) => (
+                        <td key={i}>
+                          <span title={`${DAYS[i][2]} ${long}: ${TRI_WORD[d[k]]}`}
+                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 22, borderRadius: 6, fontSize: 12, fontWeight: 700,
+                              background: d[k] === 'in' ? 'var(--sl-ok)' : d[k] === 'half' ? 'var(--sl-ok-soft)' : 'var(--sl-track)',
+                              color: d[k] === 'half' ? 'var(--sl-ok-fg)' : 'var(--sl-tile-ink)' }}>
+                            {d[k] === 'half' ? '½' : ''}
+                            <span className="sr-only">{TRI_WORD[d[k]]}</span>
+                          </span>
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="sl-sb" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+                <span className="sl-d" style={{ fontSize: 13 }}>{sessions === 0 ? 'No working days are set yet.' : 'Green is working. ½ is half a session.'}</span>
+                {onOpenWorkingGrid && <button type="button" className="sl-btn sl-btn-sm" onClick={() => { flush(); onOpenWorkingGrid(); onClose(); }}>Edit working days</button>}
+              </div>
+            </div>
           </Section>
 
-          {/* Buddy preferences — only relevant if in the buddy system */}
-          {local.buddyCover && (
-            <Section label="Buddy cover preferences">
-              <p style={hint}>
-                Preferred colleagues to cover for this clinician when absent.
-                Primary is tried first; secondary if primary is also out.
-              </p>
-              <Field label="Primary buddy">
-                <select value={local.primaryBuddy || ''} onChange={e => updateField('primaryBuddy', e.target.value || null)} style={selectStyle}>
-                  <option value="">— no preference —</option>
-                  {buddyCandidates.map(b => (
-                    <option key={b.id} value={b.id}>{b.initials} — {b.name}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Secondary buddy">
-                <select value={local.secondaryBuddy || ''} onChange={e => updateField('secondaryBuddy', e.target.value || null)} style={selectStyle}>
-                  <option value="">— no preference —</option>
-                  {buddyCandidates.filter(b => b.id !== local.primaryBuddy).map(b => (
-                    <option key={b.id} value={b.id}>{b.initials} — {b.name}</option>
-                  ))}
-                </select>
-              </Field>
-            </Section>
-          )}
+          <Section label="Aliases" hint="Other names this person appears under in the EMIS report, such as Smith, J for Dr Jane Smith. Appointments under any alias are matched to them.">
+            <AliasEditor aliases={local.aliases || []} onAdd={addAlias} onRemove={removeAlias} />
+          </Section>
 
-          {/* Room preferences (per site) — only if sites exist */}
+          <Section label="Preferred buddies" hint={local.buddyCover
+            ? 'Who should cover this person when they are away. The first choice is tried first, then the second if the first is also away.'
+            : 'This person is not in buddy cover, so they have no buddies. Switch Buddy cover on for them in Edit the team first.'}>
+            {local.buddyCover && (
+              <div className="sl-grid sl-stack-md" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+                <Labelled label="First choice">
+                  <select value={local.primaryBuddy || ''} onChange={(e) => updateField('primaryBuddy', e.target.value || null)} style={FIELD}>
+                    <option value="">No preference</option>
+                    {buddyCandidates.map((b) => <option key={b.id} value={b.id}>{buddyLabel(b)}</option>)}
+                  </select>
+                </Labelled>
+                <Labelled label="Second choice">
+                  <select value={local.secondaryBuddy || ''} onChange={(e) => updateField('secondaryBuddy', e.target.value || null)} style={FIELD}>
+                    <option value="">No preference</option>
+                    {buddyCandidates.filter((b) => b.id !== local.primaryBuddy).map((b) => <option key={b.id} value={b.id}>{buddyLabel(b)}</option>)}
+                  </select>
+                </Labelled>
+              </div>
+            )}
+          </Section>
+
           {sites && sites.length > 0 && (
-            <Section label="Room preferences">
-              <p style={hint}>
-                Where this clinician prefers to sit when in. The room allocator tries
-                preferred first, then secondary, then any available room of the right type.
-              </p>
-              {sites.map(site => {
-                const rooms = (site.rooms || []).filter(r => r.isClinical !== false);
+            <Section label="Preferred rooms" hint="Where this person likes to sit at each site. Room planning tries the first choice, then the second, then any free room of the right kind.">
+              {sites.map((site) => {
+                const rooms = (site.rooms || []).filter((r) => r.isClinical !== false);
                 const prefs = local.roomPreferences?.[site.id] || {};
-                if (rooms.length === 0) {
-                  return (
-                    <div key={site.id} style={siteRowStyle}>
-                      <SiteDot colour={site.colour} />
-                      <span style={{ fontSize: 12, color: 'var(--g-text-hi)', minWidth: 80 }}>{site.name}</span>
-                      <span style={{ fontSize: 11, color: 'var(--g-text-mid)', fontStyle: 'italic' }}>No clinical rooms configured</span>
-                    </div>
-                  );
-                }
                 return (
-                  <div key={site.id} style={siteRowStyle}>
-                    <SiteDot colour={site.colour} />
-                    <span style={{ fontSize: 12, color: 'var(--g-text-hi)', minWidth: 80 }}>{site.name}</span>
-                    <select value={prefs.preferred || ''} onChange={e => updateRoomPref(site.id, 'preferred', e.target.value)} style={{ ...selectStyle, flex: 1, fontSize: 11 }}>
-                      <option value="">No preferred room</option>
-                      {rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-                    </select>
-                    <select value={prefs.secondary || ''} onChange={e => updateRoomPref(site.id, 'secondary', e.target.value)} style={{ ...selectStyle, flex: 1, fontSize: 11 }}>
-                      <option value="">No secondary</option>
-                      {rooms.filter(r => r.id !== prefs.preferred).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-                    </select>
+                  <div key={site.id} className="sl-in" style={{ padding: '10px 12px' }}>
+                    <div className="sl-r" style={{ gap: 8, marginBottom: rooms.length ? 8 : 0 }}>
+                      <span aria-hidden="true" style={{ width: 3, height: 14, borderRadius: 2, background: site.colour || 'var(--g-text-mid)', flex: 'none' }} />
+                      <span style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{site.name}</span>
+                      {rooms.length === 0 && <span className="sl-d" style={{ fontSize: 13 }}>No clinical rooms are set up here.</span>}
+                    </div>
+                    {rooms.length > 0 && (
+                      <div className="sl-grid sl-stack-md" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+                        <select value={prefs.preferred || ''} aria-label={`First choice of room at ${site.name}`} onChange={(e) => updateRoomPref(site.id, 'preferred', e.target.value)} style={FIELD}>
+                          <option value="">No first choice</option>
+                          {rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                        </select>
+                        <select value={prefs.secondary || ''} aria-label={`Second choice of room at ${site.name}`} onChange={(e) => updateRoomPref(site.id, 'secondary', e.target.value)} style={FIELD}>
+                          <option value="">No second choice</option>
+                          {rooms.filter((r) => r.id !== prefs.preferred).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                        </select>
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </Section>
           )}
 
-          {/* Notes */}
           <Section label="Notes">
-            <textarea
-              value={local.notes || ''}
-              onChange={e => updateField('notes', e.target.value)}
-              rows={3}
-              placeholder="Internal notes about this clinician (working preferences, reminders, etc.)"
-              style={{
-                ...inputStyle,
-                resize: 'vertical', minHeight: 60, lineHeight: 1.5,
-                fontFamily: 'inherit',
-              }}
-            />
+            <textarea value={local.notes || ''} onChange={(e) => updateField('notes', e.target.value)} rows={3} aria-label="Notes"
+              placeholder="Anything the team should know: working preferences, reminders"
+              style={{ ...FIELD, padding: '10px 12px', resize: 'vertical', minHeight: 84, lineHeight: 1.5 }} />
           </Section>
-
-          {/* Save indicator */}
-          <div style={{ fontSize: 11, color: saving ? 'var(--g-text-mid)' : (savedAt ? 'var(--state-ok)' : 'var(--g-text-mid)'), textAlign: 'right' }}>
-            {error
-              ? <span className="text-red-300">{error}</span>
-              : (saving ? 'Saving…' : (savedAt ? '✓ All changes saved' : 'Edits save automatically'))
-            }
-          </div>
         </div>
-      </div>
+
+        <footer className="sl-sb" style={{ padding: '12px 20px', borderTop: '1px solid var(--sl-line)', flex: 'none' }}>
+          <div style={{ flex: 1, minWidth: 0 }}><SaveNote state={saveState} error={error} onRetry={() => saveNow(local)} /></div>
+          <button type="button" className="sl-btn sl-btn-primary" onClick={close}>Done</button>
+        </footer>
+      </aside>
     </div>
   );
 }
 
-// ─── Styles + small components ─────────────────────────────────────────
-const inputStyle = {
-  width: '100%',
-  padding: '7px 10px',
-  fontSize: 13,
-  background: 'var(--g-field)',
-  border: '1px solid var(--g-line)',
-  borderRadius: 'var(--r-sm)',
-  color: 'var(--g-text-hi)',
-  outline: 'none',
-  fontFamily: 'inherit',
-};
-const selectStyle = { ...inputStyle, cursor: 'pointer' };
-const hint = { margin: 0, fontSize: 11, color: 'var(--g-text-mid)', lineHeight: 1.5 };
-const siteRowStyle = {
-  display: 'flex', alignItems: 'center', gap: 8,
-  padding: '6px 10px',
-  background: 'var(--g-field)',
-  borderRadius: 'var(--r-sm)',
-};
-
-function Section({ label, children }) {
+function Section({ label, aside, hint, children }) {
   return (
-    <section className="flex flex-col gap-2.5">
-      <h3 style={{
-        margin: 0,
-        fontSize: 11, fontWeight: 600, color: 'var(--g-text-mid)',
-        textTransform: 'uppercase', letterSpacing: 0.6,
-      }}>{label}</h3>
+    <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="sl-sb">
+        <h3 className="sl-k">{label}</h3>
+        {aside && <span className="sl-d" style={{ fontSize: 13 }}>{aside}</span>}
+      </div>
+      {hint && <p className="sl-d" style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>{hint}</p>}
       {children}
     </section>
   );
 }
-function Field({ label, children }) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-caption text-mid">{label}</span>
-      {children}
-    </label>
-  );
-}
-function SiteDot({ colour }) {
-  return (
-    <span style={{
-      width: 10, height: 10, borderRadius: '50%',
-      background: colour || 'var(--g-text-mid)',
-      flexShrink: 0,
-    }} />
-  );
-}
-function ReadOnlyHalf({ on, label }) {
-  return (
-    <div
-      title={label}
-      style={{
-        width: 22, height: 14,
-        background: on ? '#10b981' : 'transparent',
-        border: `1.5px solid ${on ? '#10b981' : 'var(--g-line)'}`,
-        borderRadius: 3,
-        boxShadow: on ? '0 0 4px rgba(16,185,129,0.4)' : 'none',
-      }}
-    />
-  );
-}
 
-// ─── Alias editor ──────────────────────────────────────────────────────
 function AliasEditor({ aliases, onAdd, onRemove }) {
   const [draft, setDraft] = useState('');
-  const submit = (e) => {
-    e.preventDefault();
+  const submit = () => {
     if (!draft.trim()) return;
     onAdd(draft);
     setDraft('');
   };
   return (
-    <div>
-      <div className="flex flex-wrap gap-1.5 mb-2">
-        {aliases.length === 0 && (
-          <span style={{ fontSize: 11, color: 'var(--g-text-mid)', fontStyle: 'italic' }}>No aliases yet</span>
-        )}
-        {aliases.map(a => (
-          <span key={a} style={{
-            display: 'inline-flex', alignItems: 'center', gap: 6,
-            padding: '4px 10px',
-            background: 'rgba(34,211,238,0.10)',
-            border: '1px solid rgba(34,211,238,0.25)',
-            borderRadius: 'var(--r-pill)',
-            fontSize: 12, color: 'var(--c-cyan)',
-            fontFamily: "var(--font-mono)",
-          }}>
-            {a}
-            <button onClick={() => onRemove(a)} aria-label={`Remove ${a}`} style={{
-              background: 'transparent', border: 'none', cursor: 'pointer',
-              color: 'var(--c-cyan)', fontSize: 12, padding: 0, opacity: 0.7,
-            }}>×</button>
-          </span>
-        ))}
-      </div>
-      <div className="flex gap-1.5">
-        <input
-          type="text" value={draft} onChange={e => setDraft(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && submit(e)}
-          placeholder="Add an alias…"
-          style={{ ...inputStyle, flex: 1, fontSize: 12 }}
-        />
-        <button onClick={submit} disabled={!draft.trim()} style={{
-          padding: '6px 14px',
-          background: draft.trim() ? 'rgba(34,211,238,0.15)' : 'var(--g-tile)',
-          border: '1px solid ' + (draft.trim() ? 'rgba(34,211,238,0.30)' : 'var(--g-line)'),
-          borderRadius: 'var(--r-sm)',
-          color: draft.trim() ? 'var(--c-cyan)' : 'var(--g-text-mid)',
-          fontSize: 12, fontWeight: 500,
-          cursor: draft.trim() ? 'pointer' : 'not-allowed',
-          fontFamily: 'inherit',
-        }}>Add</button>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {aliases.length > 0 && (
+        <ul style={{ display: 'flex', flexWrap: 'wrap', gap: 6, listStyle: 'none', margin: 0, padding: 0 }}>
+          {aliases.map((a) => (
+            <li key={a} className="sl-chip sl-chip-mute sl-m" style={{ padding: '0 0 0 10px', gap: 2, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+              {a}
+              <button type="button" onClick={() => onRemove(a)} aria-label={`Remove the alias ${a}`} title="Remove"
+                style={{ background: 'none', border: 0, cursor: 'pointer', color: 'inherit', minWidth: 32, minHeight: 32, fontSize: 16, lineHeight: 1 }}>×</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="sl-r" style={{ gap: 8 }}>
+        <input type="text" value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="New alias" autoComplete="off"
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }}
+          placeholder={aliases.length ? 'Add another alias' : 'No aliases yet. Add one'} style={{ ...FIELD, flex: 1 }} />
+        <button type="button" className="sl-btn" onClick={submit} disabled={!draft.trim()}>Add</button>
       </div>
     </div>
   );

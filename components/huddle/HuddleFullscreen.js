@@ -11,7 +11,7 @@ import { getSchoolHolidaysForLEA } from '@/lib/school-holidays-by-lea';
 import { labelReason } from '@/lib/briefing';
 import { GridIcon } from '@/components/GPDashLogo';
 import { Seg } from '@/components/ui/slate';
-import { u, useFit, initialsOf, STATE_INK, BAND_STATE, Star, SolidChip, WallSq, LiveClock, WallGauge, WallRing, WallNotices, WallClinicians } from './wall/WallParts';
+import { u, fu, useFit, initialsOf, BAND_STATE, Star, SolidChip, WallSq, LiveClock, WallGauge, WallRing, WallNotices, WallClinicians } from './wall/WallParts';
 
 const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 // New practices start with no capacity cards. They appear via the
@@ -33,9 +33,31 @@ function useIsLight() {
   }, []);
   return light;
 }
-const FS_DARK = { textDim: '#94a3b8', textFaint: '#475569', grid: '#1e293b', gridBH: '#1c1917' };
-const FS_LIGHT = { textDim: '#64748b', textFaint: '#94a3b8', grid: '#e2e8f0', gridBH: '#fde68a' };
+const FS_DARK = { today: '#f59e0b', textDim: '#94a3b8', textFaint: '#64748b', grid: '#1e293b', gridBH: '#1c1917' };
+const FS_LIGHT = { today: '#b45309', textDim: '#475569', textFaint: '#64748b', grid: '#e2e8f0', gridBH: '#fde68a' };
 const BOOKED_FILL = 'repeating-linear-gradient(55deg, transparent, transparent 1px, rgba(255,255,255,0.35) 1px, rgba(255,255,255,0.35) 1.8px), var(--sl-short)';
+
+// The forecast chart is drawn by Chart.js, fetched once from a CDN when the
+// routine view is first shown. A practice network can block it, so loading
+// can fail, and has to say so rather than leave an empty box.
+const CHART_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js';
+let chartLib = null;
+function loadChartLib() {
+  if (window.Chart) return Promise.resolve();
+  if (!chartLib) {
+    chartLib = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      const fail = (why) => { s.remove(); chartLib = null; reject(new Error(why)); };
+      const timer = setTimeout(() => fail('The chart library took too long to download.'), 15000);
+      s.src = CHART_SRC;
+      s.async = true;
+      s.onload = () => { clearTimeout(timer); if (window.Chart) resolve(); else fail('The chart library downloaded but did not start.'); };
+      s.onerror = () => { clearTimeout(timer); fail('The chart library (Chart.js, from cdnjs.cloudflare.com) could not be downloaded. The network may be blocking it.'); };
+      document.head.appendChild(s);
+    });
+  }
+  return chartLib;
+}
 
 // ── Main component ──────────────────────────────────────────────
 export default function HuddleFullscreen({ data, huddleData, viewingDate: viewingDateProp, onExit, onNavigateDay, screen: screenProp, initialView = 'today' }) {
@@ -43,6 +65,8 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
   const chartRef = useRef(null);
   const chartInstance = useRef(null);
   const [demandData, setDemandData] = useState(null);
+  const [chartError, setChartError] = useState(null);
+  const [chartTry, setChartTry] = useState(0);
   // Single screen: 'today' is the board itself, 'routine' is routine
   // capacity and the forecast. With two screens each shows its own half.
   const [view, setView] = useState(initialView);
@@ -128,13 +152,36 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
       }
     };
     document.addEventListener('fullscreenchange', onFs);
-    const onKey = (e) => { if (e.key === 'Escape') { if (dualMode || screen) exitDualRef.current(); else onExitRef.current(); } };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { if (dualMode || screen) exitDualRef.current(); else onExitRef.current(); return; }
+      // The board covers the page: keep Tab on the board's own controls.
+      if (e.key === 'Tab' && el) {
+        const stops = [...el.querySelectorAll('button:not([disabled]), a[href]')];
+        if (!stops.length) return;
+        const at = stops.indexOf(document.activeElement);
+        if (e.shiftKey ? at <= 0 : at === stops.length - 1 || at < 0) { e.preventDefault(); stops[e.shiftKey ? stops.length - 1 : 0].focus(); }
+      }
+    };
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('keydown', onKey); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
   }, [dualMode, screen]);
 
+  // Focus moves onto the board while it is up and goes back to where it
+  // was when the board closes.
+  useEffect(() => {
+    const before = document.activeElement;
+    containerRef.current?.focus({ preventScroll: true });
+    // The page underneath must not scroll, or show its scrollbar, behind the board.
+    const root = document.documentElement;
+    const was = { overflow: root.style.overflow, scrollbarGutter: root.style.scrollbarGutter };
+    root.style.overflow = 'hidden';
+    root.style.scrollbarGutter = 'auto';
+    return () => { Object.assign(root.style, was); if (before && before.isConnected) before.focus?.({ preventScroll: true }); };
+  }, []);
+
   // Demand + weather (practice-specific lat/lon + LEA holidays + calibration)
   useEffect(() => {
+    let stale = false;
     async function load() {
       const lat = data?._v4?.practiceLatitude;
       const lon = data?._v4?.practiceLongitude;
@@ -167,17 +214,24 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
         const pred = isWE ? null : predictDemand(d, w?.[dk] || null, opts);
         chartDays.push({ predicted: pred?.predicted||null, date: d, dk, dayName: ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()], dayNum: d.getDate(), isPast: false, isToday: false, isBH: pred?.isBankHoliday||false, isWE, confidence: pred?.confidence||{low:null,high:null} });
       }
-      setDemandData({ today: { ...todayPred, weather: todayW }, chartDays });
+      if (!stale) setDemandData({ today: { ...todayPred, weather: todayW }, chartDays, weatherFailed: !w });
     }
-    load();
+    load().catch((err) => { if (!stale) setDemandData({ error: err?.message || 'unknown error' }); });
+    return () => { stale = true; };
   }, [today, data?._v4?.demandSettings, data?._v4?.practiceAdminDistrict, data?._v4?.practiceLatitude, data?._v4?.practiceLongitude, data?._v4?.practiceListSize]);
 
   // Chart.js
   useEffect(() => {
-    if (!demandData || !chartRef.current) return;
+    if (!demandData?.chartDays || !chartRef.current) return;
+    let stale = false;
     const loadChart = async () => {
-      if (!window.Chart) await new Promise(r => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js'; s.onload = r; document.head.appendChild(s); });
+      try { await loadChartLib(); } catch (err) { if (!stale) setChartError(err.message); return; }
+      // The view can change while the library downloads.
+      if (stale || !chartRef.current) return;
+      setChartError(null);
       if (chartInstance.current) chartInstance.current.destroy();
+      // Axis lettering at board scale: the same unit the rest of the board uses.
+      const tick = Math.max(12, Math.round(Math.min(window.innerWidth / 100, window.innerHeight / 62.5) * 0.95));
       const days = demandData.chartDays;
       const todayIdx = days.findIndex(d => d.isToday);
       const isClosed = days.map(d => d.isWE || d.isBH);
@@ -210,20 +264,20 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
             ctx.save(); ctx.beginPath(); ctx.setLineDash([3,3]); ctx.strokeStyle = '#f59e0b44'; ctx.lineWidth = 1; ctx.moveTo(x, y.top); ctx.lineTo(x, y.bottom); ctx.stroke(); ctx.restore();
           }
         }],
-        options: { responsive: true, maintainAspectRatio: false, animation: { duration: 1200 },
+        options: { responsive: true, maintainAspectRatio: false, animation: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? false : { duration: 1200 },
           plugins: { legend: { display: false }, tooltip: { enabled: false } },
           scales: {
-            x: { ticks: { font: { size: 12 }, color: (ctx) => { if (isBH[ctx.index]) return '#f59e0b88'; if (isClosed[ctx.index]) return C.textFaint; if (ctx.index === todayIdx) return '#f59e0b'; return '#64748b'; }, maxRotation: 0 }, grid: { display: false } },
-            y: { position: 'right', min: 40, max: 220, ticks: { font: { size: 12 }, color: C.textFaint, stepSize: 40 }, grid: { color: C.grid, lineWidth: 0.5 }, border: { display: false } },
+            x: { ticks: { font: { size: tick }, color: (ctx) => { if (isBH[ctx.index]) return '#f59e0b88'; if (isClosed[ctx.index]) return C.textFaint; if (ctx.index === todayIdx) return C.today; return C.textDim; }, maxRotation: 0 }, grid: { display: false } },
+            y: { position: 'right', suggestedMin: 40, suggestedMax: 220, ticks: { font: { size: tick }, color: C.textDim, stepSize: 40 }, grid: { color: C.grid, lineWidth: 0.5 }, border: { display: false } },
           },
         },
       });
     };
     loadChart();
-    return () => { if (chartInstance.current) chartInstance.current.destroy(); };
+    return () => { stale = true; if (chartInstance.current) { chartInstance.current.destroy(); chartInstance.current = null; } };
     // C is one of two module-level constants selected by isLight, so it is a
     // stable reference and adding it changes nothing about when this reruns.
-  }, [demandData, isLight, C, showRoutine]);
+  }, [demandData, isLight, C, showRoutine, chartTry]);
 
   // ── Who's in ──────────────────────────────────────────────────
   const visibleStaff = allClinicians.filter(c => c.showWhosIn !== false && c.status !== 'left' && c.status !== 'administrative');
@@ -320,22 +374,17 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
   const topFactors = useMemo(() => { if(!t?.factors) return []; const f=t.factors, list=[]; if(f.dayOfWeek) list.push({label:f.dayOfWeek.day,effect:f.dayOfWeek.effect,desc:'day of week'}); if(f.month) list.push({label:MONTH_SHORT[f.month.month-1],effect:f.month.effect,desc:'seasonal'}); if(f.trend) list.push({label:'Trend',effect:f.trend.effect,desc:'growth'}); if(f.weather) list.push({label:`${Math.round(f.weather.actualTemp)}°C`,effect:f.weather.tempEffect,desc:'temperature'}); if(f.endOfMonth) list.push({label:`${today.getDate()}th`,effect:f.endOfMonth,desc:'end of month'}); if(f.firstDayBack) list.push({label:'1st back',effect:f.firstDayBack,desc:'after bank hol'}); if(f.schoolHoliday) list.push({label:'School hol',effect:f.schoolHoliday,desc:'holidays'}); if(f.firstWeekBack) list.push({label:'Term starts',effect:f.firstWeekBack,desc:'first week back'}); if(f.shortWeek) list.push({label:`${f.shortWeek.workingDays}d week`,effect:f.shortWeek.effect,desc:'short week'}); list.sort((a,b)=>Math.abs(b.effect)-Math.abs(a.effect)); return list.slice(0,5); }, [t, today]);
 
   // ── Summary derived ─────────────────────────────────────────────
-  const dcSettings = hs?.demandCapacity || {};
-  const convRate = dcSettings.conversionRate ?? 0.25;
-  const greenPct = dcSettings.greenPct ?? 100;
-  const amberPct = dcSettings.amberPct ?? 80;
+  // How many of the predicted requests would want an urgent appointment.
+  const convRate = hs?.demandCapacity?.conversionRate ?? 0.25;
   const predicted = t ? Math.round(t.predicted) : 0;
   const urgentTotal = urgentAm + urgentPm;
   const needed = Math.round(predicted * convRate);
-  const coverage = needed > 0 ? Math.round((urgentTotal / needed) * 100) : 100;
-  // Urgent available against what predicted demand would need.
-  const coverState = coverage >= greenPct ? 'ok' : coverage >= amberPct ? 'tight' : 'short';
 
   // The gauge: the day's urgent slots against the day's target. Its number
   // is the whole day; its colour is the worse of the two sessions, so a
   // strong morning cannot paint a short afternoon green.
   const totalTarget = expectedAm + expectedPm;
-  const cPct = totalTarget > 0 ? Math.round((urgentTotal / totalTarget) * 100) : null;
+  const cPct = capacity && totalTarget > 0 ? Math.round((urgentTotal / totalTarget) * 100) : null;
   const sessionBands = [expectedAm > 0 ? amBand.label : null, expectedPm > 0 ? pmBand.label : null].filter(Boolean);
   const worstBand = ['Short', 'Tight', 'Good', 'Over'].find(l => sessionBands.includes(l)) || null;
   const dayState = !capacity || !worstBand ? 'none' : BAND_STATE[worstBand];
@@ -354,15 +403,21 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
     g.people.push(e.person);
   });
   const awayCount = categories.leaveAbsent.length + categories.dayOff.length;
-  // The more people there are to list, the smaller each is drawn, so the
-  // list fits the panel rather than running off the bottom of the wall.
+  // People away and people in, listed: a full house leaves less room for notices.
   const listed = categories.inPractice.length + categories.leaveAbsent.length;
-  const [peopleRef, peopleFit] = useFit(`${listed}:${inBySite.length}:${awayCount}`);
-  const dens = (listed <= 12 ? 1 : listed <= 24 ? 0.8 : 0.64) * peopleFit;
+  // The people who are in come first: their size goes by how many of them
+  // there are, a long list of people away is set smaller on its own, and
+  // useFit shrinks the lot until it fits the panel.
+  const peopleRef = useFit();
+  const dens = categories.inPractice.length <= 12 ? 1 : categories.inPractice.length <= 24 ? 0.8 : 0.64;
+  const awayDens = categories.leaveAbsent.length <= 6 ? 1 : categories.leaveAbsent.length <= 14 ? 0.85 : 0.72;
+  // The rings and cards over the routine bars shrink the same way when the
+  // practice has more cards than the panel has room for.
+  const routineRef = useFit();
   const fullName = (p) => p.title ? `${p.title} ${p.name}` : p.name;
 
   const uploadedAt = data?.huddleCsvUploadedAt ? new Date(data.huddleCsvUploadedAt) : null;
-  const navBtn = { minWidth: 38, padding: '0 8px', fontSize: 22, lineHeight: 1 };
+  const navBtn = { minWidth: 44, padding: '0 8px', fontSize: 22, lineHeight: 1 };
   const cols = screen === 1 ? 'minmax(0, 1.1fr) minmax(0, 1.4fr)'
     : screen === 2 ? 'minmax(0, 1fr) minmax(0, 2fr)'
     : showRoutine ? 'minmax(0, 1fr)'
@@ -376,7 +431,7 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
   ];
 
   return (
-    <div ref={containerRef} className="wb-root sl-page fixed inset-0 z-[9999]" style={{ background: 'var(--app-bg)', color: 'var(--g-text-hi)', fontFamily: "'DM Sans', system-ui, sans-serif" }}>
+    <div ref={containerRef} role="dialog" aria-modal="true" aria-label="Wall board" tabIndex={-1} className="wb-root sl-page fixed inset-0 z-[9999]" style={{ outline: 'none', background: 'var(--app-bg)', color: 'var(--g-text-hi)', fontFamily: "'DM Sans', system-ui, sans-serif" }}>
       {/* Every size on the board is a multiple of --wu, a hundredth of the
           board's own width (or 1.6 of its height, whichever is smaller). It
           is measured from the board, not the window, so the page zoom the
@@ -389,6 +444,8 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
         .wb-col{min-width:0;min-height:0;display:flex;flex-direction:column}
         .wb-scroll{overflow-y:auto;min-height:0}
         .wb-logo svg{width:100%;height:100%;display:block}
+        .wb-notices{max-height:calc(var(--wh) * 44)}
+        [data-tight] .wb-extra{display:none !important}
         .wb-live{animation:wbLive 2s ease infinite}
         .wb-in{animation:wbIn 0.5s ease both}
         @keyframes wbLive{0%,100%{opacity:1}50%{opacity:0.3}}
@@ -399,8 +456,13 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
           .wb-inner{--wu:9px;height:auto;min-height:100%}
           .wb-main{grid-template-columns:minmax(0,1fr) !important;flex:none}
           .wb-col{min-height:auto}
+          .wb-notices{max-height:none}
+          .wb-routine,.wb-forecast{flex:none !important}
+          .wb-forecast{min-height:320px}
+          .wb-root .sl-btn{min-height:44px;min-width:44px}
+          .wb-root .sl-seg > button{min-height:44px !important}
         }
-        @media (prefers-reduced-motion:reduce){.wb-live,.wb-in{animation:none}}
+        @media (prefers-reduced-motion:reduce){.wb-live,.wb-in,.wb-grow{animation:none !important}}
       `}</style>
       <div className="wb-inner" style={{ padding: `${u(24, 10)} ${u(36, 12)}`, gap: u(20, 10) }}>
 
@@ -428,20 +490,20 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
           <span className="sl-d" style={{ fontSize: u(16, 12), lineHeight: 1.3, textAlign: 'right' }}>
             <span className="sl-r" style={{ gap: 6, justifyContent: 'flex-end' }}>
               <span className="wb-live" aria-hidden="true" style={{ width: u(10, 7), height: u(10, 7), borderRadius: '50%', background: 'var(--sl-ok)' }} />
-              Live{tw ? ` · ${Math.round(tw.temp)}°C, feels ${Math.round(tw.feelsLike)}°C${tw.precipMm > 0 ? `, ${Math.round(tw.precipMm)}mm` : ''}` : ''}
+              Live{tw ? ` · ${Math.round(tw.temp)}°C, feels ${Math.round(tw.feelsLike)}°C${tw.precipMm > 0 ? `, ${Math.round(tw.precipMm)}mm rain` : ''}` : demandData?.weatherFailed ? ' · weather unavailable' : ''}
             </span>
-            {uploadedAt && <span style={{ display: 'block', whiteSpace: 'nowrap' }}>report updated {uploadedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}{toLocalIso(uploadedAt) !== toLocalIso(realToday) ? ` ${uploadedAt.getDate()} ${MONTH_SHORT[uploadedAt.getMonth()]}` : ''}</span>}
+            {uploadedAt && <span style={{ display: 'block', whiteSpace: 'nowrap' }}>Report updated {uploadedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}{toLocalIso(uploadedAt) !== toLocalIso(realToday) ? ` ${uploadedAt.getDate()} ${MONTH_SHORT[uploadedAt.getMonth()]}` : ''}</span>}
           </span>
           <LiveClock />
           {!screen && <Seg small label="Wall board view" value={view} onChange={setView} options={[{ id: 'today', label: 'Today' }, { id: 'routine', label: 'Routine' }]} />}
           {!screen && !dualMode && (
-            <button type="button" onClick={openScreen2} className="sl-btn sl-btn-sm" aria-label="Open on 2 screens" title="2 screens: open the second half of the board on another screen" style={{ padding: '0 9px' }}>
+            <button type="button" onClick={openScreen2} className="sl-btn sl-btn-sm" aria-label="Open on two screens" title="Two screens: open the second half of the board in a window for another screen" style={{ padding: '0 9px' }}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="2" y="3" width="8" height="18" rx="1" /><rect x="14" y="3" width="8" height="18" rx="1" /></svg>
             </button>
           )}
           {dualMode && screen !== 2 && <>
             <span className="sl-r" style={{ gap: 6, color: 'var(--sl-ok-fg)', fontSize: u(16, 12) }}>Screen 1</span>
-            <button type="button" onClick={() => containerRef.current?.requestFullscreen?.().catch(() => {})} className="sl-btn sl-btn-sm">Fullscreen</button>
+            <button type="button" onClick={() => containerRef.current?.requestFullscreen?.().catch(() => {})} className="sl-btn sl-btn-sm">Full screen</button>
           </>}
           {screen === 2 && <span className="sl-r" style={{ gap: 6, color: 'var(--sl-ok-fg)', fontSize: u(16, 12) }}>Screen 2</span>}
           <button type="button" onClick={screen === 2 ? onExit : exitDual} className="sl-btn sl-btn-sm">Exit wall board</button>
@@ -455,24 +517,24 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
           <section className="sl-panel wb-col wb-scroll wb-in" style={{ padding: `${u(18, 12)} ${u(24, 14)}`, alignItems: 'center', gap: u(8, 4) }}>
             <span className="sl-k" style={{ fontSize: u(16, 11), marginTop: 'auto' }}>Urgent on the day</span>
             <WallGauge pct={cPct} state={dayState} caption={totalTarget > 0 ? 'of the urgent target' : 'no urgent target set'} />
-            <span style={{ fontSize: u(28, 16), color: 'var(--g-text-hi)', textAlign: 'center' }}>
+            {capacity && <span style={{ fontSize: u(28, 16), color: 'var(--g-text-hi)', textAlign: 'center' }}>
               {totalTarget > 0
                 ? <><b style={{ color: 'var(--g-text-max)' }}>{urgentTotal}</b> of <b style={{ color: 'var(--g-text-max)' }}>{totalTarget}</b> urgent slots</>
-                : <><b style={{ color: 'var(--g-text-max)' }}>{urgentTotal}</b> urgent slots</>}
-            </span>
+                : <><b style={{ color: 'var(--g-text-max)' }}>{urgentTotal}</b> urgent {urgentTotal === 1 ? 'slot' : 'slots'}</>}
+            </span>}
             {dayChip && <SolidChip state={dayState} size={24}>{dayChip}</SolidChip>}
             {!capacity && <span className="sl-d" style={{ fontSize: u(18, 12), textAlign: 'center' }}>No appointment report covers this day.</span>}
 
             <div style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: u(10, 6), marginTop: u(12, 8), marginBottom: t ? undefined : 'auto' }}>
               {[
-                { label: 'Predicted demand', value: predicted || '—', sub: 'requests today', ink: 'var(--g-text-max)' },
-                { label: 'Urgent available', value: availAm + availPm, sub: needed > 0 ? `${needed} needed today` : 'appointments today', title: needed > 0 ? `Predicted demand of ${predicted} requests at ${Math.round(convRate * 100)}% needing an urgent appointment` : undefined, ink: needed > 0 ? STATE_INK[coverState] : 'var(--g-text-max)' },
-                { label: 'Routine, 28 days', value: routineDays.slice(0, 28).filter(d => d.available !== null && !d.isWeekend).reduce((s, d) => s + (d.available || 0) + (d.embargoed || 0), 0), sub: 'available', ink: 'var(--g-text-max)' },
-                { label: 'Clinicians today', value: categories.inPractice.length, sub: `of ${visibleStaff.length} active`, ink: 'var(--g-text-max)' },
+                { label: 'Predicted demand', value: predicted || '–', sub: needed > 0 ? `requests, about ${needed} urgent` : 'requests today', title: needed > 0 ? `${predicted} requests predicted, ${Math.round(convRate * 100)}% of them expected to need an urgent appointment` : undefined },
+                { label: 'Urgent free now', value: capacity ? availAm + availPm : '–', sub: capacity ? `of ${urgentTotal} today` : 'no report for this day', title: 'Urgent slots not yet booked, including embargoed ones' },
+                { label: 'Routine, 28 days', value: !huddleData ? '–' : routineDays.slice(0, 28).filter(d => d.available !== null && !d.isWeekend).reduce((s, d) => s + (d.available || 0) + (d.embargoed || 0), 0), sub: 'available' },
+                { label: 'Clinicians in', value: categories.inPractice.length, sub: `of ${visibleStaff.length}`, title: 'Everyone shown on the board, not only those in buddy cover' },
               ].map((s, i) => (
                 <div key={i} className="sl-in" title={s.title} style={{ padding: `${u(8, 5)} ${u(14, 8)}`, lineHeight: 1.2 }}>
                   <div className="sl-d" style={{ fontSize: u(14, 11) }}>{s.label}</div>
-                  <div className="sl-h" style={{ fontSize: u(28, 18), fontWeight: 500, color: s.ink }}>{s.value}</div>
+                  <div className="sl-h" style={{ fontSize: u(28, 18), fontWeight: 500, color: 'var(--g-text-max)', fontVariantNumeric: 'tabular-nums' }}>{s.value}</div>
                   <div className="sl-d" style={{ fontSize: u(13, 11) }}>{s.sub}</div>
                 </div>
               ))}
@@ -480,13 +542,13 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
             {t && (
               <div style={{ width: '100%', marginTop: u(4, 3), marginBottom: 'auto' }}>
                 <div style={{ fontSize: u(16, 12), fontWeight: 500, color: vsPct > 3 ? 'var(--sl-tight-fg)' : vsPct < -3 ? 'var(--sl-ok-fg)' : 'var(--g-text-mid)' }}>
-                  {vsPct > 3 ? 'Higher than normal' : vsPct < -3 ? 'Lower than normal' : 'Typical'} for a {dayName}
+                  {vsPct > 3 ? 'Busier than' : vsPct < -3 ? 'Quieter than' : 'About the same as'} a typical {dayName} in {today.toLocaleDateString('en-GB', { month: 'long' })}
                 </div>
                 {topFactors.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: u(6, 4), marginTop: u(6, 4) }}>
                     {topFactors.map((f, i) => (
                       <span key={i} title={f.desc} style={{ fontSize: u(13, 11), fontWeight: 500, padding: `1px ${u(7, 5)}`, borderRadius: 6, background: f.effect >= 0 ? 'var(--sl-short-soft)' : 'var(--sl-ok-soft)', color: f.effect >= 0 ? 'var(--sl-short-fg)' : 'var(--sl-ok-fg)' }}>
-                        {f.effect >= 0 ? '↑' : '↓'} {f.label} {f.effect > 0 ? '+' : ''}{Math.round(f.effect)}
+                        <span aria-hidden="true">{f.effect >= 0 ? '↑' : '↓'}</span> {f.label} {f.effect > 0 ? '+' : ''}{Math.round(f.effect)}
                       </span>
                     ))}
                   </div>
@@ -529,24 +591,30 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
                   ? allCliniciansList.filter(c => !matchesStaffMember(c.name, { name: dutyDisplay.name, aliases: [] }))
                   : allCliniciansList
                 ).slice().sort((a, b) => (b.avail || 0) - (a.avail || 0) || (b.total || 0) - (a.total || 0));
-              const state = s.target > 0 ? (BAND_STATE[s.band.label] || 'none') : 'none';
+              const state = capacity && s.target > 0 ? (BAND_STATE[s.band.label] || 'none') : 'none';
               const gap = s.target - s.slots;
               return (
                 <div key={si} className="sl-in wb-col wb-in" style={{ flex: 1, padding: `${u(18, 12)} ${u(22, 14)}`, gap: u(6, 4), animationDelay: `${0.1 + si * 0.1}s` }}>
                   <span className="sl-sb">
                     <span style={{ fontSize: u(22, 15), color: 'var(--g-text-hi)' }}>{s.label}</span>
-                    {s.target > 0 && <SolidChip state={state}>{gap > 0 ? `${gap} short` : gap < 0 && s.band.label === 'Over' ? `${-gap} over` : 'On target'}</SolidChip>}
+                    {capacity && s.target > 0 && <SolidChip state={state}>{gap > 0 ? `${gap} short` : gap < 0 && s.band.label === 'Over' ? `${-gap} over` : 'On target'}</SolidChip>}
                   </span>
-                  <span className="sl-h" style={{ fontSize: u(96, 44), fontWeight: 500, lineHeight: 1, color: 'var(--g-text-max)' }}>{s.slots}</span>
-                  <span className="sl-d" style={{ fontSize: u(20, 13) }}>
-                    {s.avail} free, {s.booked} booked
-                    {s.target > 0 && <span style={{ fontSize: u(15, 12), whiteSpace: 'nowrap' }}> · target {s.target} · {s.band.label} {Math.round(s.band.pct)}%</span>}
-                  </span>
+                  <span className="sl-h" style={{ fontSize: u(96, 44), fontWeight: 500, lineHeight: 1, color: capacity ? 'var(--g-text-max)' : 'var(--g-text-mid)', fontVariantNumeric: 'tabular-nums' }}>{capacity ? s.slots : '–'}</span>
+                  {capacity ? (
+                    <span className="sl-d" style={{ fontSize: u(20, 13) }}>
+                      {s.avail} free, {s.booked} booked
+                      {s.target > 0 && <span style={{ fontSize: u(15, 12), whiteSpace: 'nowrap' }}> · target {s.target} · {s.band.label} {Math.round(s.band.pct)}%</span>}
+                    </span>
+                  ) : (
+                    <span className="sl-d" style={{ fontSize: u(20, 13) }}>No appointment report{s.target > 0 ? ` · target ${s.target}` : ''}</span>
+                  )}
                   {dutyDisplay ? (
-                    <span className="sl-r" style={{ gap: u(10, 6), fontSize: u(24, 15), marginTop: u(6, 3), color: 'var(--g-text-max)', minWidth: 0 }}>
-                      <Star />
-                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{dutyDisplay.title ? `${dutyDisplay.title} ` : ''}{dutyDisplay.name}</span>
-                      <span className="sl-d" style={{ fontSize: u(16, 12), whiteSpace: 'nowrap' }}>Duty · {dutyDisplay.location || '?'} · {dutyDisplay.total}</span>
+                    <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: `0 ${u(12, 6)}`, fontSize: u(24, 15), marginTop: u(6, 3), color: 'var(--g-text-max)', minWidth: 0 }}>
+                      <span className="sl-r" style={{ gap: u(10, 6), minWidth: 0 }}>
+                        <Star />
+                        <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{dutyDisplay.title ? `${dutyDisplay.title} ` : ''}{dutyDisplay.name}</span>
+                      </span>
+                      <span className="sl-d" style={{ fontSize: u(16, 12), whiteSpace: 'nowrap' }}>Duty doctor{dutyDisplay.location ? `, ${dutyDisplay.location}` : ''} · {dutyDisplay.total} {dutyDisplay.total === 1 ? 'slot' : 'slots'}</span>
                     </span>
                   ) : hasDuty && capacity ? (
                     <span className="sl-d" style={{ fontSize: u(18, 13), marginTop: u(6, 3) }}>No duty doctor found</span>
@@ -561,22 +629,22 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
         {/* ── In today, and the notices ── */}
         {showPeople && (
           <div className="wb-col" style={{ gap: u(20, 10) }}>
-            <section ref={peopleRef} className="sl-panel wb-col wb-scroll wb-in" style={{ flex: 1, padding: `${u(22, 12)} ${u(24, 14)}`, gap: u(16 * dens, 4), animationDelay: '0.2s' }}>
-              <span className="sl-sb" style={{ flex: 'none' }}>
+            <section ref={peopleRef} aria-label="In today" className="sl-panel wb-col wb-scroll wb-in" style={{ flex: 1, padding: `${u(18, 12)} ${u(24, 14)}`, gap: fu(14 * dens, 4), animationDelay: '0.2s' }}>
+              <span className="sl-sb" style={{ flex: 'none', flexWrap: 'wrap', gap: `0 ${u(12, 6)}` }}>
                 <span className="sl-h" style={{ fontSize: u(26, 16), fontWeight: 500, color: 'var(--g-text-max)' }}>In today</span>
-                <span className="sl-d" style={{ fontSize: u(20, 13) }}>{categories.inPractice.length} in, {awayCount} away</span>
+                <span className="sl-d" style={{ fontSize: u(18, 13) }}>All clinicians: {categories.inPractice.length} in, {awayCount} away</span>
               </span>
               {inBySite.length === 0 && <span className="sl-d" style={{ fontSize: u(20, 13) }}>Nobody is recorded as in.</span>}
               {inBySite.map((g, gi) => (
                 <div key={gi}>
-                  <span className="sl-k" style={{ fontSize: u(16, 11), color: g.colour ? `color-mix(in srgb, ${g.colour} 75%, var(--g-text-max))` : undefined }}>{g.site || 'Site not set'}</span>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: `${u(10 * dens, 3)} ${u(28 * dens, 10)}`, paddingTop: u(10 * dens, 3) }}>
+                  <span className="sl-k" style={{ fontSize: fu(16 * dens, 11), color: g.colour ? `color-mix(in srgb, ${g.colour} 75%, var(--g-text-max))` : undefined }}>{g.site || 'Site not set'}</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: `${fu(8 * dens, 3)} ${fu(26 * dens, 10)}`, paddingTop: fu(7 * dens, 3) }}>
                     {g.people.map(p => (
-                      <span key={p.id} className="sl-r" title={p.role || undefined} style={{ gap: u(12 * dens, 6), fontSize: u(22 * dens, 12), whiteSpace: 'nowrap', color: 'var(--g-text-hi)' }}>
-                        <WallSq colour={g.colour} size={44 * dens}>{p.initials || initialsOf(p.name)}</WallSq>
-                        <span style={{ lineHeight: 1.15 }}>
+                      <span key={p.id} className="sl-r" title={p.role || undefined} style={{ gap: fu(12 * dens, 6), fontSize: fu(22 * dens, 12), color: 'var(--g-text-hi)', minWidth: 0 }}>
+                        <WallSq fit colour={g.colour} size={40 * dens}>{p.initials || initialsOf(p.name)}</WallSq>
+                        <span style={{ lineHeight: 1.15, minWidth: 0, overflowWrap: 'anywhere' }}>
                           {fullName(p)}
-                          {dens >= 0.8 && p.role && <><br /><span className="sl-d" style={{ fontSize: u(13, 11) }}>{p.role}</span></>}
+                          {dens >= 0.8 && p.role && <span className="sl-d wb-extra" style={{ display: 'block', fontSize: fu(13, 11) }}>{p.role}</span>}
                         </span>
                       </span>
                     ))}
@@ -585,14 +653,14 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
               ))}
               {awayCount > 0 && (
                 <div>
-                  <span className="sl-k" style={{ fontSize: u(16, 11), color: 'var(--sl-short-fg)' }}>Away</span>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: `${u(6, 4)} ${u(24 * dens, 12)}`, paddingTop: u(8 * dens, 3), fontSize: u(18 * dens, 11) }}>
+                  <span className="sl-k" style={{ fontSize: fu(16, 11), color: 'var(--sl-short-fg)' }}>Away</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: `${fu(6 * awayDens, 3)} ${fu(24 * awayDens, 12)}`, paddingTop: fu(6 * awayDens, 3), fontSize: fu(18 * awayDens, 12) }}>
                     {categories.leaveAbsent.map(e => (
-                      <span key={e.person.id} style={{ whiteSpace: 'nowrap', color: 'var(--g-text-hi)' }}>
-                        {fullName(e.person)} <span className="sl-d">· {e.reason === 'LTA' ? 'Long-term absent' : labelReason(e.reason)}</span>
+                      <span key={e.person.id} style={{ color: 'var(--g-text-hi)' }}>
+                        {fullName(e.person)} <span className="sl-d">· {e.reason === 'LTA' ? 'Long-term absent' : labelReason(e.reason).replace(' — ', ', ')}</span>
                       </span>
                     ))}
-                    {categories.dayOff.length > 0 && <span className="sl-d">{categories.leaveAbsent.length > 0 ? '+ ' : ''}{categories.dayOff.length} on a day off</span>}
+                    {categories.dayOff.length > 0 && <span className="sl-d">{categories.leaveAbsent.length > 0 ? 'and ' : ''}{categories.dayOff.length} on a day off</span>}
                   </div>
                 </div>
               )}
@@ -605,26 +673,26 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
         {/* ── Routine capacity and the forecast ── */}
         {showRoutine && (
           <div className="wb-col" style={{ gap: u(20, 10) }}>
-            <section className="sl-panel wb-col wb-in" style={{ flex: '1.6 0 auto', padding: `${u(22, 12)} ${u(24, 14)}`, gap: u(16, 8) }}>
+            <section ref={routineRef} aria-label="Routine capacity" className="sl-panel wb-col wb-scroll wb-in wb-routine" style={{ flex: screen === 2 ? '2.2 1 0' : '1.7 1 0', padding: `${u(22, 12)} ${u(24, 14)}`, gap: u(16, 8) }}>
               <span className="sl-sb" style={{ flex: 'none' }}>
                 <span className="sl-h" style={{ fontSize: u(26, 16), fontWeight: 500, color: 'var(--g-text-max)' }}>Routine capacity</span>
                 <span className="sl-d" style={{ fontSize: u(20, 13) }}>30-day overview</span>
               </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: `${u(12, 8)} ${u(28, 12)}`, flex: 'none', flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-around', gap: u(16, 8), flex: '1 1 0', minWidth: 'min(100%, 360px)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: `${fu(12, 8)} ${fu(28, 12)}`, flex: 'none', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-around', gap: fu(16, 8), flex: '1 1 0', minWidth: 'min(100%, 360px)' }}>
                 {routineGauges.map((g, i) => <WallRing key={i} pct={g.pct} state={g.state} label={g.label} />)}
               </div>
               {cardData.length > 0 && (
-                <div style={{ display: 'flex', gap: u(12, 6), flex: '1.2 1 0', minWidth: 'min(100%, 320px)', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: fu(12, 6), flex: '1.2 1 0', minWidth: 'min(100%, 320px)', flexWrap: 'wrap' }}>
                   {cardData.map(c => (
-                    <div key={c.id} className="sl-in" style={{ flex: '1 1 0', minWidth: u(190, 150), padding: `${u(8, 6)} ${u(10, 8)}`, textAlign: 'center' }}>
-                      <div style={{ fontSize: u(20, 13), fontWeight: 600, color: 'var(--g-text-max)' }}>{c.title}</div>
-                      <div className="sl-d" style={{ fontSize: u(13, 11), marginBottom: u(6, 3) }}>{c.cardDays} days</div>
-                      <div style={{ display: 'flex', justifyContent: 'center', gap: u(6, 4) }}>
+                    <div key={c.id} className="sl-in" style={{ flex: '1 1 0', minWidth: fu(190, 118), padding: `${fu(8, 6)} ${fu(10, 8)}`, textAlign: 'center' }}>
+                      <div style={{ fontSize: fu(20, 13), fontWeight: 600, color: 'var(--g-text-max)' }}>{c.title}</div>
+                      <div className="sl-d" style={{ fontSize: fu(13, 11), marginBottom: fu(6, 3) }}>{c.cardDays} days</div>
+                      <div style={{ display: 'flex', justifyContent: 'center', gap: fu(6, 4) }}>
                         {[[c.avail, 'available', 'var(--sl-ok-soft)', 'var(--sl-ok-fg)'], [c.emb, 'embargoed', 'var(--sl-tight-soft)', 'var(--sl-tight-fg)'], [c.booked, 'booked', 'var(--sl-mute-soft)', 'var(--g-text-soft)']].map(([n, l, bg, fg]) => (
                           <div key={l}>
-                            <div className="sl-h" style={{ background: bg, color: fg, fontWeight: 600, fontSize: u(22, 14), borderRadius: 8, padding: `${u(2, 1)} ${u(8, 6)}` }}>{n}</div>
-                            <div className="sl-d" style={{ fontSize: u(13, 11), marginTop: 1 }}>{l}</div>
+                            <div className="sl-h" style={{ background: bg, color: fg, fontWeight: 600, fontSize: fu(22, 14), borderRadius: 8, padding: `${fu(2, 1)} ${fu(8, 6)}` }}>{n}</div>
+                            <div className="sl-d" style={{ fontSize: fu(13, 11), marginTop: 1 }}>{l}</div>
                           </div>
                         ))}
                       </div>
@@ -661,7 +729,7 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
                     const pct = Math.max(4, (total / routineBarMax) * 100);
                     return (
                       <div key={i} title={`${d.dayName || ''} ${d.dayNum || ''}: ${avail} available, ${emb} embargoed, ${bkd} booked`} style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', height: '100%', ...weekStart }}>
-                        <div style={{ height: `${pct}%`, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', transformOrigin: 'bottom', animation: `wbGrow 0.8s ease ${0.2 + i * 0.03}s both` }}>
+                        <div className="wb-grow" style={{ height: `${pct}%`, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', transformOrigin: 'bottom', animation: `wbGrow 0.8s ease ${0.2 + i * 0.03}s both` }}>
                           {avail > 0 && <div style={{ height: `${(avail / total) * 100}%`, background: 'var(--sl-ok)', borderRadius: '2px 2px 0 0', minHeight: 1 }} />}
                           {emb > 0 && <div style={{ height: `${(emb / total) * 100}%`, background: 'var(--sl-tight)', minHeight: 1 }} />}
                           {bkd > 0 && <div style={{ height: `${(bkd / total) * 100}%`, background: BOOKED_FILL, borderRadius: '0 0 2px 2px', minHeight: 1 }} />}
@@ -684,12 +752,33 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
               </div>
             </section>
 
-            <section className="sl-panel wb-col wb-in" style={{ flex: '1 1 0', padding: `${u(22, 12)} ${u(24, 14)}`, gap: u(10, 6), animationDelay: '0.1s' }}>
+            <section aria-label="14-day demand forecast" className="sl-panel wb-col wb-in wb-forecast" style={{ flex: '1 1 0', padding: `${u(22, 12)} ${u(24, 14)}`, gap: u(10, 6), animationDelay: '0.1s' }}>
               <span className="sl-sb" style={{ flex: 'none' }}>
                 <span className="sl-h" style={{ fontSize: u(26, 16), fontWeight: 500, color: 'var(--g-text-max)' }}>14-day demand forecast</span>
                 <span className="sl-d" style={{ fontSize: u(20, 13) }}>{predicted ? `${predicted} requests predicted today` : 'Requests a day, two weeks either side of today'}</span>
               </span>
-              <div style={{ flex: 1, position: 'relative', minHeight: 80, overflow: 'hidden' }}><canvas ref={chartRef} /></div>
+              <div style={{ flex: 1, position: 'relative', minHeight: 80, overflow: 'hidden' }}>
+                {/* The canvas stays mounted under any message so a retry has something to draw on. */}
+                <div style={{ position: 'absolute', inset: 0, visibility: chartError || !demandData?.chartDays ? 'hidden' : 'visible' }}>
+                  <canvas ref={chartRef} role="img" aria-label="Line chart of requests a day, two weeks either side of today" />
+                </div>
+                {(chartError || !demandData?.chartDays) && (
+                  <div role={chartError || demandData?.error ? 'alert' : 'status'} style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: u(8, 6), textAlign: 'center', padding: `0 ${u(24, 12)}` }}>
+                    {demandData?.error ? (
+                      <>
+                        <b style={{ fontSize: u(22, 15), fontWeight: 600, color: 'var(--g-text-max)' }}>The forecast could not be worked out.</b>
+                        <span className="sl-d" style={{ fontSize: u(17, 13), maxWidth: '70ch' }}>{demandData.error}</span>
+                      </>
+                    ) : chartError ? (
+                      <>
+                        <b style={{ fontSize: u(22, 15), fontWeight: 600, color: 'var(--g-text-max)' }}>The forecast chart could not be drawn.</b>
+                        <span className="sl-d" style={{ fontSize: u(17, 13), maxWidth: '70ch' }}>{chartError} The figures on the board are not affected.</span>
+                        <button type="button" className="sl-btn sl-btn-sm" onClick={() => { setChartError(null); setChartTry((n) => n + 1); }}>Try again</button>
+                      </>
+                    ) : <span className="sl-d" style={{ fontSize: u(18, 13) }}>Working out the forecast…</span>}
+                  </div>
+                )}
+              </div>
             </section>
           </div>
         )}

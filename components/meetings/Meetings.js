@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useId } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { isLeadership } from '@/lib/permissions';
 import { useToast, Skeleton } from '@/components/ui';
@@ -9,7 +9,7 @@ import MeetingDetail from './MeetingDetail';
 import MeetingSchedules from './MeetingSchedules';
 import MeetingUpload from './MeetingUpload';
 import ActionRegister from './ActionRegister';
-import { MEETING_TYPES, typeLabel, field, Label, ErrorNote, Empty } from './kit';
+import { MEETING_TYPES, typeLabel, field, Label, ErrorNote, Empty, MeetingStyles } from './kit';
 import {
   localIso, fmt, fmtShort, clock, plural, splitMeetings, meetingChip, meetingLine,
   dueChip, openActionsByUrgency, buildHeadline, buildStats,
@@ -50,7 +50,7 @@ export default function Meetings({ data }) {
       if (mRes.error) throw mRes.error;
       const rows = mRes.data || [];
       setMeetings(rows);
-      if (aRes.error) { setActions([]); setError(aRes.error.message || 'Could not load the action register'); }
+      if (aRes.error) { setActions([]); setError(`the action register failed (${aRes.error.message || 'the request failed'})`); }
       else setActions(aRes.data || []);
 
       // Agenda sizes, for the meetings still to be held: that is what tells
@@ -58,13 +58,13 @@ export default function Meetings({ data }) {
       const live = rows.filter((m) => m.status === 'scheduled' || m.status === 'in_progress').map((m) => m.id);
       if (live.length) {
         const iRes = await supabase.from('agenda_items').select('meeting_id, item_status').in('meeting_id', live);
-        if (iRes.error) throw new Error(`Could not load agendas: ${iRes.error.message}`);
+        if (iRes.error) throw new Error(`the agendas failed (${iRes.error.message || 'the request failed'})`);
         const counts = {};
         (iRes.data || []).forEach((it) => { if (it.item_status !== 'proposed') counts[it.meeting_id] = (counts[it.meeting_id] || 0) + 1; });
         setItemCounts(counts);
       } else setItemCounts({});
     } catch (e) {
-      setError(e?.message || 'Could not load meetings');
+      setError(e?.message || 'the request failed');
       setMeetings((m) => m || []);
       setActions((a) => a || []);
     }
@@ -90,7 +90,7 @@ export default function Meetings({ data }) {
       <div>
         <PageTop headline="Meetings." sub="Leadership only" />
         <Panel>
-          <Empty title="Leadership only">Meetings are available to partners and practice managers only.</Empty>
+          <Empty title="Leadership only">Meetings, agendas and the action register are open to the practice owner, partners and practice managers. Ask one of them if you need something from a meeting.</Empty>
         </Panel>
       </div>
     );
@@ -115,17 +115,18 @@ export default function Meetings({ data }) {
   const next = stats.next;
 
   return (
-    <div>
+    <div className="mt-scope">
+      <MeetingStyles />
       <PageTop
         headline={error && !meetings?.length ? 'Meetings.' : buildHeadline(meetings, actions, today)}
         sub="Leadership only"
         actions={<>
           <Seg options={VIEWS} value={tab} onChange={changeTab} label="Meetings views" />
-          <button type="button" className="sl-btn sl-btn-primary" onClick={startNew}>New meeting</button>
+          <button type="button" className={`sl-btn ${creating && tab === 'meetings' ? '' : 'sl-btn-primary'}`} onClick={startNew}>New meeting</button>
         </>}
       />
 
-      {error && tab === 'meetings' && <ErrorNote style={{ marginBottom: 14 }}>{error}</ErrorNote>}
+      {error && tab === 'meetings' && <ErrorNote style={{ marginBottom: 14 }}>Meetings could not be loaded: {error}</ErrorNote>}
 
       {tab === 'actions' && <ActionRegister data={data} />}
       {tab === 'schedules' && <MeetingSchedules data={data} onChanged={() => { load(); setTab('meetings'); }} />}
@@ -181,8 +182,8 @@ export default function Meetings({ data }) {
                   </div>
                 )}
                 {meetings && meetings.length === 0 && (
-                  <Empty title="No meetings yet">
-                    {error ? 'Nothing could be loaded. The reason is shown above.' : 'Create your first meeting to start building an agenda.'}
+                  <Empty title={error ? "Nothing to show" : "No meetings yet"}>
+                    {error ? 'Nothing could be loaded. The reason is shown above.' : 'Create your first meeting to start building an agenda, or set up a schedule to generate the dates for a recurring one.'}
                     {!error && !creating && (
                       <div style={{ marginTop: 14 }}>
                         <button type="button" className="sl-btn" onClick={startNew}>New meeting</button>
@@ -198,13 +199,13 @@ export default function Meetings({ data }) {
                       key={m.id}
                       type="button"
                       onClick={() => setOpenId(m.id)}
-                      className="sl-sb w-full text-left"
+                      className="sl-sb w-full text-left mt-rowbtn"
                       style={{ minHeight: 44, padding: '8px 0', background: 'none', border: 0, borderTop: i ? '1px solid var(--sl-line)' : 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}
                     >
                       <span className="sl-r min-w-0" style={{ gap: 14 }}>
                         <DateBlock day={fmt(m.meeting_date, { day: 'numeric' })} month={fmt(m.meeting_date, { month: 'short' })} />
                         <span className="min-w-0" style={{ lineHeight: 1.35 }}>
-                          <b className="block truncate" style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{m.title}</b>
+                          <b className="block" style={{ fontWeight: 600, color: 'var(--g-text-max)', overflowWrap: 'anywhere' }}>{m.title}</b>
                           <span className="sl-d block" style={{ fontSize: 13 }}>{line}</span>
                         </span>
                       </span>
@@ -241,7 +242,7 @@ export default function Meetings({ data }) {
                     <Tag
                       key={a.id}
                       {...(mtg ? { type: 'button', onClick: () => setOpenId(mtg.id), title: `Open ${mtg.title}` } : {})}
-                      className="sl-sb w-full text-left"
+                      className={`sl-sb w-full text-left ${mtg ? 'mt-rowbtn' : ''}`}
                       style={{ minHeight: 44, padding: '8px 0', background: 'none', border: 0, borderTop: i ? '1px solid var(--sl-line)' : 0, cursor: mtg ? 'pointer' : undefined, color: 'inherit', font: 'inherit' }}
                     >
                       <span className="min-w-0" style={{ lineHeight: 1.35, flex: 1 }}>
@@ -271,15 +272,20 @@ export default function Meetings({ data }) {
 function NewMeetingForm({ practiceId, userId, onCancel, onCreated }) {
   const supabase = createClient();
   const today = localIso();
+  const id = useId();
   const [title, setTitle] = useState('');
   const [type, setType] = useState('partners');
   const [date, setDate] = useState(today);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [bad, setBad] = useState(null); // which field the message is about
 
-  const submit = async () => {
-    if (!title.trim()) { setErr('Give the meeting a title'); return; }
-    setBusy(true); setErr('');
+  const submit = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    if (!title.trim()) { setBad('title'); setErr('Give the meeting a title.'); return; }
+    if (!date) { setBad('date'); setErr('Choose the date of the meeting.'); return; }
+    setBusy(true); setErr(''); setBad(null);
     try {
       const { data: row, error } = await supabase
         .from('meetings')
@@ -294,39 +300,39 @@ function NewMeetingForm({ practiceId, userId, onCancel, onCreated }) {
         .single();
       if (error) throw error;
       onCreated(row.id);
-    } catch (e) {
-      setErr(e?.message || 'Could not create the meeting');
+    } catch (e2) {
+      setErr(`The meeting could not be created: ${e2?.message || 'the request failed'}`);
       setBusy(false);
     }
   };
 
   return (
     <Panel title="New meeting">
-      <div style={{ padding: '14px 20px 18px' }}>
+      <form onSubmit={submit} noValidate style={{ padding: '14px 20px 18px' }}>
         <ErrorNote style={{ marginBottom: 12 }}>{err}</ErrorNote>
         <div className="flex gap-3 flex-wrap">
           <div style={{ flex: '2 1 260px' }}>
-            <Label>Title</Label>
-            <input style={field} value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} placeholder="e.g. Monthly partners meeting" autoFocus />
+            <Label htmlFor={`${id}-title`}>Title</Label>
+            <input id={`${id}-title`} style={field} value={title} onChange={(e) => { setTitle(e.target.value); if (bad === 'title') { setBad(null); setErr(''); } }} aria-invalid={bad === 'title'} placeholder="For example: Monthly partners meeting" autoFocus />
           </div>
           <div style={{ flex: '1 1 180px' }}>
-            <Label>Type</Label>
-            <select style={{ ...field, cursor: 'pointer' }} value={type} onChange={(e) => setType(e.target.value)}>
+            <Label htmlFor={`${id}-type`}>Type</Label>
+            <select id={`${id}-type`} style={{ ...field, cursor: 'pointer' }} value={type} onChange={(e) => setType(e.target.value)}>
               {MEETING_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
             </select>
           </div>
           <div style={{ flex: '1 1 180px' }}>
-            <Label>Date</Label>
-            <input style={field} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <Label htmlFor={`${id}-date`}>Date</Label>
+            <input id={`${id}-date`} style={field} type="date" value={date} onChange={(e) => { setDate(e.target.value); if (bad === 'date') { setBad(null); setErr(''); } }} aria-invalid={bad === 'date'} />
           </div>
         </div>
         <div className="flex gap-2.5 mt-4 justify-end flex-wrap">
           <button type="button" className="sl-btn" onClick={onCancel} disabled={busy}>Cancel</button>
-          <button type="button" className="sl-btn sl-btn-primary" onClick={submit} disabled={busy} style={{ cursor: busy ? 'wait' : undefined }}>
+          <button type="submit" className="sl-btn sl-btn-primary" disabled={busy} style={{ cursor: busy ? 'wait' : undefined }}>
             {busy ? 'Creating…' : 'Create meeting'}
           </button>
         </div>
-      </div>
+      </form>
     </Panel>
   );
 }

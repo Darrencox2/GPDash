@@ -134,6 +134,7 @@ export default async function PracticeAdminPage({ params, searchParams }) {
         lastSyncTime={lastSyncTime}
         historySummary={historySummary || []}
         sectionStatuses={sectionStatuses}
+        spendRates={settingsRow?.extras?.spendRates || null}
       />
     </DashboardShell>
   );

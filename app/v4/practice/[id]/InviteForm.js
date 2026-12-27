@@ -1,8 +1,17 @@
 'use client';
+
+// InviteForm — invite one person by email, with the role they will have.
+// The database function creates the invite and the invitation email goes
+// out from GPDash by itself; nothing is sent from here.
+
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
-import { formStyles as f } from '../../_lib/auth-ui';
+import { markSaved } from './settingsStore';
+import { FIELD, Note, Row } from './parts';
+import { ROLE_HELP, assignableRoles, roleLabel } from './roles';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function InviteForm({ practiceId, canMakeOwner, canAssignLeadership }) {
   const router = useRouter();
@@ -11,122 +20,91 @@ export default function InviteForm({ practiceId, canMakeOwner, canAssignLeadersh
   const [role, setRole] = useState('user');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [emailError, setEmailError] = useState('');
   const [success, setSuccess] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSuccess('');
+    const address = email.trim();
+    if (!address) { setEmailError('Enter an email address.'); return; }
+    if (!EMAIL_RE.test(address)) { setEmailError('That does not look like an email address.'); return; }
+    setEmailError('');
     if (!supabase) {
-      setError('Supabase not configured.');
+      setError('Not connected to the database.');
       return;
     }
     setLoading(true);
 
     const { error: err } = await supabase.rpc('invite_user_to_practice', {
       target_practice_id: practiceId,
-      invitee_email: email.trim(),
+      invitee_email: address,
       invitee_role: role,
     });
 
     setLoading(false);
 
     if (err) {
-      setError(err.message);
+      setError(`${address} was not invited. ${err.message}`);
       return;
     }
 
-    setSuccess(`Invite created for ${email} - an email invitation is on its way to them. You can also copy the invite link from the pending invites card below.`);
+    markSaved();
+    setSuccess(`${address} has been invited as ${roleLabel(role).toLowerCase()} and an email is on its way to them. The invite is listed under Pending invites, where its link can also be copied.`);
     setEmail('');
     setRole('user');
     router.refresh();
   };
 
-  // Role options. 'user' = read-mostly (can view + edit own rota notes).
-  // 'admin' = practice operations. 'owner' = full control + ownership transfer.
-  // 'clinician' and 'receptionist' from the legacy enum are not offered for
-  // new invites — treat them as deprecated; the permissions code handles them
-  // as user-level if they exist on legacy rows.
-  const roleOptions = [
-    'user',
-    'admin',
-    ...(canAssignLeadership ? ['practice_manager', 'partner'] : []),
-    ...(canMakeOwner ? ['owner'] : []),
-  ];
-
-  const roleLabels = {
-    user: 'User',
-    admin: 'Admin',
-    practice_manager: 'Practice manager',
-    partner: 'Partner',
-    owner: 'Owner',
-  };
-
-  const roleDescription = {
-    user: 'Can view dashboard data and edit their own rota notes',
-    admin: 'Practice operations: edit clinicians, working patterns, settings, invite staff. No access to confidential leadership areas',
-    practice_manager: 'Leadership tier: full management plus confidential areas like Meetings',
-    partner: 'Leadership tier: full management plus confidential areas like Meetings',
-    owner: 'Full control including renaming the practice and transferring ownership',
-  };
+  // The older `clinician` and `receptionist` roles are not offered for new
+  // invites; rows that still carry them are treated as User.
+  const roleOptions = assignableRoles({ canAssignLeadership, canMakeOwner });
 
   return (
-    <form onSubmit={handleSubmit}>
-      {error && <div style={f.errorBox}>{error}</div>}
-      {success && <div style={f.successBox}>{success}</div>}
+    <form onSubmit={handleSubmit} noValidate>
+      {error && <Note tone="short" style={{ marginTop: 12 }}>{error}</Note>}
+      {success && <Note tone="ok" style={{ marginTop: 12 }}>{success}</Note>}
 
-      <div style={f.field}>
-        <label style={f.label}>Email</label>
+      <Row label="Email" htmlFor="invite-email" top error={emailError || null}
+        help="They create an account with this address and accept the invite.">
         <input
+          id="invite-email"
           type="email"
-          required
+          inputMode="email"
+          autoComplete="off"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          style={f.input}
-          placeholder="teammate@practice.nhs.uk"
+          onChange={(e) => { setEmail(e.target.value); setEmailError(''); }}
+          aria-invalid={!!emailError}
+          style={{ ...FIELD, maxWidth: 420 }}
+          placeholder="name@practice.nhs.uk"
         />
-      </div>
+      </Row>
 
-      <div style={f.field}>
-        <label style={f.label}>Role</label>
-        <div className="flex flex-col gap-1.5">
-          {roleOptions.map((r) => (
-            <label
-              key={r}
-              className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg cursor-pointer border"
-              style={{
-                background: role === r ? 'rgba(16,185,129,0.08)' : 'rgba(255,255,255,0.03)',
-                borderColor: role === r ? 'rgba(16,185,129,0.45)' : 'rgba(255,255,255,0.08)',
-              }}
-            >
-              <input
-                type="radio"
-                name="invite-role"
-                value={r}
-                checked={role === r}
-                onChange={() => setRole(r)}
-                style={{ marginTop: 3, accentColor: '#10b981' }}
-              />
-              <span>
-                <span className="block text-body-sm font-semibold" style={{ color: 'var(--g-text-hi)' }}>{roleLabels[r] || r}</span>
-                <span className="block text-caption mt-0.5" style={{ color: 'var(--g-text-mid)' }}>{roleDescription[r] || ''}</span>
-              </span>
-            </label>
-          ))}
+      <Row label={<span id="invite-role-label">Role</span>} top>
+        <div role="radiogroup" aria-labelledby="invite-role-label" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {roleOptions.map((r) => {
+            const on = role === r;
+            return (
+              <label key={r} className="sl-in sl-r"
+                style={{ alignItems: 'flex-start', padding: '10px 12px', cursor: 'pointer', borderColor: on ? 'var(--accent-2)' : undefined, boxShadow: on ? 'inset 0 0 0 1px var(--accent-2)' : 'none' }}>
+                <input type="radio" name="invite-role" value={r} checked={on} onChange={() => setRole(r)}
+                  style={{ marginTop: 3, flex: 'none', width: 16, height: 16, accentColor: 'var(--accent-2)' }} />
+                <span style={{ lineHeight: 1.4, minWidth: 0 }}>
+                  <span style={{ display: 'block', fontWeight: 500, color: 'var(--g-text-hi)' }}>{roleLabel(r)}</span>
+                  <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>{ROLE_HELP[r] || ''}</span>
+                </span>
+              </label>
+            );
+          })}
         </div>
+      </Row>
+
+      <div className="flex justify-end" style={{ paddingTop: 14 }}>
+        <button type="submit" className="sl-btn sl-btn-primary" disabled={loading}>
+          {loading ? 'Sending invite…' : 'Send invite'}
+        </button>
       </div>
-
-      <button
-        type="submit"
-        disabled={loading}
-        style={{ ...f.button, ...(loading ? f.buttonDisabled : {}) }}
-      >
-        {loading ? 'Creating invite...' : 'Create invite'}
-      </button>
-
-      <p className="text-caption text-mid mt-3 text-center">
-        Invitee creates an account with this email — they'll see a pending invite to accept.
-      </p>
     </form>
   );
 }
