@@ -704,11 +704,25 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
     absent: { ...miniBase, background: 'var(--sl-short)', color: 'var(--sl-tile-ink)' },
     dayOff: { ...miniBase, background: 'var(--sl-tight-soft)', color: 'var(--sl-tight-fg)', boxShadow: 'inset 0 0 0 1.5px var(--sl-tight)' },
   };
-  const cardTint = {
-    present: { background: 'color-mix(in srgb, var(--sl-ok) 9%, transparent)', borderColor: 'color-mix(in srgb, var(--sl-ok) 40%, transparent)' },
-    absent: { background: 'color-mix(in srgb, var(--sl-short) 10%, transparent)', borderColor: 'color-mix(in srgb, var(--sl-short) 45%, transparent)' },
-    dayoff: { background: 'color-mix(in srgb, var(--sl-tight) 8%, transparent)', borderColor: 'color-mix(in srgb, var(--sl-tight) 40%, transparent)' },
-  };
+  // Attendance in four bands: in, day off, away, and last the people who
+  // are leaving or long term absent, who are away every day and so only
+  // crowd the list anywhere else.
+  const attBands = (() => {
+    const g = { in: [], off: [], away: [], long: [] };
+    cliniciansList.forEach((c) => {
+      const st = getClinicianStatus(c.id, selectedDay);
+      if (st === 'present') g.in.push(c);
+      else if (windDownFor(c, dateKey) || c.longTermAbsent) g.long.push(c);
+      else if (st === 'absent') g.away.push(c);
+      else g.off.push(c);
+    });
+    return [
+      { key: 'in', label: 'In', colour: 'var(--sl-ok)', people: g.in },
+      { key: 'off', label: 'Day off', colour: 'var(--g-text-mid)', people: g.off },
+      { key: 'away', label: 'Away', colour: 'var(--sl-short)', people: g.away },
+      { key: 'long', label: 'Leaving or long term absent', colour: 'var(--g-text-mid)', people: g.long },
+    ];
+  })();
   // One covered person in the table: their initials, the reason on hover,
   // and (for editors) a press to hand them to someone else.
   const coveredChip = (c, kind) => {
@@ -911,71 +925,78 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
                 right={<span>{[`${presentClinicians.length} in`, notInBreakdown(absentClinicians.length, dayOffClinicians.length)].filter(Boolean).join(' \u00b7 ')}</span>}
               >
                 <div style={{ padding: '12px 16px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 8 }}>
-                    {cliniciansList.map((c) => {
-                      const status = getClinicianStatus(c.id, selectedDay);
-                      const chip = chipFor(c, status);
-                      const hasPlanned = hasPlannedAbsence(c.id, dateKey);
-                      const isOverridden = overriddenIds.has(c.id);
-                      const hasCsvFlag = csvMismatches.presentNoCSV.has(c.id) || csvMismatches.absentHasCSV.has(c.id);
-                      const wd = windDownFor(c, dateKey);
-                      const cov = findCoveringAbsence(data, c.id, dateKey);
-                      const halfDay = (cov?.session === 'am' || cov?.session === 'pm') ? cov.session : null;
-                      const pattern = dayPatternLabels[c.id] && dayPatternLabels[c.id] !== 'Not in' ? dayPatternLabels[c.id] : null;
-                      const until = cov?.endDate && cov.endDate !== dateKey ? `to ${shortDate(cov.endDate)}` : null;
-                      // The chip already names the reason for anyone who is not in,
-                      // so the line under the name only adds what the chip cannot.
-                      const reasonShown = status !== 'present' && !isOverridden;
-                      const notes = [
-                        c.role || null,
-                        pattern,
-                        halfDay ? (halfDay === 'pm' ? 'PM off, in AM' : 'AM off, in PM') : null,
-                        hasPlanned && !wd && !halfDay ? (reasonShown ? (until ? `Leave ${until}` : null) : [tidyReason(getPlannedAbsenceReason(c.id, dateKey)), until].filter(Boolean).join(' ')) : null,
-                        halfDay && cov?.reason ? tidyReason(cov.reason) : null,
-                      ].filter(Boolean);
-                      const editable = canEdit && !past;
-                      const stateLine = `${c.name}: ${chip.state}${chip.label !== chip.state ? `, ${chip.label}` : ''}`;
-                      return (
-                        <div key={c.id} className="sl-in sl-r" onMouseEnter={showWhy(c)} onMouseLeave={hideWhy(c)}
-                          onClick={editable ? () => togglePresence(c.id, selectedDay) : undefined}
-                          style={{ minHeight: 62, padding: '8px 12px', alignItems: 'flex-start', flexWrap: 'wrap', rowGap: 6, cursor: editable ? 'pointer' : 'help', ...cardTint[status === 'present' ? 'present' : status === 'absent' ? 'absent' : 'dayoff'] }}>
-                          <Sq size={32} colour={colourOf(c)}>{c.initials || '??'}</Sq>
-                          <span className="min-w-0" style={{ flex: '1 1 110px', lineHeight: 1.3 }}>
-                            <span className="sl-r" style={{ gap: 6 }}>
-                              <span title={c.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: wd ? 'var(--g-text-mid)' : undefined }}>{c.name}</span>
-                              {isOverridden && dot('tight', '!', 'Changed by hand')}
-                              {hasCsvFlag && dot('over', '?', 'Does not match EMIS')}
+                  {attBands.map((band) => band.people.length > 0 && (
+                    <div key={band.key} className="flex flex-col" style={{ gap: 8 }}>
+                      <h3 className="sl-r" style={{ gap: 8, margin: 0, paddingTop: 4, fontWeight: 'inherit' }}>
+                        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', flex: 'none', background: band.colour }} />
+                        <span className="sl-k">{band.label}</span>
+                        <span className="sl-d" style={{ fontSize: 12 }}>{band.people.length}</span>
+                        <span aria-hidden="true" style={{ flex: 1, height: 1, background: 'var(--sl-line)' }} />
+                      </h3>
+                      <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${band.key === 'long' ? 300 : 240}px, 1fr))`, gap: 8 }}>
+                        {band.people.map((c) => {
+                          const slim = band.key === 'long';
+                          const status = getClinicianStatus(c.id, selectedDay);
+                          const chip = chipFor(c, status);
+                          const isOverridden = overriddenIds.has(c.id);
+                          const hasCsvFlag = csvMismatches.presentNoCSV.has(c.id) || csvMismatches.absentHasCSV.has(c.id);
+                          const wd = windDownFor(c, dateKey);
+                          const cov = findCoveringAbsence(data, c.id, dateKey);
+                          const halfDay = (cov?.session === 'am' || cov?.session === 'pm') ? cov.session : null;
+                          const pattern = dayPatternLabels[c.id] && dayPatternLabels[c.id] !== 'Not in' ? dayPatternLabels[c.id] : null;
+                          const until = cov?.endDate && cov.endDate !== dateKey && !wd ? `to ${shortDate(cov.endDate)}` : null;
+                          // One line under the name. In: role and sessions. Not in:
+                          // the reason, so the chip can stay one short word and
+                          // every card is the same height.
+                          const reason = chip.label !== chip.state ? chip.label : null;
+                          const notes = (status === 'present'
+                            ? [c.role || null, pattern, halfDay ? (halfDay === 'pm' ? 'PM off, in AM' : 'AM off, in PM') : null, halfDay && cov?.reason ? tidyReason(cov.reason) : null]
+                            : [reason ? [reason, until].filter(Boolean).join(' ') : (c.role || null)]
+                          ).filter(Boolean);
+                          const editable = canEdit && !past;
+                          const stateLine = `${c.name}: ${chip.state}${reason ? `, ${reason}` : ''}`;
+                          const one = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+                          const wdControl = wd && (canEdit ? (
+                            <span className="relative" style={{ flex: 'none' }} onKeyDown={(e) => { if (e.key === 'Escape' && wdMenuOpen === c.id) { e.stopPropagation(); setWdMenuOpen(null); } }}>
+                              <button type="button" className="sl-link" style={{ fontSize: 12, whiteSpace: 'nowrap' }} aria-haspopup="menu" aria-expanded={wdMenuOpen === c.id}
+                                title="Change the end date or undo this status"
+                                onClick={(e) => { e.stopPropagation(); setHovered(null); setWdMenuOpen((m) => (m === c.id ? null : c.id)); }}>{windDownLabel(wd)}</button>
+                              {wdMenuOpen === c.id && (
+                                <span role="menu" className="absolute right-0 top-full z-20 flex flex-col sl-in" style={{ marginTop: 4, minWidth: 180, overflow: 'hidden', background: 'var(--g-panel)', boxShadow: 'var(--sl-shadow)' }} onClick={(e) => e.stopPropagation()}>
+                                  <button type="button" role="menuitem" onClick={() => adjustWindDown(c.id)} className="text-left" style={{ minHeight: 40, padding: '0 12px', fontSize: 14, background: 'none', border: 0, borderBottom: '1px solid var(--sl-line)', color: 'var(--g-text-hi)', cursor: 'pointer' }}>Change end date</button>
+                                  <button type="button" role="menuitem" onClick={() => undoWindDown(c.id)} className="text-left" style={{ minHeight: 40, padding: '0 12px', fontSize: 14, background: 'none', border: 0, color: 'var(--sl-short-fg)', cursor: 'pointer' }}>Undo status</button>
+                                </span>
+                              )}
                             </span>
-                            {(notes.length > 0 || wd) && (
-                              <span className="sl-r sl-d" style={{ gap: 6, fontSize: 12, flexWrap: 'wrap' }}>
-                                {notes.length > 0 && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={notes.join(' \u00b7 ')}>{notes.join(' \u00b7 ')}</span>}
-                                {wd && (canEdit ? (
-                                  <span className="relative" onKeyDown={(e) => { if (e.key === 'Escape' && wdMenuOpen === c.id) { e.stopPropagation(); setWdMenuOpen(null); } }}>
-                                    <button type="button" className="sl-link" style={{ fontSize: 12, whiteSpace: 'nowrap' }} aria-haspopup="menu" aria-expanded={wdMenuOpen === c.id}
-                                      title="Change the end date or undo this status"
-                                      onClick={(e) => { e.stopPropagation(); setHovered(null); setWdMenuOpen((m) => (m === c.id ? null : c.id)); }}>{windDownLabel(wd)}</button>
-                                    {wdMenuOpen === c.id && (
-                                      <span role="menu" className="absolute left-0 top-full z-20 flex flex-col sl-in" style={{ marginTop: 4, minWidth: 180, overflow: 'hidden', background: 'var(--g-panel)', boxShadow: 'var(--sl-shadow)' }} onClick={(e) => e.stopPropagation()}>
-                                        <button type="button" role="menuitem" onClick={() => adjustWindDown(c.id)} className="text-left" style={{ minHeight: 40, padding: '0 12px', fontSize: 14, background: 'none', border: 0, borderBottom: '1px solid var(--sl-line)', color: 'var(--g-text-hi)', cursor: 'pointer' }}>Change end date</button>
-                                        <button type="button" role="menuitem" onClick={() => undoWindDown(c.id)} className="text-left" style={{ minHeight: 40, padding: '0 12px', fontSize: 14, background: 'none', border: 0, color: 'var(--sl-short-fg)', cursor: 'pointer' }}>Undo status</button>
-                                      </span>
-                                    )}
-                                  </span>
-                                ) : <span>{windDownLabel(wd)}</span>)}
+                          ) : <span className="sl-d" style={{ fontSize: 12, flex: 'none' }}>{windDownLabel(wd)}</span>);
+                          return (
+                            <div key={c.id} className="sl-in sl-r" onMouseEnter={showWhy(c)} onMouseLeave={hideWhy(c)}
+                              onClick={editable ? () => togglePresence(c.id, selectedDay) : undefined}
+                              style={{ height: slim ? 46 : 56, padding: '0 12px', gap: 10, cursor: editable ? 'pointer' : 'help', overflow: wdMenuOpen === c.id ? 'visible' : undefined }}>
+                              <span style={{ flex: 'none', display: 'inline-flex', opacity: slim ? 0.6 : 1 }}><Sq size={slim ? 26 : 32} colour={colourOf(c)}>{c.initials || '??'}</Sq></span>
+                              <span style={slim ? { flex: '0 1 auto', minWidth: 96, lineHeight: 1.3 } : { flex: 1, minWidth: 0, lineHeight: 1.3 }}>
+                                <span className="sl-r" style={{ gap: 6 }}>
+                                  <span title={c.name} style={{ ...one, color: slim ? 'var(--g-text-mid)' : 'var(--g-text-hi)' }}>{c.name}</span>
+                                  {isOverridden && dot('tight', '!', 'Changed by hand')}
+                                  {hasCsvFlag && dot('over', '?', 'Does not match EMIS')}
+                                </span>
+                                {!slim && notes.length > 0 && <span className="sl-d" style={{ display: 'block', fontSize: 12, ...one }} title={notes.join(' \u00b7 ')}>{notes.join(' \u00b7 ')}</span>}
                               </span>
-                            )}
-                          </span>
-                          {editable ? (
-                            <button type="button" title="Change: in, day off, away" aria-label={`${stateLine}. Change`} onFocus={showWhy(c)} onBlur={hideWhy(c)}
-                              onClick={(e) => { e.stopPropagation(); togglePresence(c.id, selectedDay); }}
-                              className={`sl-chip sl-chip-${chip.tone}`} style={{ border: 0, cursor: 'pointer', fontSize: 12, fontWeight: 600, minHeight: 28, flex: 'none', marginLeft: 'auto' }}>{chip.label}</button>
-                          ) : (
-                            <span tabIndex={0} aria-label={stateLine} onFocus={showWhy(c)} onBlur={hideWhy(c)} className={`sl-chip sl-chip-${chip.tone}`} style={{ fontSize: 12, fontWeight: 600, flex: 'none', marginLeft: 'auto' }}>{chip.label}</span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+                              {slim && <span className="sl-d" title={reason || chip.state} style={{ fontSize: 12, ...one, flex: '1 1 0', minWidth: 0, textAlign: 'right' }}>{reason || chip.state}</span>}
+                              {slim && wdControl}
+                              {editable ? (
+                                <button type="button" title="Change: in, day off, away" aria-label={`${stateLine}. Change`} onFocus={showWhy(c)} onBlur={hideWhy(c)}
+                                  onClick={(e) => { e.stopPropagation(); togglePresence(c.id, selectedDay); }}
+                                  className={`sl-chip sl-chip-${chip.tone}`} style={{ border: 0, cursor: 'pointer', fontSize: 12, fontWeight: 600, minHeight: 28, flex: 'none', opacity: slim ? 0.75 : 1 }}>{chip.state}</button>
+                              ) : (
+                                <span tabIndex={0} aria-label={stateLine} onFocus={showWhy(c)} onBlur={hideWhy(c)} className={`sl-chip sl-chip-${chip.tone}`} style={{ fontSize: 12, fontWeight: 600, flex: 'none', opacity: slim ? 0.75 : 1 }}>{chip.state}</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
                 {(overriddenIds.size > 0 || hasCsvMismatches) && (
                   <span className="sl-r sl-d" style={{ gap: 14, fontSize: 12, flexWrap: 'wrap', paddingTop: 6 }}>
                     {overriddenIds.size > 0 && <span className="sl-r" style={{ gap: 6 }}>{dot('tight', '!', 'Changed by hand')}Changed by hand</span>}
