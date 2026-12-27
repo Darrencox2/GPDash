@@ -4,6 +4,9 @@ module.exports = {
     './app/**/*.{js,ts,jsx,tsx,mdx}',
     './components/**/*.{js,ts,jsx,tsx,mdx}',
   ],
+  // The Slate kit builds some class names from a value (sl-chip-${tone},
+  // sl-${state}), which the purge cannot see. Keep the whole kit.
+  safelist: [{ pattern: /^sl-/ }],
   theme: {
     extend: {
       fontFamily: {

@@ -134,10 +134,10 @@ export function CardTitle({ children, sub }) {
 // The one page-level header: Outfit title, muted subtitle, actions right.
 export function PageHeader({ title, subtitle, actions, children, className = '' }) {
   return (
-    <div className={`flex items-start justify-between gap-x-4 gap-y-2 flex-wrap mb-5 ${className}`}>
+    <div className={`flex items-center justify-between gap-x-4 gap-y-2 flex-wrap mb-4 ${className}`}>
       <div className="min-w-0">
-        <h1 style={{ fontFamily: HEAD, fontSize: 23, fontWeight: 600, color: 'var(--g-text-hi)', margin: 0, lineHeight: 1.2 }}>{title}</h1>
-        {subtitle && <p style={{ fontSize: 14, color: 'var(--g-text-mid)', margin: '5px 0 0', lineHeight: 1.5, maxWidth: 720 }}>{subtitle}</p>}
+        <h1 style={{ fontFamily: HEAD, fontSize: 26, fontWeight: 500, letterSpacing: '-0.01em', color: 'var(--g-text-max)', margin: 0, lineHeight: 1.15 }}>{title}</h1>
+        {subtitle && <p style={{ fontSize: 14, color: 'var(--g-text-mid)', margin: '3px 0 0', lineHeight: 1.4, maxWidth: 720 }}>{subtitle}</p>}
       </div>
       {(actions || children) && <div className="flex items-center gap-2 flex-wrap">{actions}{children}</div>}
     </div>

@@ -7,6 +7,7 @@ import { predictDemand } from '@/lib/demandPredictor';
 import { canEditPracticeData } from '@/lib/permissions';
 import { onKeyActivate } from '@/lib/a11y';
 import { ClosedDayInline } from '@/components/ui/ClosedDay';
+import { PageTop } from '@/components/ui/slate';
 
 export default function RoomDashboard({ data, saveData, huddleData, toast, setActiveSection }) {
   const canEdit = canEditPracticeData(data);
@@ -278,26 +279,22 @@ export default function RoomDashboard({ data, saveData, huddleData, toast, setAc
   const hasAnyOverrides = sites.some(s => ra.dailyOverrides?.[s.id]?.[`${dateStr}-${session}`]);
 
   if (sites.length === 0) return (
-    <div className="card p-12 text-center"><div className="text-2xl mb-2">🏥</div><h3 className="text-sm font-semibold text-slate-400 mb-1">Room allocation not configured</h3><p className="text-xs text-slate-400">{setActiveSection ? 'Sites and rooms have not been set up yet.' : 'Set up sites and rooms in Settings → Room Allocation'}</p>{setActiveSection && canEditPracticeData(data) && <button type="button" onClick={() => setActiveSection('room-settings')} className="mt-3 px-3 py-1.5 rounded-lg text-xs font-medium" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>Set up rooms</button>}</div>
+    <div><PageTop headline="Capacity planning" sub="Rooms" />
+    <div className="sl-panel p-12 text-center"><div className="text-2xl mb-2">🏥</div><h3 className="text-sm font-semibold text-slate-400 mb-1">Room allocation not configured</h3><p className="text-xs text-slate-400">{setActiveSection ? 'Sites and rooms have not been set up yet.' : 'Set up sites and rooms in Settings → Room Allocation'}</p>{setActiveSection && canEditPracticeData(data) && <button type="button" onClick={() => setActiveSection('room-settings')} className="mt-3 px-3 py-1.5 rounded-lg text-xs font-medium" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>Set up rooms</button>}</div>
+    </div>
   );
 
   return (
-    <div className="space-y-6">
-      <div className="card overflow-hidden print:shadow-none print:border-0">
-        <div className="bg-gradient-to-r from-indigo-600 to-indigo-500 px-5 py-3 flex items-center justify-between print:bg-white print:border-b print:border-slate-200">
-          <div className="flex items-center gap-2">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" className="print:stroke-slate-700"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-            <span className="text-sm font-semibold text-ink-max print:text-slate-900">Room Allocation</span>
-          </div>
-          <div className="flex items-center gap-2 print:hidden">
-            <button onClick={() => setShowDebug(!showDebug)} className={`text-xs px-2 py-1 rounded transition-colors ${showDebug ? 'bg-amber-400 text-amber-900 font-medium' : 'bg-white/20 text-white/70 hover:text-white hover:bg-white/30'}`}>{showDebug ? '● Debug' : 'Debug'}</button>
-            <button onClick={() => window.print()} className="text-xs px-2 py-1 rounded bg-white/20 text-ink-max hover:bg-white/30">Print</button>
-            {canEdit && hasAnyOverrides && <button onClick={resetAll} className="text-xs text-ink-max/60 hover:text-white">Reset all</button>}
-            {canEdit && <button onClick={() => { setEditMode(!editMode); setDragPerson(null); }} className={`px-3 py-1 rounded text-xs font-medium transition-colors ${editMode ? 'bg-white text-indigo-600' : 'bg-white/20 text-ink-max hover:bg-white/30'}`}>{editMode ? 'Done' : 'Edit'}</button>}
-          </div>
-        </div>
-
-        <div className="px-5 py-2 border-b border-indigo-400/20 bg-indigo-700/30 flex items-center justify-center gap-3 print:bg-white print:border-slate-200">
+    <div>
+      <PageTop headline="Capacity planning" sub="Rooms: who is in which room, session by session" className="print:hidden" actions={<>
+        <button type="button" onClick={() => setShowDebug(!showDebug)} className="sl-btn" aria-pressed={showDebug}>{showDebug ? 'Debug on' : 'Debug'}</button>
+        <button type="button" onClick={() => window.print()} className="sl-btn">Print</button>
+        {canEdit && hasAnyOverrides && <button type="button" onClick={resetAll} className="sl-btn">Reset all</button>}
+        {canEdit && <button type="button" onClick={() => { setEditMode(!editMode); setDragPerson(null); }} className={`sl-btn ${editMode ? '' : 'sl-btn-primary'}`}>{editMode ? 'Done' : 'Edit rooms'}</button>}
+      </>} />
+      <div className="space-y-6">
+      <div className="sl-panel print:shadow-none print:border-0">
+        <div className="px-5 py-2 flex items-center justify-center gap-3 print:bg-white print:border-slate-200">
           <button onClick={() => navigateDay(-1)} className="text-ink-max/60 hover:text-white text-sm font-bold px-2 print:hidden">◀</button>
           <span className="text-sm font-semibold text-ink-max min-w-[200px] text-center print:text-slate-900">{viewingDate.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })}</span>
           <button onClick={() => navigateDay(1)} className="text-ink-max/60 hover:text-white text-sm font-bold px-2 print:hidden">▶</button>
@@ -573,6 +570,7 @@ export default function RoomDashboard({ data, saveData, huddleData, toast, setAc
 
       {/* Booking edit modal */}
       {editBooking && <BookingEditModal booking={editBooking} sites={sites} roomTypes={roomTypes} onSave={saveBooking} onCancel={() => setEditBooking(null)} />}
+    </div>
     </div>
   );
 }

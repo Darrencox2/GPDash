@@ -18,7 +18,7 @@
 // be reordered. Existing schedules are all listed, so the natural move —
 // "add this report to the Monday email I already have" — is one click.
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { renderReportEmail } from '@/lib/report-email';
 import {
@@ -28,63 +28,28 @@ import {
 import { DOW_LABELS, NTH_LABELS } from '@/lib/meeting-schedules';
 import { isEmail } from '@/lib/parse-emails';
 import { onKeyActivate } from '@/lib/a11y';
+import { Segmented as Seg, Step as Group, Check as Toggle, FIELD_STYLE } from './reports/controls';
 
-const ACCENT = '#0891b2';
+// The dialog's fields, one height throughout.
+const FIELD = { ...FIELD_STYLE, minHeight: 38 };
+const ADD_CHIP = { minHeight: 30, fontWeight: 400 };
+const NOTE = { fontSize: 12, lineHeight: 1.4, margin: 0 };
 
-function Toggle({ label, hint, checked, onChange, disabled }) {
-  return (
-    <label className={`flex items-start gap-2.5 ${disabled ? 'opacity-50' : 'cursor-pointer'}`}>
-      <input type="checkbox" checked={!!checked} disabled={disabled}
-        onChange={e => onChange(e.target.checked)}
-        className="accent-cyan-500 mt-0.5" style={{ width: 15, height: 15, flexShrink: 0 }} />
-      <span className="min-w-0">
-        <span className="block text-xs font-medium" style={{ color: 'var(--g-text-hi)' }}>{label}</span>
-        {hint && <span className="block text-[11px] leading-snug mt-0.5" style={{ color: 'var(--g-text-faint)' }}>{hint}</span>}
-      </span>
-    </label>
-  );
-}
-
-function Seg({ options, value, onChange }) {
-  return (
-    <div className="flex flex-wrap" style={{ background: 'var(--g-field)', borderRadius: 'var(--r-sm)', padding: 2, gap: 2 }}>
-      {options.map(o => {
-        const active = value === o.id;
-        return (
-          <button key={o.id} type="button" onClick={() => onChange(o.id)}
-            className="text-xs font-medium px-2.5 py-1 rounded"
-            style={{ background: active ? ACCENT : 'transparent', color: active ? '#fff' : 'var(--g-text-mid)', border: 'none', cursor: 'pointer' }}>
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function Group({ n, title, children }) {
-  return (
-    <div className="space-y-2.5">
-      <div className="flex items-center gap-2">
-        <span className="flex items-center justify-center text-[11px] font-bold rounded-full"
-          style={{ width: 17, height: 17, background: 'rgba(8,145,178,0.25)', color: 'var(--c-cyan)' }}>{n}</span>
-        <span className="text-sm font-semibold" style={{ color: 'var(--g-text-hi)' }}>{title}</span>
-      </div>
-      <div className="pl-[25px] space-y-2.5">{children}</div>
-    </div>
-  );
-}
+const itemIdsOf = (s) => (s.report_schedule_items || [])
+  .slice().sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+  .map(i => i.saved_report_id);
 
 export default function ReportScheduleModal({
   open, onClose, practiceId, userId, practiceName,
   savedReportId, reportName, result, config, canEdit, toast,
-  savedReports = [], runFor,
+  savedReports = [], runFor, initialScheduleId = null,
 }) {
   const supabase = useMemo(() => createClient(), []);
 
   const [schedules, setSchedules] = useState([]);
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [editingId, setEditingId] = useState(null);   // null = composing a new one
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -123,6 +88,16 @@ export default function ReportScheduleModal({
     setRecipients([]); setLayout(DEFAULT_LAYOUT); setSubject(''); setIntro(''); setActive(true);
   };
 
+  const loadInto = useCallback((s) => {
+    setEditingId(s.id);
+    setReportIds(itemIdsOf(s));
+    setCadence(s.cadence); setDow(s.day_of_week ?? 1); setDom(s.day_of_month ?? 1);
+    setWom(s.week_of_month ?? 1); setHour(s.send_hour ?? 8); setMinute(s.send_minute ?? 0);
+    setRecipients(Array.isArray(s.recipients) ? s.recipients : []);
+    setLayout(normaliseLayout(s.layout)); setSubject(s.subject || ''); setIntro(s.intro || '');
+    setActive(s.active !== false);
+  }, []);
+
   // ─── Load ──────────────────────────────────────────────────────────────
   useEffect(() => {
     if (!open || !practiceId) return;
@@ -140,14 +115,20 @@ export default function ReportScheduleModal({
         supabase.from('report_email_optouts').select('email').eq('practice_id', practiceId),
       ]);
       if (cancelled) return;
+      // A failed load must not look like "no schedules yet".
+      const failed = sch.error || mem.error || outs.error;
+      setLoadError(failed ? (failed.message || 'the request failed') : null);
       setSchedules(sch.data || []);
       setMembers((mem.data || []).filter(m => m.email));
       setOptedOut(new Set((outs.data || []).map(o => String(o.email).toLowerCase())));
       setReportIds(savedReportId ? [savedReportId] : []);
+      // Opened from the Schedules list: start on that schedule.
+      const first = initialScheduleId ? (sch.data || []).find(x => x.id === initialScheduleId) : null;
+      if (first) loadInto(first);
       setLoading(false);
     })();
     return () => { cancelled = true; };
-  }, [open, practiceId, savedReportId, supabase]);
+  }, [open, practiceId, savedReportId, initialScheduleId, supabase, loadInto]);
 
   // Delivery history for the schedules on this report — "did Monday's go?"
   useEffect(() => {
@@ -164,20 +145,6 @@ export default function ReportScheduleModal({
     })();
     return () => { cancelled = true; };
   }, [open, practiceId, schedules, supabase]);
-
-  const itemIdsOf = (s) => (s.report_schedule_items || [])
-    .slice().sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
-    .map(i => i.saved_report_id);
-
-  const loadInto = (s) => {
-    setEditingId(s.id);
-    setReportIds(itemIdsOf(s));
-    setCadence(s.cadence); setDow(s.day_of_week ?? 1); setDom(s.day_of_month ?? 1);
-    setWom(s.week_of_month ?? 1); setHour(s.send_hour ?? 8); setMinute(s.send_minute ?? 0);
-    setRecipients(Array.isArray(s.recipients) ? s.recipients : []);
-    setLayout(normaliseLayout(s.layout)); setSubject(s.subject || ''); setIntro(s.intro || '');
-    setActive(s.active !== false);
-  };
 
   // ─── Derived ───────────────────────────────────────────────────────────
   const draft = useMemo(() => ({
@@ -364,106 +331,107 @@ export default function ReportScheduleModal({
 
   const unaddedMembers = members.filter(m => !recipients.some(r => (r.email || '').toLowerCase() === (m.email || '').toLowerCase()));
   const logFor = (id) => lastLog.find(l => l.schedule_id === id && l.kind === 'scheduled');
+  const canSave = canEdit && !saving && activeCount > 0 && reportIds.length > 0;
+  const iconBtn = { background: 'none', border: 0, cursor: 'pointer', color: 'var(--g-text-mid)', minWidth: 28, minHeight: 28, fontSize: 13 };
 
   return (
     <div className="fixed inset-0 z-[9000] flex items-center justify-center p-3 sm:p-6"
       style={{ background: 'rgba(2,6,23,0.72)', backdropFilter: 'blur(3px)' }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-6xl rounded-2xl overflow-hidden flex flex-col"
-        style={{ background: 'var(--g-panel)', border: '1px solid var(--g-border)', maxHeight: '94vh' }}>
+      <div role="dialog" aria-modal="true" aria-label="Email reports on a schedule" className="sl-panel sl-page w-full max-w-6xl flex flex-col" style={{ maxHeight: '94vh' }}>
 
         {/* Header */}
-        <div className="px-5 py-3.5 flex items-center justify-between gap-3 flex-shrink-0"
-          style={{ borderBottom: '1px solid var(--g-border)', background: 'linear-gradient(180deg, rgba(8,145,178,0.12), transparent)' }}>
+        <div className="sl-head" style={{ flexWrap: 'nowrap', flex: 'none' }}>
           <div className="min-w-0">
-            <h2 className="text-base font-bold truncate" style={{ color: 'var(--g-text-hi)' }}>Email this report on a schedule</h2>
-            <p className="text-xs truncate" style={{ color: 'var(--g-text-faint)' }}>{reportName}</p>
+            <h2 className="sl-title truncate">{savedReportId ? 'Email this report on a schedule' : editingId ? 'Edit a scheduled email' : 'Email reports on a schedule'}</h2>
+            <p className="sl-d truncate" style={{ fontSize: 13, margin: 0 }}>{savedReportId ? reportName : 'One email can carry several saved reports'}</p>
           </div>
-          <button onClick={onClose} className="text-xl leading-none px-2 flex-shrink-0"
-            style={{ background: 'none', border: 'none', color: 'var(--g-text-mid)', cursor: 'pointer' }} aria-label="Close">×</button>
+          <button type="button" onClick={onClose} className="sl-btn sl-btn-sm" style={{ flex: 'none' }}>Close</button>
         </div>
 
-        <div className="flex flex-col lg:flex-row min-h-0 flex-1">
+        <div className="flex flex-col lg:flex-row min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
 
           {/* ─── PREVIEW ─────────────────────────────────────────────── */}
-          <div className="flex-1 min-w-0 flex flex-col" style={{ background: 'var(--g-panel-2)', borderRight: '1px solid var(--g-border)' }}>
-            <div className="px-4 py-2 flex items-center justify-between gap-2 flex-shrink-0" style={{ borderBottom: '1px solid var(--g-border)' }}>
-              <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--g-text-faint)' }}>
-                Live preview — this is the email
-              </span>
-              <Seg options={[{ id: 'wide', label: 'Desktop' }, { id: 'narrow', label: 'Phone' }]}
+          <div className="flex-1 min-w-0 flex flex-col" style={{ borderRight: '1px solid var(--sl-line)' }}>
+            <div className="sl-sb flex-wrap" style={{ padding: '10px 16px', borderBottom: '1px solid var(--sl-line)', flex: 'none' }}>
+              <span className="sl-k">Live preview: this is the email</span>
+              <Seg label="Preview width" options={[{ id: 'wide', label: 'Desktop' }, { id: 'narrow', label: 'Phone' }]}
                 value={previewWide ? 'wide' : 'narrow'} onChange={(v) => setPreviewWide(v === 'wide')} />
             </div>
-            <div className="flex-1 overflow-auto p-3" style={{ minHeight: 320 }}>
+            <div className="flex-1 overflow-auto" style={{ minHeight: 320, padding: 12 }}>
               {preview ? (
                 <iframe
                   title="Email preview"
                   srcDoc={preview.html}
                   sandbox=""
                   style={{
-                    width: previewWide ? '100%' : 400, minWidth: previewWide ? 0 : 400,
-                    height: '100%', minHeight: 560, border: '1px solid var(--g-border)',
+                    width: previewWide ? '100%' : 400, minWidth: previewWide ? 0 : 400, maxWidth: '100%',
+                    height: '100%', minHeight: 560, border: '1px solid var(--sl-line)',
                     borderRadius: 10, background: '#f8fafc', margin: previewWide ? 0 : '0 auto', display: 'block',
                   }}
                 />
               ) : (
-                <p className="text-sm text-center py-16" style={{ color: 'var(--g-text-faint)' }}>
+                <p className="sl-d" style={{ textAlign: 'center', padding: '64px 0', margin: 0 }}>
                   Pick at least one report and the email will appear here.
                 </p>
               )}
             </div>
-            <div className="px-4 py-2 text-[11px] flex-shrink-0" style={{ borderTop: '1px solid var(--g-border)', color: 'var(--g-text-faint)' }}>
-              Subject: <span style={{ color: 'var(--g-text-mid)' }}>{preview?.subject || '—'}</span>
-              {layout.csv && preview?.attachments?.length > 0 && <> · attaches <span style={{ color: 'var(--g-text-mid)' }}>{preview.attachments.map(a => a.filename).join(', ')}</span></>}
+            <div className="sl-d" style={{ padding: '10px 16px', fontSize: 12, borderTop: '1px solid var(--sl-line)', flex: 'none' }}>
+              Subject: <span style={{ color: 'var(--g-text-soft)' }}>{preview?.subject || '—'}</span>
+              {layout.csv && preview?.attachments?.length > 0 && <> · attaches <span style={{ color: 'var(--g-text-soft)' }}>{preview.attachments.map(a => a.filename).join(', ')}</span></>}
             </div>
           </div>
 
           {/* ─── CONTROLS ────────────────────────────────────────────── */}
-          <div className="w-full lg:w-[380px] lg:flex-shrink-0 overflow-y-auto p-4 space-y-5">
+          <div className="w-full lg:w-[400px] lg:flex-shrink-0 lg:overflow-y-auto">
+
+            {loadError && (
+              <p role="alert" style={{ margin: 0, padding: '12px 16px', fontSize: 13, color: 'var(--sl-short-fg)', borderBottom: '1px solid var(--sl-line)' }}>
+                Schedules, members or opt-outs could not be loaded: {loadError}
+              </p>
+            )}
+            {loading && <p className="sl-d" style={{ margin: 0, padding: '12px 16px', fontSize: 13, borderBottom: '1px solid var(--sl-line)' }}>Loading schedules…</p>}
 
             {/* Existing schedules */}
             {!loading && schedules.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--g-text-faint)' }}>
-                  Scheduled emails
-                </div>
+              <div className="flex flex-col" style={{ gap: 6, padding: '14px 16px', borderBottom: '1px solid var(--sl-line)' }}>
+                <div className="sl-k">Scheduled emails</div>
                 {schedules.map(s => {
                   const log = logFor(s.id);
                   const isOpen = editingId === s.id;
                   return (
                     <div key={s.id} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => loadInto(s)}
-                      className="rounded-lg px-3 py-2 cursor-pointer"
-                      style={{ background: isOpen ? 'rgba(8,145,178,0.12)' : 'var(--g-tile)', border: `1px solid ${isOpen ? 'rgba(8,145,178,0.5)' : 'var(--g-border-2)'}` }}>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium truncate" style={{ color: 'var(--g-text-hi)' }}>
+                      className="sl-in" style={{ padding: '8px 12px', cursor: 'pointer', borderColor: isOpen ? 'var(--accent-2)' : undefined, background: isOpen ? 'var(--sl-over-soft)' : undefined }}>
+                      <div className="sl-sb">
+                        <span className="truncate" style={{ fontSize: 14, fontWeight: 500, color: 'var(--g-text-hi)' }}>
                           {describeReportSchedule(s)}
                         </span>
-                        <span className="flex items-center gap-1.5 flex-shrink-0">
-                          {!s.active && <span className="text-[10px] px-1.5 py-0.5 rounded" title={s.pause_reason || 'Paused'} style={{ background: 'var(--g-field)', color: 'var(--g-text-faint)' }}>Paused</span>}
-                          <button onClick={(e) => { e.stopPropagation(); togglePause(s); }} title={s.active ? 'Pause' : 'Resume'}
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--g-text-mid)', fontSize: 12 }}>{s.active ? '⏸' : '▶'}</button>
-                          <button onClick={(e) => { e.stopPropagation(); remove(s); }} title="Delete"
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--c-red-2)', fontSize: 12 }}>✕</button>
+                        <span className="flex items-center flex-shrink-0" style={{ gap: 2 }}>
+                          {!s.active && <span className="sl-chip sl-chip-tight" title={s.pause_reason || 'Paused'}>Paused</span>}
+                          <button type="button" onClick={(e) => { e.stopPropagation(); togglePause(s); }} title={s.active ? 'Pause' : 'Resume'} aria-label={s.active ? 'Pause this schedule' : 'Resume this schedule'}
+                            style={iconBtn}>{s.active ? '⏸' : '▶'}</button>
+                          <button type="button" onClick={(e) => { e.stopPropagation(); remove(s); }} title="Delete" aria-label="Delete this schedule"
+                            style={{ ...iconBtn, color: 'var(--sl-short-fg)' }}>✕</button>
                         </span>
                       </div>
-                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--g-text-faint)' }}>
+                      <div className="sl-d" style={{ fontSize: 12, marginTop: 2 }}>
                         {itemIdsOf(s).length} report{itemIdsOf(s).length === 1 ? '' : 's'}
                         {' · '}{(s.recipients?.length || 0)} recipient{(s.recipients?.length || 0) === 1 ? '' : 's'}
                         {s.active && s.next_send_at && <> · next {formatSendTime(s.next_send_at)}</>}
                       </div>
                       {/* The reason to bundle: add the open report to an
                           email that already goes out, in one click. */}
-                      {!itemIdsOf(s).includes(savedReportId) && (
-                        <div className="text-[11px] mt-1" style={{ color: 'var(--c-cyan)' }}>
-                          Does not include this report — open it to add it
+                      {savedReportId && !itemIdsOf(s).includes(savedReportId) && (
+                        <div style={{ fontSize: 12, marginTop: 4, color: 'var(--sl-over-fg)' }}>
+                          Does not include this report. Open it to add it
                         </div>
                       )}
                       {s.pause_reason && (
-                        <div className="text-[11px] mt-1" style={{ color: 'var(--c-amber)' }}>{s.pause_reason}</div>
+                        <div style={{ fontSize: 12, marginTop: 4, color: 'var(--sl-tight-fg)' }}>{s.pause_reason}</div>
                       )}
                       {/* Delivery truth. A send that silently failed must not look like one that arrived. */}
                       {log && (
-                        <div className="text-[11px] mt-1" style={{ color: log.status === 'sent' ? 'var(--c-mint)' : log.status === 'skipped' ? 'var(--c-amber)' : 'var(--c-red)' }}
+                        <div style={{ fontSize: 12, marginTop: 4, color: log.status === 'sent' ? 'var(--sl-ok-fg)' : log.status === 'skipped' ? 'var(--sl-tight-fg)' : 'var(--sl-short-fg)' }}
                           title={log.error || ''}>
                           {log.status === 'sent' ? '✓ Sent' : log.status === 'skipped' ? '⚠ Skipped' : '✕ Failed'} {formatSendTime(log.sent_at)}
                           {log.error ? ` — ${log.error}` : ''}
@@ -473,8 +441,7 @@ export default function ReportScheduleModal({
                   );
                 })}
                 {editingId && (
-                  <button onClick={resetDraft} className="text-[11px] px-2 py-1 rounded"
-                    style={{ background: 'var(--g-tile)', border: '1px solid var(--g-line)', color: 'var(--g-text-mid)', cursor: 'pointer' }}>
+                  <button type="button" onClick={resetDraft} className="sl-btn sl-btn-sm" style={{ alignSelf: 'flex-start' }}>
                     + Add another schedule
                   </button>
                 )}
@@ -484,24 +451,23 @@ export default function ReportScheduleModal({
             {/* 1. Which reports */}
             <Group n="1" title="Reports in this email">
               {reportIds.length > 0 && (
-                <div className="space-y-1">
+                <div className="flex flex-col" style={{ gap: 4 }}>
                   {reportIds.map((id, i) => {
                     const rep = savedReports.find(r => r.id === id);
                     const label = rep ? rep.name : (id === savedReportId ? reportName : 'Report');
                     return (
-                      <div key={id} className="flex items-center gap-1.5 rounded-md px-2 py-1.5"
-                        style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)' }}>
-                        <span className="text-[10px] font-bold flex-shrink-0" style={{ color: 'var(--g-text-faint)', width: 12 }}>{i + 1}</span>
-                        <span className="text-xs truncate flex-1 min-w-0" style={{ color: 'var(--g-text-hi)' }} title={label}>{label}</span>
+                      <div key={id} className="sl-in flex items-center" style={{ gap: 4, padding: '4px 6px 4px 10px', borderRadius: 9 }}>
+                        <span className="sl-m sl-d" style={{ fontSize: 12, fontWeight: 700, flex: 'none', width: 14 }}>{i + 1}</span>
+                        <span className="truncate flex-1 min-w-0" style={{ fontSize: 14, color: 'var(--g-text-hi)' }} title={label}>{label}</span>
                         <button type="button" onClick={() => moveReport(i, -1)} disabled={i === 0}
                           aria-label="Move up" title="Move up"
-                          style={{ background: 'none', border: 'none', cursor: i === 0 ? 'default' : 'pointer', color: 'var(--g-text-faint)', opacity: i === 0 ? 0.3 : 1, fontSize: 11 }}>&#9650;</button>
+                          style={{ ...iconBtn, cursor: i === 0 ? 'default' : 'pointer', opacity: i === 0 ? 0.3 : 1, fontSize: 11 }}>&#9650;</button>
                         <button type="button" onClick={() => moveReport(i, 1)} disabled={i === reportIds.length - 1}
                           aria-label="Move down" title="Move down"
-                          style={{ background: 'none', border: 'none', cursor: i === reportIds.length - 1 ? 'default' : 'pointer', color: 'var(--g-text-faint)', opacity: i === reportIds.length - 1 ? 0.3 : 1, fontSize: 11 }}>&#9660;</button>
+                          style={{ ...iconBtn, cursor: i === reportIds.length - 1 ? 'default' : 'pointer', opacity: i === reportIds.length - 1 ? 0.3 : 1, fontSize: 11 }}>&#9660;</button>
                         <button type="button" onClick={() => setReportIds(ids => ids.filter(x => x !== id))}
                           aria-label={`Remove ${label}`} title="Remove from this email"
-                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--g-text-faint)' }}>&times;</button>
+                          style={{ ...iconBtn, fontSize: 16 }}>&times;</button>
                       </div>
                     );
                   })}
@@ -509,17 +475,15 @@ export default function ReportScheduleModal({
               )}
 
               {reportIds.length === 0 && (
-                <p className="text-[11px]" style={{ color: 'var(--c-amber)' }}>Pick at least one report to send.</p>
+                <p style={{ ...NOTE, fontSize: 13, color: 'var(--sl-tight-fg)' }}>Pick at least one report to send.</p>
               )}
 
               {savedReports.filter(r => !reportIds.includes(r.id)).length > 0 && (
                 <div>
-                  <div className="text-[11px] mb-1" style={{ color: 'var(--g-text-faint)' }}>Add another saved report</div>
-                  <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+                  <div className="sl-d" style={{ fontSize: 12, marginBottom: 4 }}>{reportIds.length ? 'Add another saved report' : 'Add a saved report'}</div>
+                  <div className="flex flex-wrap overflow-y-auto" style={{ gap: 5, maxHeight: 120 }}>
                     {savedReports.filter(r => !reportIds.includes(r.id)).map(r => (
-                      <button key={r.id} type="button" onClick={() => setReportIds(ids => [...ids, r.id])}
-                        className="text-[11px] px-2 py-1 rounded-md"
-                        style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-mid)', cursor: 'pointer' }}>
+                      <button key={r.id} type="button" onClick={() => setReportIds(ids => [...ids, r.id])} className="sl-btn sl-btn-sm" style={ADD_CHIP}>
                         + {r.name}
                       </button>
                     ))}
@@ -528,7 +492,7 @@ export default function ReportScheduleModal({
               )}
 
               {reportIds.length > 1 && (
-                <p className="text-[11px]" style={{ color: 'var(--g-text-faint)' }}>
+                <p className="sl-d" style={NOTE}>
                   All {reportIds.length} arrive in one email, in this order, each with its own chart.
                 </p>
               )}
@@ -536,79 +500,60 @@ export default function ReportScheduleModal({
 
             {/* 2. When */}
             <Group n="2" title="How often">
-              <Seg options={CADENCE_OPTIONS} value={cadence} onChange={setCadence} />
+              <Seg label="How often" options={CADENCE_OPTIONS} value={cadence} onChange={setCadence} />
 
               {['weekly', 'fortnightly', 'monthly_nth'].includes(cadence) && (
-                <div className="flex flex-wrap gap-1">
-                  {[1, 2, 3, 4, 5].map(i => (
-                    <button key={i} type="button" onClick={() => setDow(i)}
-                      className="text-xs px-2 py-1 rounded-md"
-                      style={{ background: dow === i ? 'rgba(8,145,178,0.25)' : 'var(--g-tile)', border: `1px solid ${dow === i ? 'rgba(8,145,178,0.55)' : 'var(--g-border-2)'}`, color: dow === i ? 'var(--c-cyan)' : 'var(--g-text-mid)', cursor: 'pointer' }}>
-                      {DOW_LABELS[i].slice(0, 3)}
-                    </button>
-                  ))}
-                </div>
+                <Seg label="Day of the week" options={[1, 2, 3, 4, 5].map(i => ({ id: i, label: DOW_LABELS[i].slice(0, 3) }))} value={dow} onChange={setDow} />
               )}
 
               {cadence === 'monthly_nth' && (
-                <Seg options={[1, 2, 3, 4, 5].map(n => ({ id: n, label: NTH_LABELS[n] }))} value={wom} onChange={setWom} />
+                <Seg label="Which week of the month" options={[1, 2, 3, 4, 5].map(n => ({ id: n, label: NTH_LABELS[n] }))} value={wom} onChange={setWom} />
               )}
 
               {cadence === 'monthly' && (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs" style={{ color: 'var(--g-text-mid)' }}>Day</span>
-                  <select value={dom} onChange={e => setDom(Number(e.target.value))}
-                    className="text-xs rounded px-2 py-1.5"
-                    style={{ background: 'var(--g-field)', border: '1px solid var(--g-line)', color: 'var(--g-text-hi)' }}>
+                <div className="flex items-center flex-wrap" style={{ gap: 8 }}>
+                  <span className="sl-d" style={{ fontSize: 13 }}>Day</span>
+                  <select value={dom} onChange={e => setDom(Number(e.target.value))} aria-label="Day of the month" className="sl-in" style={FIELD}>
                     {Array.from({ length: 28 }, (_, i) => i + 1).map(d => <option key={d} value={d}>{d}</option>)}
                   </select>
-                  <span className="text-[11px]" style={{ color: 'var(--g-text-faint)' }}>Capped at 28 so every month has one</span>
+                  <span className="sl-d" style={{ fontSize: 12 }}>Capped at 28 so every month has one</span>
                 </div>
               )}
 
-              <div className="flex items-center gap-2">
-                <span className="text-xs" style={{ color: 'var(--g-text-mid)' }}>At</span>
-                <select value={hour} onChange={e => setHour(Number(e.target.value))}
-                  className="text-xs rounded px-2 py-1.5"
-                  style={{ background: 'var(--g-field)', border: '1px solid var(--g-line)', color: 'var(--g-text-hi)' }}>
+              <div className="flex items-center flex-wrap" style={{ gap: 8 }}>
+                <span className="sl-d" style={{ fontSize: 13 }}>At</span>
+                <select value={hour} onChange={e => setHour(Number(e.target.value))} aria-label="Hour" className="sl-in" style={FIELD}>
                   {Array.from({ length: 24 }, (_, i) => i).map(h => <option key={h} value={h}>{String(h).padStart(2, '0')}</option>)}
                 </select>
-                <span style={{ color: 'var(--g-text-faint)' }}>:</span>
-                <select value={minute} onChange={e => setMinute(Number(e.target.value))}
-                  className="text-xs rounded px-2 py-1.5"
-                  style={{ background: 'var(--g-field)', border: '1px solid var(--g-line)', color: 'var(--g-text-hi)' }}>
+                <span className="sl-d">:</span>
+                <select value={minute} onChange={e => setMinute(Number(e.target.value))} aria-label="Minute" className="sl-in" style={FIELD}>
                   {MINUTE_OPTIONS.map(m => <option key={m} value={m}>{String(m).padStart(2, '0')}</option>)}
                 </select>
-                <span className="text-[11px]" style={{ color: 'var(--g-text-faint)' }}>UK time, all year</span>
+                <span className="sl-d" style={{ fontSize: 12 }}>UK time, all year</span>
               </div>
 
               {upcoming.length > 0 && (
-                <div className="text-[11px] rounded-md px-2.5 py-2" style={{ background: 'var(--g-tile)', color: 'var(--g-text-mid)' }}>
+                <div className="sl-in sl-d" style={{ fontSize: 12, padding: '8px 10px', borderRadius: 9 }}>
                   Next sends: {upcoming.map(d => formatSendTime(d)).join(' · ')}
                 </div>
               )}
             </Group>
 
-            {/* 2. Who */}
+            {/* 3. Who */}
             <Group n="3" title="Who gets it">
               {recipients.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap" style={{ gap: 6 }}>
                   {recipients.map(r => {
                     const ext = !memberEmails.has((r.email || '').toLowerCase());
                     const off = !!r.unsubscribedAt;
                     return (
-                      <span key={r.email} className="text-[11px] px-2 py-1 rounded-md flex items-center gap-1.5"
-                        style={{
-                          background: off ? 'var(--g-field)' : ext ? 'rgba(245,158,11,0.15)' : 'var(--g-tile)',
-                          border: `1px solid ${off ? 'var(--g-line)' : ext ? 'rgba(245,158,11,0.45)' : 'var(--g-border-2)'}`,
-                          color: off ? 'var(--g-text-faint)' : 'var(--g-text-hi)',
-                          textDecoration: off ? 'line-through' : 'none',
-                        }}
+                      <span key={r.email} className={`sl-chip ${off ? 'sl-chip-mute' : ext ? 'sl-chip-tight' : 'sl-chip-mute'}`}
+                        style={{ whiteSpace: 'normal', wordBreak: 'break-word', color: off ? 'var(--g-text-mid)' : ext ? undefined : 'var(--g-text-hi)', textDecoration: off ? 'line-through' : 'none' }}
                         title={off ? `Unsubscribed ${formatSendTime(r.unsubscribedAt)}${r.unsubscribedScope === 'practice' ? ' from all report emails' : ''}` : undefined}>
                         {off ? <span title="Unsubscribed">⊘</span> : ext ? <span title="Not a member of this practice">⚠</span> : null}
                         {r.name ? `${r.name} · ${r.email}` : r.email}
-                        <button onClick={() => removeRecipient(r.email)} aria-label={`Remove ${r.email}`}
-                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--g-text-faint)' }}>×</button>
+                        <button type="button" onClick={() => removeRecipient(r.email)} aria-label={`Remove ${r.email}`}
+                          style={{ background: 'none', border: 0, cursor: 'pointer', color: 'inherit', fontSize: 15, lineHeight: 1, padding: '0 2px' }}>×</button>
                       </span>
                     );
                   })}
@@ -616,16 +561,14 @@ export default function ReportScheduleModal({
               )}
 
               {recipients.some(r => r.unsubscribedAt) && (
-                <div className="text-[11px] rounded-md px-2.5 py-2 leading-snug"
-                  style={{ background: 'var(--g-tile)', border: '1px solid var(--g-line)', color: 'var(--g-text-mid)' }}>
+                <div className="sl-in sl-d" style={{ ...NOTE, padding: '8px 10px', borderRadius: 9 }}>
                   Struck-through people asked to stop receiving this. They are kept on the list so you can see who left and when.
                   Only they can put themselves back on, from the link in an email they already have.
                 </div>
               )}
 
               {externalCount > 0 && (
-                <div className="text-[11px] rounded-md px-2.5 py-2 leading-snug"
-                  style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.35)', color: 'var(--c-amber)' }}>
+                <div style={{ ...NOTE, padding: '8px 10px', borderRadius: 9, background: 'var(--sl-tight-soft)', color: 'var(--sl-tight-fg)' }}>
                   {externalCount} recipient{externalCount === 1 ? ' is' : 's are'} not {externalCount === 1 ? 'a member' : 'members'} of {practiceName}.
                   They will receive practice appointment data, including named clinicians, on this schedule. Every send is recorded in the audit log.
                 </div>
@@ -633,12 +576,10 @@ export default function ReportScheduleModal({
 
               {unaddedMembers.length > 0 && (
                 <div>
-                  <div className="text-[11px] mb-1" style={{ color: 'var(--g-text-faint)' }}>Add from your practice</div>
-                  <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+                  <div className="sl-d" style={{ fontSize: 12, marginBottom: 4 }}>Add from your practice</div>
+                  <div className="flex flex-wrap overflow-y-auto" style={{ gap: 5, maxHeight: 120 }}>
                     {unaddedMembers.map(m => (
-                      <button key={m.email} type="button" onClick={() => addRecipient(m.email, m.name)}
-                        className="text-[11px] px-2 py-1 rounded-md"
-                        style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-mid)', cursor: 'pointer' }}>
+                      <button key={m.email} type="button" onClick={() => addRecipient(m.email, m.name)} className="sl-btn sl-btn-sm" style={ADD_CHIP}>
                         + {m.name || m.email}
                       </button>
                     ))}
@@ -646,37 +587,32 @@ export default function ReportScheduleModal({
                 </div>
               )}
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center" style={{ gap: 6 }}>
                 <input value={newEmail} onChange={e => setNewEmail(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRecipient(newEmail); setNewEmail(''); } }}
-                  placeholder="Or type any email address…"
-                  className="flex-1 min-w-0 text-xs rounded px-2 py-1.5"
-                  style={{ background: 'var(--g-field)', border: '1px solid var(--g-line)', color: 'var(--g-text-hi)', outline: 'none' }} />
+                  placeholder="Or type any email address…" aria-label="Email address to add"
+                  className="sl-in flex-1 min-w-0" style={FIELD} />
                 <button type="button" onClick={() => { addRecipient(newEmail); setNewEmail(''); }}
-                  disabled={!newEmail.trim()}
-                  className="text-xs px-2.5 py-1.5 rounded"
-                  style={{ background: 'var(--g-tile)', border: '1px solid var(--g-line)', color: 'var(--g-text-mid)', cursor: newEmail.trim() ? 'pointer' : 'default', opacity: newEmail.trim() ? 1 : 0.5 }}>Add</button>
+                  disabled={!newEmail.trim()} className="sl-btn sl-btn-sm" style={{ minHeight: 38 }}>Add</button>
               </div>
             </Group>
 
-            {/* 3. What it says */}
+            {/* 4. What it says */}
             <Group n="4" title="What it says">
-              <input value={subject} onChange={e => setSubject(e.target.value)}
-                placeholder={`${reportName} — ${practiceName}`}
-                className="w-full text-xs rounded px-2 py-1.5"
-                style={{ background: 'var(--g-field)', border: '1px solid var(--g-line)', color: 'var(--g-text-hi)', outline: 'none' }} />
-              <textarea value={intro} onChange={e => setIntro(e.target.value)} rows={2}
+              <input value={subject} onChange={e => setSubject(e.target.value)} aria-label="Subject"
+                placeholder={`${reportName || bundle[0]?.reportName || 'Report'} — ${practiceName}`}
+                className="sl-in w-full" style={FIELD} />
+              <textarea value={intro} onChange={e => setIntro(e.target.value)} rows={2} aria-label="Note at the top of the email"
                 placeholder="Optional note at the top of the email…"
-                className="w-full text-xs rounded px-2 py-1.5 resize-y"
-                style={{ background: 'var(--g-field)', border: '1px solid var(--g-line)', color: 'var(--g-text-hi)', outline: 'none' }} />
+                className="sl-in w-full resize-y" style={{ ...FIELD, padding: '8px 10px' }} />
 
-              <div className="space-y-2 pt-1">
-                <Toggle label="Chart" hint="Always included — it is the point of the email" checked disabled onChange={() => {}} />
+              <div className="flex flex-col" style={{ gap: 8, paddingTop: 4 }}>
+                <Toggle label="Chart" hint="Always included: it is the point of the email" checked disabled onChange={() => {}} />
                 <Toggle label="Headline number" hint="The single overall figure, above the chart"
                   checked={layout.headline} onChange={v => setLayout(l => ({ ...l, headline: v }))} />
                 <Toggle label="What stands out" hint="One sentence naming the outlier, when there is one"
                   checked={layout.insight} onChange={v => setLayout(l => ({ ...l, insight: v }))} />
-                <Toggle label="Full table in the email" hint="Off by default — the CSV carries the detail"
+                <Toggle label="Full table in the email" hint="Off by default: the CSV carries the detail"
                   checked={layout.table} onChange={v => setLayout(l => ({ ...l, table: v }))} />
                 <Toggle label="Attach the CSV" hint="Every row, including any the chart trims"
                   checked={layout.csv} onChange={v => setLayout(l => ({ ...l, csv: v }))} />
@@ -684,38 +620,33 @@ export default function ReportScheduleModal({
                   checked={layout.freshness} onChange={v => setLayout(l => ({ ...l, freshness: v }))} />
               </div>
 
-              <div className="flex items-center gap-2">
-                <span className="text-xs" style={{ color: 'var(--g-text-mid)' }}>Rows in the chart</span>
-                <select value={layout.topN} onChange={e => setLayout(l => ({ ...l, topN: Number(e.target.value) }))}
-                  className="text-xs rounded px-2 py-1.5"
-                  style={{ background: 'var(--g-field)', border: '1px solid var(--g-line)', color: 'var(--g-text-hi)' }}>
+              <div className="flex items-center flex-wrap" style={{ gap: 8 }}>
+                <span className="sl-d" style={{ fontSize: 13 }}>Rows in the chart</span>
+                <select value={layout.topN} onChange={e => setLayout(l => ({ ...l, topN: Number(e.target.value) }))} aria-label="Rows in the chart" className="sl-in" style={FIELD}>
                   {[8, 10, 12, 15, 20, 30].map(n => <option key={n} value={n}>Top {n}</option>)}
                   <option value={0}>All rows</option>
                 </select>
               </div>
             </Group>
 
-            {/* 4. Actions */}
-            <div className="space-y-2 pt-1" style={{ borderTop: '1px solid var(--g-border)', paddingTop: 14 }}>
-              <Toggle label="Send on this schedule" hint={active ? describeReportSchedule(draft) : 'Paused — nothing will be sent'}
+            {/* 5. Actions */}
+            <div className="flex flex-col" style={{ gap: 10, padding: '14px 16px 18px' }}>
+              <Toggle label="Send on this schedule" hint={active ? describeReportSchedule(draft) : 'Paused: nothing will be sent'}
                 checked={active} onChange={setActive} />
-              <div className="flex items-center gap-2 flex-wrap">
-                <button onClick={save} disabled={!canEdit || saving || activeCount === 0 || reportIds.length === 0}
-                  className="text-xs font-semibold px-3 py-1.5 rounded"
-                  style={{ background: ACCENT, color: '#fff', border: 'none', cursor: (canEdit && activeCount && reportIds.length) ? 'pointer' : 'default', opacity: (!canEdit || saving || !activeCount || !reportIds.length) ? 0.5 : 1 }}>
-                  {saving ? '…' : editingId ? 'Save changes' : 'Create schedule'}
+              <div className="flex items-center flex-wrap" style={{ gap: 8 }}>
+                <button type="button" onClick={save} disabled={!canSave} className="sl-btn sl-btn-primary">
+                  {saving ? 'Saving…' : editingId ? 'Save changes' : 'Create schedule'}
                 </button>
-                <button onClick={sendTest} disabled={testing}
-                  className="text-xs px-3 py-1.5 rounded"
-                  style={{ background: 'var(--g-tile)', border: '1px solid var(--g-line)', color: 'var(--g-text-hi)', cursor: 'pointer', opacity: testing ? 0.6 : 1 }}>
+                <button type="button" onClick={sendTest} disabled={testing || reportIds.length === 0} className="sl-btn"
+                  title={reportIds.length === 0 ? 'Pick at least one report first' : undefined}>
                   {testing ? 'Sending…' : 'Send test to me'}
                 </button>
               </div>
               {activeCount === 0 && (
-                <p className="text-[11px]" style={{ color: 'var(--g-text-faint)' }}>Add at least one recipient who has not unsubscribed. A test can be sent to yourself at any time.</p>
+                <p className="sl-d" style={NOTE}>Add at least one recipient who has not unsubscribed. A test can be sent to yourself at any time.</p>
               )}
               {!canEdit && (
-                <p className="text-[11px]" style={{ color: 'var(--c-amber)' }}>Only a practice administrator can create or change schedules.</p>
+                <p style={{ ...NOTE, color: 'var(--sl-tight-fg)' }}>Only a practice administrator can create or change schedules.</p>
               )}
             </div>
           </div>

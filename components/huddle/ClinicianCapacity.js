@@ -1,6 +1,6 @@
 'use client';
 import { useState, useMemo } from 'react';
-import { EmptyState } from '@/components/ui';
+import { Sq, Stat, Chip, DateBlock } from '@/components/ui/slate';
 import { getHuddleCapacity, getSiteColour, getCliniciansForDate } from '@/lib/huddle';
 import { matchesStaffMember, toHuddleDateStr } from '@/lib/data';
 
@@ -114,8 +114,6 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
   const totalSlots = cd ? cd.total + cd.totalEmb + cd.totalBooked : 0;
   const bookingRate = totalSlots > 0 ? Math.round((cd.totalBooked / totalSlots) * 100) : 0;
   const rank = selected ? comparison.entries.findIndex(e => e.id === selected.id) + 1 : 0;
-  const nextAvail = cd ? cd.nextSlots.filter(s => s.type === 'available').slice(0, 3) : [];
-  const nextEmb = cd ? cd.nextSlots.filter(s => s.type === 'embargoed').slice(0, 3) : [];
   // Derived from cd alone. Keying this on nextAvail/nextEmb would not memoise
   // anything — those are themselves fresh arrays on every render.
   const nextAll = useMemo(() => {
@@ -154,178 +152,178 @@ export default function ClinicianCapacity({ data, huddleData, routineOverrides }
 
   if (!huddleData) return null;
 
-  return (
-    <div className="rounded-xl" style={{ background: 'var(--g-panel)', border: '1px solid var(--g-border)' }}>
-      <div className="flex items-center justify-between" style={{ background: 'var(--g-panel-2)', padding: '14px 16px', borderBottom: '1px solid var(--g-tile)', borderRadius: '12px 12px 0 0' }}>
-        <div>
-          <div className="font-heading text-base font-medium text-slate-200">Clinician capacity</div>
-          <div className="text-sm text-slate-400">Routine slots · 28-day forward view</div>
-        </div>
-      </div>
+  const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th'}`;
+  const tone = { 'var(--c-green-2)': 'var(--sl-ok-fg)', 'var(--c-amber-2)': 'var(--sl-tight-fg)', 'var(--c-red-2)': 'var(--sl-short-fg)' };
+  const rateFg = bookingRate > 85 ? 'var(--sl-short-fg)' : bookingRate > 70 ? 'var(--sl-tight-fg)' : 'var(--sl-over-fg)';
+  const siteOf = (c) => (c?.site ? siteCol(c.site) : null);
+  const avgW = comparison.max > 0 ? (comparison.avg / comparison.max) * 100 : 0;
 
+  // Everyone with routine slots in the window, most available first. It is
+  // the page's resting state (pick a person from it) and, with someone
+  // picked, the comparison that person is read against.
+  const ranking = (
+    <div>
+      {comparison.entries.map((e, i) => {
+        const isSel = e.id === selectedId;
+        const above = e.total >= comparison.avg;
+        const barW = comparison.max > 0 ? (e.total / comparison.max) * 100 : 0;
+        const person = clinicians.find((c) => c.id === e.id);
+        return (
+          <button key={e.id} type="button" onClick={() => selectClinician(person)} aria-pressed={isSel}
+            className="sl-row w-full text-left" style={{ padding: '7px 8px', borderRadius: 8, background: isSel ? 'var(--accent-soft)' : 'transparent', cursor: 'pointer', color: 'var(--g-text-hi)', font: 'inherit', borderLeft: 0, borderRight: 0, borderTop: 0 }}>
+            <span className="sl-d" style={{ width: 20, flex: 'none', fontSize: 12, textAlign: 'right' }}>{i + 1}</span>
+            <Sq colour={siteOf(person)} size={30}>{e.initials}</Sq>
+            <span className="truncate" style={{ flex: '0 1 170px', minWidth: 0 }}>{e.name}</span>
+            <span style={{ flex: 1, minWidth: 40, height: 8, borderRadius: 4, background: 'var(--sl-track)', position: 'relative' }}>
+              <span style={{ display: 'block', width: `${barW}%`, height: '100%', borderRadius: 4, background: above ? 'var(--sl-ok)' : 'var(--sl-tight)' }} />
+              <span aria-hidden="true" style={{ position: 'absolute', top: -3, bottom: -3, width: 2, left: `${avgW}%`, background: 'var(--g-text-max)' }} />
+            </span>
+            <span style={{ width: 34, flex: 'none', textAlign: 'right', fontWeight: 600, color: above ? 'var(--sl-ok-fg)' : 'var(--sl-tight-fg)' }}>{e.total}</span>
+          </button>
+        );
+      })}
+      <div className="sl-d flex items-center flex-wrap" style={{ gap: '4px 14px', fontSize: 12, marginTop: 8 }}>
+        <span className="sl-r" style={{ gap: 6 }}><span style={{ width: 2, height: 12, background: 'var(--g-text-max)' }} />Practice average ({comparison.avg})</span>
+        <span className="sl-r" style={{ gap: 6 }}><span className="sl-tile sl-ok" style={{ width: 12, height: 12, borderRadius: 3 }} />At or above average</span>
+        <span className="sl-r" style={{ gap: 6 }}><span className="sl-tile sl-tight" style={{ width: 12, height: 12, borderRadius: 3 }} />Below average</span>
+      </div>
+    </div>
+  );
+
+  return (
+    <div style={{ padding: '14px 18px 18px' }}>
       {/* Search */}
-      <div className="relative px-4 pt-3 pb-2" style={{zIndex:20}}>
+      <div className="relative" style={{ zIndex: 20, maxWidth: 420, marginBottom: 14 }}>
         <input
-          type="text" value={search}
+          type="text" value={search} aria-label="Search clinician"
           onChange={e => { setSearch(e.target.value); setSelectedId(null); }}
           placeholder="Search clinician..."
-          className="w-full px-3 py-2.5 rounded-lg text-base focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
-          style={{ background: 'var(--g-field)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}
+          style={{ width: '100%', minHeight: 44, padding: '0 14px', borderRadius: 10, fontSize: 14, background: 'var(--g-field)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-hi)' }}
         />
-
         {showList && (
-          <div className="absolute left-4 right-4 top-full mt-1 rounded-lg overflow-hidden max-h-48 overflow-y-auto" style={{ background: 'var(--surface-solid)', border: '1px solid var(--g-divider)', boxShadow: '0 10px 30px rgba(0,0,0,0.4)', zIndex: 50 }}>
+          <div className="absolute left-0 right-0 top-full mt-1 overflow-y-auto" style={{ maxHeight: 260, borderRadius: 12, background: 'var(--surface-solid)', border: '1px solid var(--sl-edge)', boxShadow: 'var(--sl-shadow)', zIndex: 50 }}>
             {filtered.map(c => {
               const d = clinicianData[c.id];
               return (
-                <button key={c.id} onClick={() => selectClinician(c)} className="w-full text-left px-3 py-2.5 flex items-center gap-2.5 hover:bg-white/5 transition-colors">
-                  <div className="w-7 h-7 rounded-md flex items-center justify-center text-sm font-bold text-white flex-shrink-0" style={{ fontFamily: "var(--font-heading)", background: c.group === 'gp' ? '#3b82f6' : c.group === 'nursing' ? '#10b981' : '#a855f7' }}>{c.initials}</div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm text-slate-200 truncate">{c.name}</div>
-                    <div className="text-sm text-slate-400">{c.role}</div>
-                  </div>
-                  {d && <div className="text-right flex-shrink-0">
-                    <div className="text-base font-bold text-emerald-400" style={{ fontFamily: "var(--font-mono)" }}>{d.total}</div>
-                    <div className="text-sm text-slate-400">available</div>
-                  </div>}
+                <button key={c.id} type="button" onClick={() => selectClinician(c)} className="w-full text-left sl-row" style={{ padding: '8px 12px', minHeight: 44, background: 'none', cursor: 'pointer', color: 'var(--g-text-hi)', font: 'inherit', borderLeft: 0, borderRight: 0, borderTop: 0 }}>
+                  <Sq colour={siteOf(c)} size={30}>{c.initials}</Sq>
+                  <span style={{ flex: 1, minWidth: 0, lineHeight: 1.3 }}>
+                    <span className="truncate" style={{ display: 'block' }}>{c.name}</span>
+                    <span className="sl-d" style={{ fontSize: 12 }}>{c.role}</span>
+                  </span>
+                  {d && <span className="text-right" style={{ flex: 'none', lineHeight: 1.2 }}>
+                    <span style={{ display: 'block', fontWeight: 600, color: 'var(--sl-ok-fg)' }}>{d.total}</span>
+                    <span className="sl-d" style={{ fontSize: 12 }}>available</span>
+                  </span>}
                 </button>
               );
             })}
           </div>
         )}
+        {search.length > 0 && !selected && filtered.length === 0 && <p className="sl-d" style={{ fontSize: 13, margin: '6px 0 0' }}>Nobody on the register matches that.</p>}
       </div>
 
-      {/* Detail panel */}
-      {selected && (
-        <div className="px-4 pb-4 space-y-3" style={{ borderTop: '1px solid var(--g-tile)' }}>
-          {/* Clinician header */}
-          <div className="flex items-center gap-3 pt-3">
-            <div className="w-10 h-10 rounded-lg flex items-center justify-center text-base font-bold text-white flex-shrink-0" style={{ fontFamily: "var(--font-heading)", background: selected.group === 'gp' ? '#3b82f6' : selected.group === 'nursing' ? '#10b981' : '#a855f7' }}>{selected.initials}</div>
-            <div className="flex-1">
-              <div className="text-base font-medium text-slate-200">{selected.title ? `${selected.title} ${selected.name}` : selected.name}</div>
-              <div className="text-sm text-slate-400">{selected.role}{selected.sessions ? ` · ${selected.sessions} sessions/week` : ''}</div>
+      {!selected && (
+        comparison.entries.length === 0
+          ? <p className="sl-d" style={{ margin: 0 }}>No routine slots found for anyone on the register in the next 28 days. Search a clinician above to check one person.</p>
+          : (
+            <div>
+              <h3 className="sl-k" style={{ marginBottom: 6 }}>Available routine slots, next 28 days</h3>
+              {ranking}
             </div>
-            <button onClick={clearSelection} className="text-sm text-slate-400 hover:text-slate-300 transition-colors">✕</button>
-          </div>
+          )
+      )}
 
-          {/* 28-day summary */}
-          <div className="text-sm font-medium text-slate-400 uppercase tracking-wider">28-day summary</div>
-          <div className="grid grid-cols-3 gap-2">
-            <div className="glass-inner rounded-xl p-3">
-              <div className="text-sm text-slate-400 mb-1">Available</div>
-              <div className="font-mono-data text-2xl font-bold text-emerald-400 leading-none">{cd.total}</div>
-              <div className="text-sm text-slate-400 mt-1">routine slots</div>
-            </div>
-            <div className="glass-inner rounded-xl p-3">
-              <div className="text-sm text-slate-400 mb-1">Embargoed</div>
-              <div className="font-mono-data text-2xl font-bold text-amber-400 leading-none">{cd.totalEmb}</div>
-              <div className="text-sm text-slate-400 mt-1">routine slots</div>
-            </div>
-            <div className="glass-inner rounded-xl p-3">
-              <div className="text-sm text-slate-400 mb-1">Booking rate</div>
-              <div className="font-mono-data text-2xl font-bold leading-none" style={{ color: bookingRate > 85 ? 'var(--c-red-2)' : bookingRate > 70 ? 'var(--c-amber-2)' : 'var(--c-blue-2)' }}>{bookingRate}%</div>
-              <div className="text-sm text-slate-400 mt-1">{cd.totalBooked} of {totalSlots} filled</div>
-            </div>
-          </div>
-
-          {/* Next 3 available */}
-          <div className="text-sm font-medium text-slate-400 uppercase tracking-wider">Next available routine slots</div>
-          <div className="space-y-1.5">
-            {nextAll.length === 0 && <div className="text-base text-slate-400 text-center py-4">No available slots in the next 28 days</div>}
-            {nextAll.map((slot, i) => (
-              <div key={i} className="glass-inner rounded-lg flex items-center gap-3 px-3 py-2.5">
-                <div className="font-mono-data text-base font-bold flex-shrink-0 w-5 text-center" style={{ color: slot.type === 'available' ? 'var(--c-green-2)' : 'var(--c-amber-2)' }}>{i + 1}</div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-base font-medium text-slate-200">{slot.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-                  <div className="text-sm text-slate-400">{slot.slotType} · {slot.session.toUpperCase()}{slot.loc ? ` · ${slot.loc}` : ''}</div>
-                </div>
-                <span className="text-xs font-semibold px-2 py-0.5 rounded-full flex-shrink-0" style={{
-                  background: slot.type === 'available' ? 'rgba(16,185,129,0.15)' : 'rgba(245,158,11,0.15)',
-                  color: slot.type === 'available' ? 'var(--c-green-2)' : 'var(--c-amber-2)'
-                }}>{slot.type === 'available' ? 'Available' : 'Embargoed'}</span>
-              </div>
-            ))}
-          </div>
-
-          {/* Weekly availability */}
-          <div className="text-sm font-medium text-slate-400 uppercase tracking-wider">Weekly availability</div>
-          <div className="glass-inner rounded-xl p-3">
-            <div className="flex gap-2 items-end" style={{ height: 56 }}>
-              {cd.weeks.map((avail, i) => {
-                const emb = cd.weeksEmb[i];
-                const total = avail + emb;
-                const h = weekMax > 0 ? (total / weekMax) * 100 : 0;
-                const availH = total > 0 ? (avail / total) * h : 0;
-                const embH = total > 0 ? (emb / total) * h : 0;
-                return (
-                  <div key={i} className="flex-1 flex flex-col items-center" style={{ height: '100%' }}>
-                    <div className="flex-1" />
-                    {embH > 0 && <div style={{ height: `${embH}%`, background: '#f59e0b', opacity: 0.6, width: '100%', borderRadius: '3px 3px 0 0' }} />}
-                    {availH > 0 && <div style={{ height: `${availH}%`, background: '#10b981', width: '100%', borderRadius: embH > 0 ? 0 : '3px 3px 0 0' }} />}
-                    <div className="text-sm text-slate-400 mt-1">Wk {i + 1}</div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="flex gap-3 justify-center mt-2">
-              <span className="flex items-center gap-1 text-sm text-slate-400"><span className="w-2 h-2 rounded-sm" style={{ background: '#10b981' }} />Available</span>
-              <span className="flex items-center gap-1 text-sm text-slate-400"><span className="w-2 h-2 rounded-sm" style={{ background: '#f59e0b', opacity: 0.6 }} />Embargoed</span>
-            </div>
-          </div>
-
-          {/* Practice comparison */}
-          <div className="text-sm font-medium text-slate-400 uppercase tracking-wider">Compared to practice</div>
-          <div className="glass-inner rounded-xl p-3">
-            {rank > 0 && (
-              <div className="flex items-center gap-2 mb-3">
-                <span className="text-sm font-medium text-slate-300">Ranked</span>
-                <span className="font-mono-data text-lg font-bold text-emerald-400">{rank}{rank === 1 ? 'st' : rank === 2 ? 'nd' : rank === 3 ? 'rd' : 'th'}</span>
-                <span className="text-sm text-slate-400">of {comparison.entries.length} clinicians by routine availability</span>
-              </div>
-            )}
-            <div className="space-y-0.5">
-              {comparison.entries.map(e => {
-                const isSel = e.id === selected.id;
-                const aboveAvg = e.total >= comparison.avg;
-                const barW = comparison.max > 0 ? (e.total / comparison.max) * 100 : 0;
-                const avgW = comparison.max > 0 ? (comparison.avg / comparison.max) * 100 : 0;
-                return (
-                  <div key={e.id} className="flex items-center gap-2 py-1 px-2 rounded-md" style={{ background: isSel ? 'rgba(16,185,129,0.06)' : 'transparent' }}>
-                    <span className="text-sm font-bold w-7 text-right flex-shrink-0" style={{ fontFamily: "var(--font-heading)", color: isSel ? 'var(--c-green-2)' : 'var(--g-text-mid)' }}>{e.initials}</span>
-                    <div className="flex-1 h-4 rounded overflow-hidden relative" style={{ background: 'var(--g-tile)' }}>
-                      <div className="h-full rounded" style={{ width: `${barW}%`, background: aboveAvg ? 'rgba(16,185,129,0.4)' : 'rgba(245,158,11,0.4)' }} />
-                      <div className="absolute top-0 bottom-0 w-px" style={{ left: `${avgW}%`, background: 'var(--g-text-hi)' }} />
-                    </div>
-                    <span className="text-sm font-bold w-7 text-right flex-shrink-0 font-mono-data" style={{ color: aboveAvg ? 'var(--c-green-2)' : 'var(--c-amber-2)' }}>{e.total}</span>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="flex items-center gap-3 mt-2 text-sm text-slate-400">
-              <span className="flex items-center gap-1"><span className="w-2 h-px" style={{ background: 'var(--g-text-hi)' }} />Avg ({comparison.avg})</span>
-              <span className="text-emerald-400">Above avg</span>
-              <span className="text-amber-400">Below avg</span>
-            </div>
-          </div>
-
-          {/* Insight */}
-          {insight && (
-            <div className="rounded-lg px-3 py-2.5 flex flex-wrap gap-2" style={{ background: 'var(--g-tile-2)', borderLeft: '3px solid #10b981' }}>
-              {insight.map((p, i) => (
-                <span key={i} className="text-sm" style={{ color: p.colour, fontWeight: 500 }}>{p.text}{i < insight.length - 1 ? ' · ' : ''}</span>
-              ))}
-            </div>
-          )}
+      {selected && !cd && (
+        <div className="sl-in sl-sb" style={{ padding: '12px 14px' }}>
+          <span><strong style={{ color: 'var(--g-text-max)' }}>{selected.title ? `${selected.title} ${selected.name}` : selected.name}</strong> <span className="sl-d">has no routine slots on the export in the next 28 days.</span></span>
+          <button type="button" onClick={clearSelection} className="sl-btn sl-btn-sm">Back to everyone</button>
         </div>
       )}
 
-      {/* Empty state */}
-      {!selected && !showList && (
-        /* #5: was a full-height EmptyState card — an illustration and two
-           lines of prose before anyone had typed. One quiet line; the card
-           grows when there is something to show. */
-        <div className="rounded-lg px-3 py-2 text-sm" style={{ color: 'var(--meta)', background: 'var(--g-tile-2)', border: '1px solid var(--g-border)' }}>
-          Search a clinician above to see their routine slots and weekly pattern.
+      {selected && cd && (
+        <div className="flex flex-col" style={{ gap: 14 }}>
+          <div className="sl-r" style={{ gap: 12 }}>
+            <Sq colour={siteOf(selected)} size={44}>{selected.initials}</Sq>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="sl-h" style={{ fontSize: 20, fontWeight: 500, color: 'var(--g-text-max)', lineHeight: 1.2 }}>{selected.title ? `${selected.title} ${selected.name}` : selected.name}</div>
+              <div className="sl-d" style={{ fontSize: 13 }}>{selected.role}{selected.sessions ? ` · ${selected.sessions} sessions/week` : ''}</div>
+            </div>
+            <button type="button" onClick={clearSelection} className="sl-btn sl-btn-sm">Back to everyone</button>
+          </div>
+
+          {insight && (
+            <div className="flex flex-wrap" style={{ gap: 6 }}>
+              {insight.map((p, i) => (
+                <span key={i} className="sl-chip sl-chip-mute" style={{ color: tone[p.colour] || undefined }}>{p.text}</span>
+              ))}
+            </div>
+          )}
+
+          <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 170px), 1fr))', gap: 10 }}>
+            <Stat label="Available" value={cd.total} tone="ok" sub="routine slots, 28 days" />
+            <Stat label="Embargoed" value={cd.totalEmb} tone="tight" sub="routine slots, 28 days" />
+            <div className="sl-in" style={{ padding: '14px 16px' }}>
+              <div className="sl-d" style={{ fontSize: 13 }}>Booking rate</div>
+              <div className="sl-h" style={{ fontSize: 26, fontWeight: 500, lineHeight: 1.2, marginTop: 2, color: rateFg }}>{bookingRate}%</div>
+              <div className="sl-d" style={{ fontSize: 13, marginTop: 1 }}>{cd.totalBooked} of {totalSlots} filled</div>
+            </div>
+          </div>
+
+          <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 14 }}>
+            <section>
+              <h3 className="sl-k" style={{ marginBottom: 6 }}>Next available routine slots</h3>
+              {nextAll.length === 0 && <p className="sl-d" style={{ margin: 0, padding: '10px 0' }}>No available slots in the next 28 days</p>}
+              {nextAll.map((slot, i) => (
+                <div key={i} className="sl-row" style={{ padding: '9px 0' }}>
+                  <DateBlock day={slot.date.getDate()} month={slot.date.toLocaleDateString('en-GB', { month: 'short' })} size={44} />
+                  <span style={{ flex: 1, minWidth: 0, lineHeight: 1.35 }}>
+                    <span style={{ display: 'block', color: 'var(--g-text-max)' }}>{slot.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+                    <span className="sl-d" style={{ fontSize: 13 }}>{slot.slotType} · {slot.session.toUpperCase()}{slot.loc ? ` · ${slot.loc}` : ''}</span>
+                  </span>
+                  <Chip tone={slot.type === 'available' ? 'ok' : 'tight'}>{slot.count} {slot.type === 'available' ? 'available' : 'embargoed'}</Chip>
+                </div>
+              ))}
+
+              <h3 className="sl-k" style={{ margin: '16px 0 6px' }}>Weekly availability</h3>
+              <div className="sl-in" style={{ padding: '12px 14px' }}>
+                <div className="flex items-end" style={{ gap: 10, height: 96 }}>
+                  {cd.weeks.map((avail, i) => {
+                    const emb = cd.weeksEmb[i];
+                    const total = avail + emb;
+                    const h = weekMax > 0 ? (total / weekMax) * 100 : 0;
+                    return (
+                      <div key={i} className="flex flex-col items-center" style={{ flex: 1, height: '100%' }} title={`Week ${i + 1}: ${avail} available, ${emb} embargoed`}>
+                        <span style={{ fontSize: 12, color: 'var(--g-text-soft)' }}>{total}</span>
+                        <div className="flex flex-col justify-end" style={{ flex: 1, width: '100%', maxWidth: 56 }}>
+                          <div style={{ height: `${h}%`, minHeight: total > 0 ? 3 : 0, borderRadius: 6, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                            {emb > 0 && <div style={{ flex: emb, background: 'var(--sl-tight)' }} />}
+                            {avail > 0 && <div style={{ flex: avail, background: 'var(--sl-ok)' }} />}
+                          </div>
+                        </div>
+                        <span className="sl-d" style={{ fontSize: 12, marginTop: 4 }}>Wk {i + 1}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="sl-d flex justify-center" style={{ gap: 14, fontSize: 12, marginTop: 8 }}>
+                  <span className="sl-r" style={{ gap: 6 }}><span className="sl-tile sl-ok" style={{ width: 12, height: 12, borderRadius: 3 }} />Available</span>
+                  <span className="sl-r" style={{ gap: 6 }}><span className="sl-tile sl-tight" style={{ width: 12, height: 12, borderRadius: 3 }} />Embargoed</span>
+                </div>
+              </div>
+            </section>
+
+            <section>
+              <h3 className="sl-k" style={{ marginBottom: 6 }}>Compared to practice</h3>
+              {rank > 0 && (
+                <p style={{ margin: '0 0 8px' }}>
+                  Ranked <span className="sl-h" style={{ fontSize: 20, fontWeight: 500, color: 'var(--sl-ok-fg)' }}>{ordinal(rank)}</span>{' '}
+                  <span className="sl-d">of {comparison.entries.length} clinicians by routine availability</span>
+                </p>
+              )}
+              {ranking}
+            </section>
+          </div>
         </div>
       )}
     </div>

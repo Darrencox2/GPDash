@@ -196,7 +196,7 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
   // they can be without crowding: every pixel they give up is a pixel of
   // name, and a name that fits on one line is the difference between
   // reading a session and parsing it.
-  const GRID = { display: 'grid', gridTemplateColumns: `112px repeat(${cols}, minmax(0, 1fr))`, gap: 2 };
+  const GRID = { display: 'grid', gridTemplateColumns: `112px repeat(${cols}, minmax(0, 1fr))`, gap: 4 };
 
   // ── the detail strip ──────────────────────────────────────────────────
   // It used to be a column down the right, which cost the grid 250px and
@@ -205,49 +205,49 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
   // fills it with what that person is actually booked to do, by slot type.
   const types = peek ? Object.entries(peek.c.types || {}).sort((a, b) => b[1] - a[1]) : [];
   const detailPanel = (
-    <div className="rounded-xl px-3 py-2 mb-3 flex items-center gap-4 flex-wrap"
-      style={{ background: 'var(--g-tile-2)', border: '1px solid var(--g-border)', minHeight: 58 }}>
+    <div className="sl-in flex items-center gap-4 flex-wrap"
+      style={{ padding: '10px 14px', marginBottom: 12, minHeight: 58 }}>
       {!peek ? (
-        <div className="text-[12px]" style={{ color: 'var(--meta)' }}>
-          <span className="label-caps mr-2" style={{ color: 'var(--meta)' }}>Clinician detail</span>
+        <div className="sl-d" style={{ fontSize: 13 }}>
+          <span className="sl-k" style={{ marginRight: 8 }}>Clinician detail</span>
           Point at any name below to see the slot types they are running that session.
         </div>
       ) : (
         <>
           <div style={{ minWidth: 190 }}>
-            <div className="label-caps" style={{ color: 'var(--meta)' }}>
+            <div className="sl-k">
               {peek.day} {peek.session} · {peek.site}
             </div>
-            <div className="text-[14px] font-semibold leading-tight flex items-center gap-2" style={{ color: peek.c.duty ? DUTY.fg : 'var(--g-text-hi)' }}>
+            <div className="text-[15px] font-semibold leading-tight flex items-center gap-2" style={{ color: peek.c.duty ? DUTY.fg : 'var(--g-text-max)' }}>
               {displayName(peek.c.name, teamClin)}
               {peek.c.duty && (
-                <span className="text-[10px] font-bold rounded px-1.5"
+                <span className="text-[11px] font-bold rounded px-1.5"
                   style={{ background: DUTY.bg, border: `1px solid ${DUTY.bd}`, color: DUTY.fg }}>duty</span>
               )}
             </div>
           </div>
-          <div className="flex items-center gap-1.5 flex-wrap flex-1" style={{ minWidth: 0, borderLeft: '1px solid var(--g-border)', paddingLeft: 12 }}>
+          <div className="flex items-center gap-1.5 flex-wrap flex-1" style={{ minWidth: 0, borderLeft: '1px solid var(--sl-line)', paddingLeft: 12 }}>
             {types.map(([type, n]) => {
               const kind = urgentSet.has(type) ? 'urgent' : routineSet.has(type) ? 'routine' : 'other';
-              const col = kind === 'urgent' ? 'var(--c-red)' : kind === 'routine' ? 'var(--c-green)' : 'var(--g-text-faint)';
+              const col = kind === 'urgent' ? 'var(--sl-short-fg)' : kind === 'routine' ? 'var(--sl-ok-fg)' : 'var(--g-text-mid)';
               return (
-                <span key={type} className="text-[11.5px] rounded px-1.5 py-0.5 flex items-baseline gap-1.5"
-                  style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: kind === 'other' ? 'var(--meta)' : 'var(--g-text-hi)' }}>
+                <span key={type} className="sl-chip sl-chip-mute" title={kind === 'other' ? 'Not on the urgent or routine lists' : `Counts as ${kind}`}
+                  style={{ fontSize: 12, color: kind === 'other' ? 'var(--g-text-mid)' : 'var(--g-text-hi)' }}>
                   {type}
-                  <span className="font-mono-data font-bold" style={{ color: col }}>{n}</span>
+                  <span style={{ fontWeight: 700, color: col }}>{n}</span>
                 </span>
               );
             })}
-            {!types.length && <span className="text-[12px]" style={{ color: 'var(--g-text-faint)' }}>No slots recorded.</span>}
+            {!types.length && <span className="sl-d" style={{ fontSize: 13 }}>No slots recorded.</span>}
           </div>
           <div className="text-right" style={{ flex: 'none' }}>
-            <div className="text-[11px]" style={{ color: 'var(--meta)' }}>bookable</div>
-            <div className="font-mono-data text-[15px] font-bold leading-tight" style={{ color: peek.c.offering ? 'var(--c-green)' : 'var(--c-amber)' }}>
+            <div className="sl-d" style={{ fontSize: 12 }}>bookable</div>
+            <div className="sl-h text-[20px] font-medium leading-tight" style={{ color: peek.c.offering ? 'var(--sl-ok-fg)' : 'var(--sl-tight-fg)' }}>
               {peek.c.urgent + peek.c.routine}
             </div>
           </div>
           {!peek.c.offering && (
-            <div className="text-[11px]" style={{ color: 'var(--c-amber)', maxWidth: 220, lineHeight: 1.4, flex: 'none' }}>
+            <div style={{ fontSize: 12, color: 'var(--sl-tight-fg)', maxWidth: 220, lineHeight: 1.4, flex: 'none' }}>
               Here, but nothing bookable{peek.c.other > 0 ? ' - none of these types are on the urgent or routine lists' : ''}
             </div>
           )}
@@ -257,53 +257,61 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
   );
 
   return (
-    <div className="p-4">
+    <div style={{ padding: '14px 18px 16px' }}>
       {/* Nav + filter. The red shortfall banner that used to sit here is
           gone: every short session already carries a red bar and a deficit
           in the grid, so the banner was the same alarm twice, louder. */}
       <div className="flex items-center gap-3 mb-3 flex-wrap">
         <div className="flex items-center gap-1">
-          <button onClick={() => setOffset(o => o - 1)} className="px-2 py-1 rounded-md" style={{background:'var(--g-tile)', border:'1px solid var(--g-border-2)', color:'var(--g-text-mid)'}}>&#8249;</button>
-          <button onClick={() => setOffset(0)} className="px-2.5 py-1 rounded-md text-[11px] font-semibold" style={{background: offset === 0 ? 'var(--accent-soft)' : 'var(--g-tile)', border:'1px solid var(--g-border-2)', color: offset === 0 ? 'var(--accent-text)' : 'var(--meta)'}}>This week</button>
-          <button onClick={() => setOffset(o => o + 1)} className="px-2 py-1 rounded-md" style={{background:'var(--g-tile)', border:'1px solid var(--g-border-2)', color:'var(--g-text-mid)'}}>&#8250;</button>
+          <button type="button" aria-label="Previous week" onClick={() => setOffset(o => o - 1)} className="sl-btn" style={{ padding: '0 14px', fontSize: 18 }}>&#8249;</button>
+          <button type="button" onClick={() => setOffset(0)} aria-pressed={offset === 0} className="sl-btn" style={offset === 0 ? { borderColor: 'var(--accent-2)', background: 'var(--accent-soft)', color: 'var(--accent-text)' } : undefined}>This week</button>
+          <button type="button" aria-label="Next week" onClick={() => setOffset(o => o + 1)} className="sl-btn" style={{ padding: '0 14px', fontSize: 18 }}>&#8250;</button>
         </div>
-        <span className="text-xs" style={{ color: 'var(--meta)' }}>w/c {weekLabel}</span>
+        <span className="sl-h" style={{ fontSize: 16, color: 'var(--g-text-max)' }}>Week of {weekLabel}</span>
         <StaffFilter options={roleOptions} selected={activeRoles}
           onChange={(next) => setRoles(next.length ? next : configuredRoles)}
           allLabel="Counting all staff" width={230} hintLabel="people" />
-        <span className="ml-auto text-[11px] flex items-center gap-2 flex-wrap" style={{ color: 'var(--meta)' }}>
-          <span className="flex items-center gap-1">
-            <span style={{ width: 16, height: 4, borderRadius: 999, background: '#10b981', display: 'inline-block' }} />meets the minimum
+        <span className="ml-auto sl-d flex items-center flex-wrap" style={{ fontSize: 12, gap: '4px 12px' }}>
+          <span className="flex items-center gap-1.5">
+            <span className="sl-tile sl-ok" style={{ width: 12, height: 12, borderRadius: 3 }} />meets the minimum
           </span>
-          <span className="flex items-center gap-1">
-            <span style={{ width: 9, height: 4, borderRadius: 999, background: '#ef4444', display: 'inline-block' }} />short
+          <span className="flex items-center gap-1.5">
+            <span className="sl-tile sl-short" style={{ width: 12, height: 12, borderRadius: 3 }} />short
           </span>
           <span className="px-1 rounded" style={{ background: DUTY.bg, border: `1px solid ${DUTY.bd}`, color: DUTY.fg }}>duty</span>
-          &#183; dimmed = no bookable slots
+          <span>struck through = no bookable slots</span>
         </span>
       </div>
 
       {detailPanel}
 
-      <div style={GRID}>
+      {sites.length === 0 && (
+        <p className="sl-d" style={{ margin: '0 0 12px' }}>
+          No sites are set up for this practice, so there are no site rows to show. Sites are added on the Rooms page.
+        </p>
+      )}
+      {/* On a phone ten session columns cannot fit, so the grid scrolls
+          inside its own strip there; from a laptop up it fits the page. */}
+      <div style={{ overflowX: 'auto' }}>
+      <div style={GRID} className="min-w-[900px] lg:min-w-0">
 
         {/* day header, each spanning its own sessions */}
         <div />
         {days.map((d) => (
           <div key={`d-${d.iso}`} className="text-center pb-1"
-            style={{ gridColumn: `span ${sessionKeys.length}`, borderBottom: d.isToday ? '2px solid var(--accent)' : '1px solid var(--g-border-2)' }}>
-            <div className="text-xs font-semibold" style={{ color: d.isToday ? 'var(--accent-text)' : 'var(--g-text-hi)' }}>
-              {d.dayName} <span className="font-normal" style={{ color: 'var(--meta)' }}>{d.dt.getDate()} {d.dt.toLocaleDateString('en-GB', { month: 'short' })}</span>
+            style={{ gridColumn: `span ${sessionKeys.length}`, borderBottom: d.isToday ? '2px solid var(--accent-2)' : '1px solid var(--sl-line)' }}>
+            <div className="sl-h" style={{ fontSize: 15, color: d.isToday ? 'var(--accent-text)' : 'var(--g-text-soft)' }}>
+              {d.dayName} <span className="sl-d" style={{ fontSize: 13 }}>{d.dt.getDate()} {d.dt.toLocaleDateString('en-GB', { month: 'short' })}{d.isToday ? ' \u00b7 today' : ''}</span>
             </div>
-            {d.closed && <div className="text-[11px]" style={{ color: 'var(--c-amber)' }}>{d.closedReason || 'Closed'}</div>}
+            {d.closed && <div className="sl-d" style={{ fontSize: 12 }}>{d.closedReason || 'Closed'}</div>}
           </div>
         ))}
 
         {/* session header, the column the grid is actually keyed on */}
         <div />
         {days.map((d) => sessionKeys.map((k) => (
-          <div key={`s-${d.iso}-${k}`} className="text-center label-caps pb-1"
-            style={{ color: d.isToday ? 'var(--accent-text)' : 'var(--meta)' }}>
+          <div key={`s-${d.iso}-${k}`} className="text-center sl-k pb-1"
+            style={{ fontSize: 11, color: d.isToday ? 'var(--accent-text)' : undefined }}>
             {SESSION_LABELS[k]}
           </div>
         )))}
@@ -314,11 +322,11 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
             <div className="flex items-stretch gap-2 py-1">
               {/* The site's colour as a full-height strip: a dot this small
                   was doing almost nothing to tie a row to its site. */}
-              <span style={{ width: 5, borderRadius: 3, background: site.colour || '#64748b', flex: 'none' }} />
+              <span style={{ width: 4, borderRadius: 3, background: site.colour || 'var(--g-text-mid)', flex: 'none' }} />
               <div className="min-w-0 pt-1">
-                <div className="text-[13px] font-semibold leading-tight" style={{ color: 'var(--g-text-hi)' }}>{site.name}</div>
+                <div className="text-[14px] font-semibold leading-tight" style={{ color: 'var(--g-text-max)' }}>{site.name}</div>
                 {thresholdFor(site) != null && (
-                  <div className="text-[11px]" style={{ color: 'var(--meta)' }}>min {thresholdFor(site)}</div>
+                  <div className="sl-d" style={{ fontSize: 12 }}>minimum {thresholdFor(site)}</div>
                 )}
               </div>
             </div>
@@ -327,9 +335,9 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
               // same dash repeated per column.
               if (d.closed) {
                 return (
-                  <div key={`${site.name}-${d.iso}-closed`} className="rounded-lg text-[11px] text-center py-2"
-                    style={{ gridColumn: `span ${sessionKeys.length}`, background: 'var(--g-tile-2)', border: '1px solid var(--g-border)', color: 'var(--meta)' }}>
-                    &mdash;
+                  <div key={`${site.name}-${d.iso}-closed`} className="sl-in sl-d text-[12px] text-center py-2 flex items-center justify-center"
+                    style={{ gridColumn: `span ${sessionKeys.length}`, background: 'transparent', borderStyle: 'dashed', borderRadius: 10 }}>
+                    {d.closedReason || 'Closed'}
                   </div>
                 );
               }
@@ -339,33 +347,37 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
                 const min = entry?.threshold ?? null;
                 if (!ses) {
                   return (
-                    <div key={`${site.name}-${d.iso}-${k}`} className="rounded-lg text-[11px] text-center py-2"
-                      style={{ background: 'var(--g-tile-2)', border: '1px solid var(--g-border)', color: 'var(--g-text-faint)' }}>
+                    <div key={`${site.name}-${d.iso}-${k}`} title="Nobody at this site this session" className="sl-in sl-d text-[12px] text-center py-2"
+                      style={{ background: 'transparent', borderStyle: 'dashed', borderRadius: 10 }}>
                       &ndash;
                     </div>
                   );
                 }
                 const short = ses.state === 'short';
                 const deficit = short && min != null ? min - ses.offering : 0;
-                const fill = short ? '#ef4444' : '#10b981';
+                const fill = short ? 'var(--sl-short)' : 'var(--sl-ok)';
                 const pct = min ? Math.max(6, Math.min(100, (ses.offering / Math.max(min, ses.offering)) * 100)) : 100;
                 // The engine returns anyone offering first, so the first
                 // non-offering name is where the quiet half begins.
                 const firstDim = ses.clins.findIndex((c) => !c.offering);
                 return (
-                  <div key={`${site.name}-${d.iso}-${k}`} className="rounded-lg px-1 py-1 flex flex-col"
-                    style={{ minHeight: rowMin, background: short ? 'rgba(239,68,68,0.08)' : 'var(--g-tile-3)', border: `1px solid ${short ? 'rgba(239,68,68,0.32)' : 'var(--g-border)'}` }}>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-[11px] font-bold font-mono-data" style={{ color: short ? 'var(--c-red)' : 'var(--g-text-hi)' }}>
-                        {ses.offering}{deficit > 0 && <span> ({'\u2212'}{deficit})</span>}
+                  <div key={`${site.name}-${d.iso}-${k}`} className="sl-in flex flex-col"
+                    style={{ minHeight: rowMin, padding: 4, borderRadius: 10, borderColor: short ? 'var(--sl-short)' : undefined }}>
+                    {/* How many are offering bookable slots, as a solid tile in
+                        the session's state; urgent and routine slots beside it. */}
+                    <div className="flex items-center gap-1.5">
+                      <span className={`sl-tile ${short ? 'sl-short' : min != null ? 'sl-ok' : 'sl-none'}`}
+                        title={min != null ? `${ses.offering} offering bookable slots, minimum ${min}` : `${ses.offering} offering bookable slots (no minimum set)`}
+                        style={{ flexDirection: 'row', gap: 3, minWidth: 26, height: 24, padding: '0 6px', fontSize: 13, borderRadius: 6 }}>
+                        {ses.offering}{deficit > 0 && <span style={{ fontSize: 11 }}>{'\u2212'}{deficit}</span>}
                       </span>
-                      <span className="ml-auto text-[11px] font-mono-data" style={{ color: 'var(--meta)' }}>{ses.urgent}u {ses.routine}r</span>
+                      <span className="ml-auto sl-d text-[11px]" title={`${ses.urgent} urgent and ${ses.routine} routine slots`} style={{ whiteSpace: 'nowrap' }}>{ses.urgent}u {ses.routine}r</span>
                     </div>
                     <div className="mt-0.5 flex-1">
                       {ses.clins.map((c, i) => (
                         <Fragment key={c.name + i}>
                           {i === firstDim && i > 0 && (
-                            <div style={{ borderTop: '1px dashed var(--g-border-2)', margin: '3px 0 2px' }} />
+                            <div style={{ borderTop: '1px dashed var(--sl-btn-bd)', margin: '3px 0 2px' }} />
                           )}
                           <div
                             onMouseEnter={() => setPeek({ c, site: site.name, day: d.dayName, session: SESSION_LABELS[k] })}
@@ -373,18 +385,18 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
                             style={c.duty
                               ? { background: DUTY.bg, border: `1px solid ${DUTY.bd}`, color: DUTY.fg, borderRadius: 4, padding: '0 3px', fontWeight: 700, cursor: 'default' }
                               : c.offering
-                                ? { color: 'var(--g-text-hi)', cursor: 'default' }
+                                ? { color: 'var(--g-text-soft)', cursor: 'default' }
                                 // Was --meta against #cbd5e1 - barely a
                                 // difference. Faint ink, and struck through,
                                 // so "offering nothing" reads without colour.
-                                : { color: 'var(--g-text-faint)', fontStyle: 'italic', textDecoration: 'line-through', textDecorationThickness: '1px', cursor: 'default' }}>
+                                : { color: 'var(--g-text-mid)', fontStyle: 'italic', textDecoration: 'line-through', textDecorationThickness: '1px', cursor: 'default' }}>
                             {gridName(displayName(c.name, teamClin))}
                           </div>
                         </Fragment>
                       ))}
                     </div>
                     {min != null && (
-                      <div style={{ height: 4, borderRadius: 999, background: 'var(--g-line)', marginTop: 4, overflow: 'hidden', flex: 'none' }}>
+                      <div style={{ height: 4, borderRadius: 999, background: 'var(--sl-track)', marginTop: 4, overflow: 'hidden', flex: 'none' }}>
                         <div style={{ width: `${pct}%`, height: '100%', borderRadius: 999, background: fill }} />
                       </div>
                     )}
@@ -399,27 +411,27 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
         {days.some((d) => !d.closed && !d.hasData) && (
           <Fragment>
             <div className="flex items-stretch gap-2 py-1">
-              <span style={{ width: 5, borderRadius: 3, border: '1px dashed var(--g-border-strong)', flex: 'none' }} />
-              <div className="text-[12px] font-semibold leading-tight pt-1" style={{ color: 'var(--meta)' }}>
+              <span style={{ width: 4, borderRadius: 3, border: '1px dashed var(--g-text-mid)', flex: 'none' }} />
+              <div className="sl-d text-[13px] font-semibold leading-tight pt-1">
                 Rota projection
-                <div className="font-normal text-[11px]">no export yet</div>
+                <div className="font-normal text-[12px]">no export yet</div>
               </div>
             </div>
             {days.map((d) => {
               if (d.closed || d.hasData || !d.projection) {
                 return (
-                  <div key={`proj-${d.iso}`} className="rounded-lg text-[11px] text-center py-2"
-                    style={{ gridColumn: `span ${sessionKeys.length}`, background: 'var(--g-tile-2)', border: '1px dashed var(--g-border-2)', color: 'var(--g-text-faint)' }}>
+                  <div key={`proj-${d.iso}`} className="sl-in sl-d text-[12px] text-center py-2"
+                    style={{ gridColumn: `span ${sessionKeys.length}`, background: 'transparent', borderStyle: 'dashed', borderRadius: 10 }}>
                     &mdash;
                   </div>
                 );
               }
               const KEY = { am: 'M', pm: 'A', eve: 'E' };
               return sessionKeys.map((k) => (
-                <div key={`proj-${d.iso}-${k}`} className="rounded-lg px-1 py-1"
-                  style={{ background: 'var(--g-tile-2)', border: '1px dashed var(--g-border-2)' }}>
+                <div key={`proj-${d.iso}-${k}`} className="sl-in"
+                  style={{ padding: 5, background: 'transparent', borderStyle: 'dashed', borderRadius: 10 }}>
                   {(d.projection[KEY[k]] || []).map((nm, i) => (
-                    <div key={nm + i} className="text-[11px] leading-tight" style={{ color: 'var(--meta)' }}>
+                    <div key={nm + i} className="sl-d text-[12px] leading-snug">
                       {gridName(displayName(nm, teamClin))}
                     </div>
                   ))}
@@ -428,6 +440,7 @@ export default function CapacityWeek({ data, hs, huddleData, sites, capacityStaf
             })}
           </Fragment>
         )}
+      </div>
       </div>
     </div>
   );

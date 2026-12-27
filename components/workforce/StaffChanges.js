@@ -2,15 +2,17 @@
 // ═══════════════════════════════════════════════════════════════════════════
 // Staff Changes — the shape of the team across the year
 // ═══════════════════════════════════════════════════════════════════════════
-// People down the left (live from the register), months along the bottom
-// (April-anchored, pageable), events in the squares, the capacity line on
-// top. Only events + planned people persist; see lib/staff-plan.js.
-import { Headline } from '@/components/ui';
+// People down the left (live from the register), months across, a change
+// in the square of the month it happens. It opens on the six months from
+// now beside a bar for each month; the year view (April-anchored, pageable)
+// puts the day-by-day capacity line on top of the same columns. Only events
+// + planned people persist; see lib/staff-plan.js.
 import { staffHeadline } from '@/lib/headline';
 import { useMemo, useState, useEffect } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { canEditPracticeData } from '@/lib/permissions';
 import StaffFilter, { staffRoleOptions, usePersistedRoles } from '@/components/ui/StaffFilter';
+import { PageTop, Panel, Chip, Seg, useShell } from '@/components/ui/slate';
 import { applyTransition } from '@/lib/status-transitions';
 import { logEvent, toLocalIso } from '@/lib/data';
 import { classifyStaffRole } from '@/lib/site-staffing';
@@ -21,50 +23,17 @@ import {
   changeDeltas, signedSessions, sessionsOn, stampFromSessions,
 } from '@/lib/staff-plan';
 import CapacityChart, { EVENT_TONE, GRID_COLS } from '@/components/workforce/CapacityChart';
+import { ADD_PERSON_FLAG } from '@/components/team/people-view';
+import { roleCode, isTemporaryRole, eventTitle, fmtDate } from './staff/labels';
+import { CellEditor, PlannedPersonEditor, AddPersonDialog, PickPersonDialog } from './staff/Editors';
+
+export { roleCode, eventTitle };
 
 const ROLE_FILTER_KEY = 'gpdash-staff-changes-roles';
-
-// Planned people have no initials, so the initials slot carries their role
-// instead — which is the only thing that tells a locum apart from a hire.
-// Temporary cover reads amber, a permanent appointment reads green: the
-// difference matters to a plan in a way the name alone cannot show.
-const isTemporaryRole = (role) => /locum|temp|bank|agency/i.test(String(role || ''));
-export function roleCode(role) {
-  const r = String(role || '').toLowerCase();
-  if (/locum/.test(r)) return 'LOC';
-  if (/partner/.test(r)) return 'PTR';
-  if (/salaried/.test(r)) return 'SAL';
-  if (/registrar|trainee|st[1-4]/.test(r)) return 'REG';
-  if (/nurse|anp|acp/.test(r)) return 'NUR';
-  if (/hca|healthcare assistant|phleb/.test(r)) return 'HCA';
-  if (/pharmac/.test(r)) return 'PHA';
-  if (/physio/.test(r)) return 'PHY';
-  return String(role || 'NEW').replace(/[^a-z]/gi, '').slice(0, 3).toUpperCase() || 'NEW';
-}
-
-const fmtDate = (iso) => {
-  if (!iso) return '';
-  const d = new Date(iso + 'T12:00:00');
-  return isNaN(d) ? iso : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-};
-// One line describing an event, used for the audit trail, the running
-// list and the cell tooltip - so all three always say the same thing.
-export function eventTitle(e) {
-  if (!e) return '';
-  // Events recorded before exact dates existed only know their month, so
-  // fall back to the month rather than printing "from  to ".
-  const monthWord = (mk) => (mk ? `${monthLabel(mk)} ${mk.slice(0, 4)}` : 'an unknown date');
-  const from = e.startDate ? fmtDate(e.startDate) : monthWord(e.month);
-  const to = e.endDate ? fmtDate(e.endDate) : monthWord(e.toMonth || e.month);
-  switch (e.type) {
-    case 'join': return e.sessions != null ? `Joins on ${e.sessions} sessions a week from ${from}` : `Joins on their rota sessions from ${from}`;
-    case 'leave': return `Leaves ${e.startDate ? 'on ' : 'in '}${e.startDate ? fmtDate(e.endDate || e.startDate) : monthWord(e.month)}`;
-    case 'temp_leave': return `${(e.reason || 'away').charAt(0).toUpperCase()}${(e.reason || 'away').slice(1)} from ${from} to ${to}`;
-    case 'change': return `Sessions change ${e.fromSessions != null ? `from ${e.fromSessions} ` : ''}to ${e.sessions} a week from ${from}`;
-    default: return e.type;
-  }
-}
-const EV_STYLE = EVENT_TONE;
+const HALF_COLS = 'minmax(150px, 1.7fr) repeat(6, minmax(0, 1fr))';
+const cap = (w) => `${String(w).charAt(0).toUpperCase()}${String(w).slice(1)}`;
+const dayOf = (iso) => Number(String(iso || '').slice(8, 10)) || '';
+const TYPE_WORD = { join: 'Joins', leave: 'Leaves', temp_leave: 'Away', change: 'Sessions' };
 
 export default function StaffChanges({ data, saveData }) {
   const canEdit = canEditPracticeData(data);
@@ -72,7 +41,13 @@ export default function StaffChanges({ data, saveData }) {
   // The rota figure on each row is TODAY's; the walks need to know where
   // today falls to tell a change that has happened from one still to come.
   const today = toLocalIso(new Date());
-  const [viewStart, setViewStart] = useState(() => aprilStart());
+  // Two windows on the same plan: the six months from now (what the page
+  // opens on), or the April-to-April year with the day-by-day line above it.
+  const [span, setSpan] = useState('half');
+  const [viewStart, setViewStart] = useState(todayMk);
+  const [rowsMode, setRowsMode] = useState('changes');   // 'changes' | 'all'
+  const [pickOpen, setPickOpen] = useState(false);
+  const { navigate } = useShell();
   const [per1000, setPer1000] = useState(false);
   const [chartView, setChartView] = useState('level');
   const [editor, setEditor] = useState(null);          // { personRef, month }
@@ -85,7 +60,20 @@ export default function StaffChanges({ data, saveData }) {
   const [listSizeByMonth, setListSizeByMonth] = useState(null);
 
   const plan = data?.staffPlan || { plannedPeople: [], events: [] };
-  const months = useMemo(() => monthRange(viewStart, 13), [viewStart]);
+  const year = span === 'year';
+  const months = useMemo(() => monthRange(viewStart, year ? 13 : 6), [viewStart, year]);
+  const homeStart = year ? aprilStart() : todayMk;
+  const pageBy = year ? 12 : 6;
+  const changeSpan = (next) => { setSpan(next); setViewStart(next === 'year' ? aprilStart() : todayMk); };
+
+  // People sends "Add a person" here: planned people live on this page.
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem(ADD_PERSON_FLAG) !== '1') return;
+      sessionStorage.removeItem(ADD_PERSON_FLAG);
+      if (canEdit) setAddOpen(true);
+    } catch { /* no session storage: the dialog is one click away */ }
+  }, [canEdit]);
 
   // NHS-published monthly list sizes for the per-1,000 view (sparse; the
   // engine carries the nearest earlier value forward).
@@ -260,6 +248,7 @@ export default function StaffChanges({ data, saveData }) {
       `${name} (${role}) added as a planned person in staff changes by ${whoAmI}`
     );
     setAddOpen(false); setNewPerson({ name: '', role: 'Salaried GP' });
+    setRowsMode('all');
     // Planned people join the bottom of a long grid, well below the fold,
     // so adding one looked like nothing happening at all. Take the eye
     // there and hold it for a moment.
@@ -382,265 +371,313 @@ export default function StaffChanges({ data, saveData }) {
 
   // The square shows the MOVE. A join still names the level it starts at
   // (starting on 6 is a fact about the person, not a change to them), but a
-  // sessions change reads "+2" — the absolute was being read as a workload.
-  const chipText = (e) => {
-    if (e.type === 'join') return `▶ ${e.sessions ?? ''}`;
-    if (e.type === 'leave') return '■ leaves';
-    if (e.type === 'temp_leave') return `⏸ ${e.reason || 'away'}`;
+  // sessions change reads "+2" - the absolute was being read as a workload.
+  // The six-month view has room for words; the year view keeps them short.
+  const chipText = (e, mk) => {
+    if (e.type === 'join') return year ? `Joins ${e.sessions ?? ''}`.trim() : (e.sessions != null ? `Starts on ${e.sessions}` : 'Starts');
+    if (e.type === 'leave') return year ? 'Leaves' : `Leaves ${dayOf(e.endDate || e.startDate)}`.trim();
+    if (e.type === 'temp_leave') {
+      const endMk = e.toMonth || e.month;
+      if (mk === e.month) return !year && endMk === mk && e.endDate ? `${cap(e.reason || 'away')} to ${dayOf(e.endDate)}` : cap(e.reason || 'away');
+      return mk === endMk && e.endDate ? `To ${dayOf(e.endDate)}` : 'Away';
+    }
     const d = deltas[e.id];
-    return Number.isFinite(d) ? signedSessions(d) : `${e.sessions}`;
+    if (!Number.isFinite(d)) return year ? `${e.sessions}` : `To ${e.sessions} sessions`;
+    return year ? signedSessions(d) : `${signedSessions(d)} ${Math.abs(d) === 1 ? 'session' : 'sessions'}`;
   };
 
-  const S = { chip: (t) => ({
-    fontFamily: 'var(--font-mono)', fontSize: 10, fontWeight: 700, padding: '1px 4px', borderRadius: 5,
-    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%',
-    background: EV_STYLE[t].bg, border: `1px solid ${EV_STYLE[t].bd}`, color: EV_STYLE[t].fg,
-  }) };
+  const withChange = people.filter(p => p.id === justAdded || months.some(mk => cellEvents(p.id, mk).length > 0));
+  const shown = rowsMode === 'all' ? people : withChange;
+  const cols = year ? GRID_COLS : HALF_COLS;
+  const lastMk = months[months.length - 1];
+  const rangeLabel = `${monthLabel(viewStart)} ${viewStart.slice(0, 4)} to ${monthLabel(lastMk)} ${lastMk.slice(0, 4)}`;
+  const headline = staffHeadline({
+    now: summary.now, end: summary.end, low: summary.low,
+    endLabel: `${monthLabel(lastMk)} ${lastMk.slice(0, 4)}`, lowLabel: `${monthLabel(summary.lowMk)} ${summary.lowMk.slice(0, 4)}`,
+  });
+  const allGps = people.length > 0 && people.every(p => p.group === 'gp');
+  const unit = per1000 ? 'per 1,000 patients' : 'a week';
+  const monthValue = (mk) => (per1000 ? perK[mk] : totals[mk]);
+  const barMax = Math.max(1, ...months.map(mk => monthValue(mk) || 0));
+  const dips = summary.low < Math.max(...months.map(mk => totals[mk] || 0));
+  const openEditor = (p, mk, date) => setEditor({ personRef: p.id, month: mk, date, personName: p.name, isPlanned: p.kind === 'planned' });
+
+  // What Buddy cover and this page hand each other.
+  const weeksAway = (a) => Math.floor((new Date(`${today}T12:00:00`) - new Date(`${a.startDate}T12:00:00`)) / (7 * 86400000));
+  const pushed = runningChanges.filter(r => (r.ev.absenceId || r.ev.absenceStart) && r.state !== 'past');
+
+  const rows = runningChanges.map(({ ev, state, from }) => ({ key: `e|${ev.id}`, state, from, ev }));
+  const active = rows.filter(r => r.state === 'active').sort((x, y) => x.from.localeCompare(y.from));
+  const upcoming = rows.filter(r => r.state === 'upcoming').sort((x, y) => x.from.localeCompare(y.from));
+  const past = rows.filter(r => r.state === 'past').sort((x, y) => y.from.localeCompare(x.from));
+  const renderRow = (row) => (
+    <div key={row.key} className="sl-row" style={{ padding: '10px 20px', flexWrap: 'wrap', rowGap: 4 }}>
+      <Chip tone={EVENT_TONE[row.ev.type]?.tone || 'mute'} style={{ minWidth: 76, justifyContent: 'center' }}>{TYPE_WORD[row.ev.type] || row.ev.type}</Chip>
+      <b style={{ color: 'var(--g-text-max)', minWidth: 150 }}>{nameOfRef(row.ev.personRef)}</b>
+      <span style={{ flex: '1 1 220px', minWidth: 0 }}>{eventTitle(row.ev)}</span>
+      {(row.ev.absenceId || row.ev.absenceStart) && <Chip tone="mute" title="Pushed to the buddy board">Buddy cover</Chip>}
+      {row.ev.by && <span className="sl-d hidden lg:inline" style={{ fontSize: 13 }}>by {row.ev.by}</span>}
+      {canEdit && <button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)' }} onClick={() => removeEvent(row.ev.id)}>Remove</button>}
+    </div>
+  );
+  const fold = (label, n, open, toggle) => (
+    <button type="button" onClick={toggle} aria-expanded={open} className="sl-d"
+      style={{ width: '100%', textAlign: 'left', padding: '0 20px', minHeight: 44, display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, background: 'none', border: 0, borderTop: '1px solid var(--sl-line)', cursor: 'pointer' }}>
+      <span aria-hidden="true" style={{ display: 'inline-block', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}>▶</span>
+      {label} <span className="sl-m">{n}</span>
+    </button>
+  );
 
   return (
     <div>
-      <h1 className="sr-only">Staff changes</h1>
-      <div className="flex items-center gap-3 flex-wrap mb-3">
-        <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: 20, fontWeight: 600, color: 'var(--g-text-hi)', margin: 0 }}>Staff changes</h2>
-        <StaffFilter label="Roles" options={roleOptions} selected={roles} onChange={setRolesPersisted}
-          allLabel="Everyone" width={230} hintLabel="people · sess/wk" />
-        {roles.length > 0 && (
-          <span className="text-xs" style={{ color: 'var(--meta)' }}>
-            {people.length} of {allPeople.length} people
-          </span>
-        )}
-        <button onClick={() => setPer1000(v => !v)} aria-pressed={per1000}
-          className="px-2.5 py-1 rounded-md text-xs font-semibold ml-auto"
-          style={{ background: per1000 ? 'var(--accent-soft)' : 'var(--g-tile)', color: per1000 ? 'var(--accent-text)' : 'var(--meta)', border: `1px solid ${per1000 ? 'var(--accent)' : 'var(--g-border-2)'}` }}
-          title="Divide the line by the practice list size — NHS-published monthly sizes where known, the registered size otherwise">
-          per 1,000 patients
-        </button>
-      </div>
+      <PageTop
+        headline={{ ...headline, title: `Team. ${headline.title}` }}
+        sub={`Planned changes, ${rangeLabel}`}
+        actions={canEdit ? <button type="button" className="sl-btn sl-btn-primary" onClick={() => setPickOpen(true)}>Add a change</button> : null}
+      />
+      <h2 className="sr-only">Staff changes</h2>
 
-      <Headline className="mb-3" h={staffHeadline({
-        now: summary.now, end: summary.end, low: summary.low,
-        endLabel: `${monthLabel(months[months.length - 1])} ${months[months.length - 1].slice(0, 4)}`, lowLabel: `${monthLabel(summary.lowMk)} ${summary.lowMk.slice(0, 4)}`,
-      })} />
-
-      {/* wind-down suggestions */}
-      {canEdit && suggestions.length > 0 && (
-        <div className="mb-3 rounded-lg px-3 py-2 flex items-center gap-3 flex-wrap" style={{ border: '1px solid rgba(245,158,11,0.35)', background: 'rgba(245,158,11,0.06)' }}>
-          <span className="text-xs" style={{ color: 'var(--c-amber)' }}>Already recorded on the buddy board:</span>
-          {suggestions.map((sg, i) => (
-            <button key={i} onClick={() => addEvent(sg, { skipSync: true })}
-              className="text-xs px-2 py-1 rounded-md" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>
-              {sg.personName}: {sg.type === 'leave' ? `leaves ${monthLabel(sg.month)}` : `away ${monthLabel(sg.month)}–${monthLabel(sg.toMonth)}`} · <span style={{ color: 'var(--link)' }}>add</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* headline numbers; the chart itself sits on the grid's columns below */}
-      <div className="rounded-xl p-4 mb-3" style={{ background: 'var(--g-panel-2)', border: '1px solid var(--g-border)' }}>
-        <div className="flex gap-2.5 flex-wrap">
-          {[
-            ['Now', per1000 ? perK[todayMk] : summary.now, 'var(--g-text-hi)'],
-            [`End of view`, per1000 ? perK[months[months.length - 1]] : summary.end, summary.endDelta < 0 ? 'var(--c-red)' : 'var(--ev-join)', summary.endDelta !== 0 ? `${summary.endDelta > 0 ? '+' : ''}${per1000 ? '' : summary.endDelta}` : ''],
-            [`Low point · ${monthLabel(summary.lowMk)}`, per1000 ? perK[summary.lowMk] : summary.low, 'var(--ev-away)'],
-            ['Planned changes', (plan.events || []).length, 'var(--g-text-hi)', '', false],
-          ].map(([label, val, col, extra, showUnit = true], i) => (
-            <div key={i} className="rounded-lg px-3 py-1.5" style={{ background: 'var(--g-tile-2)', border: '1px solid var(--g-border)' }}>
-              <div className="text-[11px] uppercase" style={{ color: 'var(--meta)', letterSpacing: '0.06em' }}>{label}</div>
-              <div className="font-mono-data text-lg font-bold" style={{ color: col }}>{val ?? '—'}{extra ? <span className="text-xs"> {extra}</span> : null}{showUnit && <span className="text-[11px] font-normal" style={{ color: 'var(--meta)' }}> {per1000 ? '/1k' : '/wk'}</span>}</div>
+      <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: year ? 'minmax(0, 1fr)' : 'minmax(0, 2fr) minmax(320px, 1fr)', alignItems: 'stretch' }}>
+        {/* ── left: the grid, then every change on one list ───────────── */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+          <Panel title="Changes by month"
+            sub={rowsMode === 'all'
+              ? `${people.length} ${people.length === 1 ? 'person' : 'people'}${roles.length > 0 ? ` of ${allPeople.length}` : ''}`
+              : `${withChange.length} ${withChange.length === 1 ? 'person' : 'people'} with a change${roles.length > 0 ? `, of ${people.length} in the roles chosen` : ''}`}
+            right={<StaffFilter label="Roles" options={roleOptions} selected={roles} onChange={setRolesPersisted}
+              allLabel="Everyone" width={230} hintLabel="people · sess/wk" />}>
+            <div className="sl-sb" style={{ padding: '10px 20px', flexWrap: 'wrap', borderBottom: '1px solid var(--sl-line)' }}>
+              <span className="sl-r" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <button type="button" className="sl-btn sl-btn-sm" aria-label={year ? 'Previous year' : 'Previous six months'} onClick={() => setViewStart(addMonths(viewStart, -pageBy))}>◀</button>
+                <b style={{ color: 'var(--g-text-max)', fontWeight: 600 }}>{rangeLabel}</b>
+                <button type="button" className="sl-btn sl-btn-sm" aria-label={year ? 'Next year' : 'Next six months'} onClick={() => setViewStart(addMonths(viewStart, pageBy))}>▶</button>
+                {viewStart !== homeStart && <button type="button" className="sl-link" onClick={() => setViewStart(homeStart)}>{year ? 'This year' : 'From this month'}</button>}
+              </span>
+              <span className="sl-r" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <Seg small label="Months on view" value={span} onChange={changeSpan} options={[{ id: 'half', label: 'Six months' }, { id: 'year', label: 'Year' }]} />
+                <Seg small label="Rows" value={rowsMode} onChange={setRowsMode} options={[{ id: 'changes', label: 'With a change' }, { id: 'all', label: 'Everyone' }]} />
+              </span>
             </div>
-          ))}
-        </div>
-      </div>
 
-      {/* timeline grid */}
-      <div className="rounded-xl overflow-hidden" style={{ background: 'var(--g-panel-2)', border: '1px solid var(--g-border)' }}>
-        <div className="flex items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--g-tile)' }}>
-          <button aria-label="Previous year" onClick={() => setViewStart(addMonths(viewStart, -12))} className="px-2 py-0.5 rounded-md text-sm" style={{ border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>◀</button>
-          <span className="text-sm font-semibold" style={{ color: 'var(--g-text-hi)' }}>{monthLabel(viewStart)} {viewStart.slice(0, 4)} – {monthLabel(addMonths(viewStart, 12))} {addMonths(viewStart, 12).slice(0, 4)}</span>
-          <button aria-label="Next year" onClick={() => setViewStart(addMonths(viewStart, 12))} className="px-2 py-0.5 rounded-md text-sm" style={{ border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>▶</button>
-          {viewStart !== aprilStart() && (
-            <button onClick={() => setViewStart(aprilStart())} className="text-xs font-medium" style={{ color: 'var(--link)' }}>This year</button>
-          )}
-          <span className="ml-auto text-[11px]" style={{ color: 'var(--meta)' }}>
-            <span style={S.chip('join')}>joins</span> <span style={S.chip('leave')}>leaves</span> <span style={S.chip('temp_leave')}>away</span> <span style={S.chip('change')}>±sessions</span>
-            {canEdit ? ' · click a square' : ' · view only'}
-          </span>
-        </div>
-        <div className="overflow-x-auto">
-          <div style={{ minWidth: 1000 }}>
-            {/* Inside the same scroll box and on the same column track as the
-                grid, so a step in the line sits over the square that caused
-                it and the two scroll together. */}
-            <CapacityChart months={months} todayMk={todayMk} timeline={timeline}
-              per1000={per1000} listSizeAt={listSizeAt} view={chartView} onViewChange={setChartView} />
-            <div style={{ display: 'grid', gridTemplateColumns: GRID_COLS }}>
-              <div className="px-3 py-1.5 label-caps" style={{ color: 'var(--meta)' }}>Staff · sess/wk</div>
-              {months.map(mk => (
-                <div key={mk} className="text-center py-1.5 label-caps" style={{ borderLeft: '1px solid var(--g-border)', color: mk === todayMk ? 'var(--ev-join)' : 'var(--meta)' }}>{monthLabel(mk)}</div>
-              ))}
-            </div>
-            {people.map(p => {
-              const gone = perPerson[p.id]?.[months[months.length - 1]] === 0 && (plan.events || []).some(e => e.personRef === p.id && e.type === 'leave');
-              return (
-                <div key={p.id} id={`sc-row-${p.id}`}
-                  style={{ display: 'grid', gridTemplateColumns: GRID_COLS,
-                    borderTop: p.kind === 'planned' ? '1px dashed var(--g-border-2)' : '1px solid var(--g-border)',
-                    background: justAdded === p.id ? 'rgba(52,211,153,0.16)' : undefined,
-                    transition: 'background 0.6s ease' }}>
-                  <div className="px-3 py-1 flex items-baseline gap-2 min-w-0">
-                    {p.kind === 'planned' ? (
-                      <span className="text-[10px] font-bold px-1 rounded" title={p.role}
-                        style={{
-                          fontFamily: 'var(--font-mono)',
-                          color: isTemporaryRole(p.role) ? 'var(--ev-away)' : 'var(--ev-join)',
-                          border: `1px solid ${isTemporaryRole(p.role) ? 'rgba(245,158,11,0.45)' : 'rgba(52,211,153,0.4)'}`,
-                        }}>{roleCode(p.role)}</span>
-                    ) : (
-                      <span className="text-[11px] font-bold" style={{ fontFamily: 'var(--font-mono)', color: 'var(--g-text-hi)' }}>{p.initials}</span>
-                    )}
-                    {p.kind === 'planned' && canEdit ? (
-                      <button onClick={() => setPlannedEdit({ id: p.id, name: p.name, role: p.role || '' })}
-                        title={`${p.name} — ${p.role || 'no role'}. Edit, or link them to a clinician once they start`}
-                        className="text-xs truncate text-left" style={{ color: 'var(--g-text-hi)', fontStyle: 'italic', textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: 3 }}>
-                        {p.name}
-                      </button>
-                    ) : (
-                      <span className="text-xs truncate" style={{ color: 'var(--g-text-hi)', fontStyle: p.kind === 'planned' ? 'italic' : 'normal' }}>{p.name}</span>
-                    )}
-                    <span className="ml-auto text-[11px]" title={p.kind === 'planned' ? undefined : `${p.sessions} sessions a week on the rota today`}
-                      style={{ fontFamily: 'var(--font-mono)', color: 'var(--meta)' }}>{p.kind === 'planned' ? '—' : p.sessions}</span>
+            <div style={{ overflowX: 'auto' }}>
+              <div style={{ minWidth: year ? 1000 : 600, padding: year ? 0 : '0 20px' }}>
+                {/* The day-by-day line, on the same column track as the grid,
+                    so a step in the line sits over the square that caused it
+                    and the two scroll together. It needs the year's 13 months. */}
+                {year && (
+                  <CapacityChart months={months} todayMk={todayMk} timeline={timeline}
+                    per1000={per1000} listSizeAt={listSizeAt} view={chartView} onViewChange={setChartView} />
+                )}
+                <div style={{ display: 'grid', gridTemplateColumns: cols, borderBottom: '1px solid var(--sl-line)' }}>
+                  <div className="sl-k" style={{ padding: year ? '12px 12px' : '12px 12px 12px 0' }}>Person</div>
+                  {months.map(mk => (
+                    <div key={mk} className="sl-k" style={{ padding: '12px 4px', textAlign: year ? 'center' : 'left', color: mk === todayMk ? 'var(--g-text-max)' : undefined, fontWeight: mk === todayMk ? 700 : undefined }}
+                      title={`${monthLabel(mk)} ${mk.slice(0, 4)}${mk === todayMk ? ', this month' : ''}`}>{monthLabel(mk)}</div>
+                  ))}
+                </div>
+                {shown.map(p => {
+                  const gone = perPerson[p.id]?.[lastMk] === 0 && (plan.events || []).some(e => e.personRef === p.id && e.type === 'leave');
+                  return (
+                    <div key={p.id} id={`sc-row-${p.id}`}
+                      style={{ display: 'grid', gridTemplateColumns: cols,
+                        borderBottom: p.kind === 'planned' ? '1px dashed var(--sl-edge)' : '1px solid var(--sl-line)',
+                        background: justAdded === p.id ? 'var(--sl-ok-soft)' : undefined,
+                        transition: 'background 0.6s ease' }}>
+                      <div className="sl-r" style={{ gap: 8, padding: year ? '6px 12px' : '6px 12px 6px 0', minWidth: 0 }}>
+                        {p.kind === 'planned' && (
+                          <span className="sl-m" title={p.role}
+                            style={{ fontSize: 11, fontWeight: 700, padding: '0 4px', borderRadius: 4, flex: 'none',
+                              color: isTemporaryRole(p.role) ? 'var(--sl-tight-fg)' : 'var(--sl-ok-fg)',
+                              border: `1px solid ${isTemporaryRole(p.role) ? 'var(--sl-tight)' : 'var(--sl-ok)'}` }}>{roleCode(p.role)}</span>
+                        )}
+                        {p.kind === 'planned' && canEdit ? (
+                          <button type="button" onClick={() => setPlannedEdit({ id: p.id, name: p.name, role: p.role || '' })}
+                            title={`${p.name}, ${p.role || 'no role'}. Edit, or link them to a clinician once they start`}
+                            className="truncate" style={{ background: 'none', border: 0, padding: 0, font: 'inherit', fontWeight: 600, textAlign: 'left', cursor: 'pointer', color: 'var(--g-text-max)', fontStyle: 'italic', textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: 3 }}>
+                            {p.name}
+                          </button>
+                        ) : (
+                          <span className="truncate" title={p.role || undefined} style={{ fontWeight: 600, color: 'var(--g-text-max)', fontStyle: p.kind === 'planned' ? 'italic' : 'normal' }}>{p.name}</span>
+                        )}
+                        <span className="sl-m sl-d" style={{ marginLeft: 'auto', fontSize: 12, flex: 'none' }} title={p.kind === 'planned' ? undefined : `${p.sessions} sessions a week on the rota today`}>{p.kind === 'planned' ? '–' : p.sessions}</span>
+                      </div>
+                      {months.map(mk => {
+                        const evs = cellEvents(p.id, mk);
+                        const starts = evs.filter(e => e.month === mk);
+                        return (
+                          <button key={mk} type="button" disabled={!canEdit}
+                            onClick={() => canEdit && openEditor(p, mk)}
+                            aria-label={`${p.name}, ${monthLabel(mk)} ${mk.slice(0, 4)}${evs.length ? `: ${evs.map(e => eventTitle(e)).join('; ')}` : ''}`}
+                            title={evs.map(e => `${eventTitle(e)}${e.note ? ` (${e.note})` : ''}`).join(' · ') || (canEdit ? `Add a change for ${p.name} in ${monthLabel(mk)}` : undefined)}
+                            style={{ minHeight: year ? 38 : 44, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: year ? 'center' : 'flex-start', gap: 3, padding: year ? '3px 2px' : '4px 4px 4px 0', overflow: 'hidden', minWidth: 0,
+                              background: mk === todayMk ? 'var(--sl-hover)' : 'transparent', border: 0, borderLeft: year ? '1px solid var(--sl-line)' : 0,
+                              cursor: canEdit ? 'pointer' : 'default', opacity: gone && perPerson[p.id]?.[mk] === 0 && !starts.length ? 0.4 : 1 }}>
+                            {evs.map(e => (
+                              <Chip key={e.id} tone={EVENT_TONE[e.type]?.tone || 'mute'}
+                                style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', display: 'inline-block', ...(year ? { fontSize: 12, padding: '1px 5px' } : {}) }}>
+                                {chipText(e, mk)}
+                              </Chip>
+                            ))}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+                {shown.length === 0 && (
+                  <div className="sl-d" style={{ padding: '28px 12px', textAlign: 'center', fontSize: 14 }}>
+                    {people.length === 0
+                      ? 'Nobody on the rota matches the roles chosen.'
+                      : `No changes are recorded for these months.${canEdit ? ' Add a change, or show everyone and choose a square.' : ''}`}
                   </div>
+                )}
+                <div style={{ display: 'grid', gridTemplateColumns: cols, borderTop: '1px solid var(--sl-edge)' }}>
+                  <div style={{ padding: year ? '10px 12px' : '10px 12px 10px 0', fontWeight: 600, color: 'var(--g-text-max)' }}>Total {unit}</div>
+                  {months.map(mk => (
+                    <div key={mk} className="sl-m" style={{ padding: '10px 4px', textAlign: year ? 'center' : 'left', fontWeight: 700, color: 'var(--g-text-hi)', borderLeft: year ? '1px solid var(--sl-line)' : 0 }}>
+                      {monthValue(mk) ?? '–'}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="sl-sb sl-d" style={{ padding: '10px 20px', borderTop: '1px solid var(--sl-line)', fontSize: 13, flexWrap: 'wrap' }}>
+              <span className="sl-r" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <Chip tone="ok">Joins</Chip><Chip tone="short">Leaves</Chip><Chip tone="tight">Away</Chip><Chip tone="over">Sessions</Chip>
+                <span>{canEdit ? 'Choose a square to add or remove a change.' : 'View only.'}</span>
+              </span>
+              {canEdit && <button type="button" className="sl-link" onClick={() => setAddOpen(true)}>Add a planned person</button>}
+            </div>
+          </Panel>
+
+          {/* Every change on one list, so there is one place to answer "what
+              has been recorded, by whom, and is it still to come". Removing
+              here undoes the buddy-board side too. */}
+          <Panel title="Recorded changes" sub={`${runningChanges.length} recorded`} right="Leave and temporary leave also drive Buddy cover">
+            {rows.length === 0 ? (
+              <div className="sl-d" style={{ padding: '20px', fontSize: 14 }}>
+                Nothing recorded yet. {canEdit ? 'Use Add a change, or choose a square in the grid, to add a join, a leaver, temporary leave or a change to sessions.' : ''}
+              </div>
+            ) : (
+              <div>
+                <div className="sl-k" style={{ padding: '12px 20px 4px', color: 'var(--sl-tight-fg)' }}>Active now</div>
+                {active.length > 0
+                  ? active.map(renderRow)
+                  : <div className="sl-d" style={{ padding: '4px 20px 12px', fontSize: 14 }}>Nothing running today.</div>}
+                {upcoming.length > 0 && fold('Upcoming', upcoming.length, showUpcoming, () => setShowUpcoming(v => !v))}
+                {showUpcoming && upcoming.map(renderRow)}
+                {past.length > 0 && fold('Past', past.length, showPast, () => setShowPast(v => !v))}
+                {showPast && past.map(renderRow)}
+              </div>
+            )}
+          </Panel>
+        </div>
+
+        {/* ── right: the level by month, and the hand-over with Buddy cover ── */}
+        <div className={year ? 'sl-grid sl-stack-md' : undefined}
+          style={year ? { gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', alignItems: 'start' } : { display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+          <Panel title={per1000 ? `${allGps ? 'GP sessions' : 'Sessions'} per 1,000` : allGps ? 'GP sessions a week' : 'Sessions a week'} sub={`Now ${monthValue(todayMk) ?? (per1000 ? '–' : summary.now)}`}
+            right={<span title="Per 1,000 divides the sessions by the practice list size: NHS-published monthly sizes where known, the registered size otherwise">
+              <Seg small label="Measure" value={per1000 ? 'k' : 'wk'} onChange={(v) => setPer1000(v === 'k')} options={[{ id: 'wk', label: 'A week' }, { id: 'k', label: 'Per 1,000' }]} />
+            </span>}>
+            <div style={{ padding: '14px 16px 12px' }}>
+              {months.every(mk => monthValue(mk) == null) ? (
+                <div className="sl-d" style={{ padding: '24px 0', fontSize: 14 }}>Per 1,000 needs a list size and none is recorded for this practice yet.</div>
+              ) : (
+                <div role="img" aria-label={`${per1000 ? 'Sessions per 1,000 patients' : 'Sessions a week'} by month: ${months.map(mk => `${monthLabel(mk)} ${monthValue(mk) ?? 'unknown'}`).join(', ')}`}
+                  style={{ display: 'flex', alignItems: 'flex-end', gap: year ? 4 : 10, height: 188 }}>
                   {months.map(mk => {
-                    const evs = cellEvents(p.id, mk);
-                    const inSpan = evs.some(e => e.type === 'temp_leave' && e.month !== mk);
-                    const starts = evs.filter(e => e.month === mk);
+                    const v = monthValue(mk);
+                    const low = dips && totals[mk] === summary.low;
                     return (
-                      <button key={mk} disabled={!canEdit}
-                        onClick={() => canEdit && setEditor({ personRef: p.id, month: mk, personName: p.name, isPlanned: p.kind === 'planned' })}
-                        aria-label={`${p.name}, ${monthLabel(mk)} ${mk.slice(0, 4)}`}
-                        className="min-h-[26px] flex items-center justify-center px-0.5 overflow-hidden"
-                        title={starts.map(e => eventTitle(e)).join(' · ') || undefined}
-                        style={{ borderLeft: '1px solid var(--g-border)', background: mk === todayMk ? 'rgba(52,211,153,0.05)' : 'transparent', cursor: canEdit ? 'pointer' : 'default', opacity: gone && perPerson[p.id]?.[mk] === 0 && !starts.length ? 0.4 : 1 }}>
-                        {starts.map(e => (
-                          <span key={e.id} style={S.chip(e.type)} title={`${eventTitle(e)}${e.note ? ` — ${e.note}` : ''}${canEdit ? ' — click cell to edit' : ''}`}>
-                            {chipText(e)}
-                          </span>
-                        ))}
-                        {inSpan && !starts.length && <span style={{ display: 'block', width: '100%', height: 4, background: 'rgba(245,158,11,0.35)', borderTop: '1px solid rgba(245,158,11,0.55)', borderBottom: '1px solid rgba(245,158,11,0.55)' }} />}
-                      </button>
+                      <div key={mk} title={`${monthLabel(mk)} ${mk.slice(0, 4)}: ${v ?? 'unknown'} ${unit}`} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+                        <span style={{ fontSize: 12, color: low ? 'var(--sl-tight-fg)' : 'var(--g-text-soft)' }}>{v ?? '–'}</span>
+                        <span style={{ width: '100%', maxWidth: 46, height: Math.max(3, ((v || 0) / barMax) * 140), borderRadius: '6px 6px 2px 2px', background: low ? 'var(--sl-tight)' : 'var(--accent-2)' }} />
+                        <span className="sl-d" style={{ fontSize: 12, color: mk === todayMk ? 'var(--g-text-max)' : undefined, fontWeight: mk === todayMk ? 700 : undefined }}>{monthLabel(mk)}</span>
+                      </div>
                     );
                   })}
                 </div>
-              );
-            })}
-            {canEdit && (
-              <div style={{ display: 'grid', gridTemplateColumns: GRID_COLS, borderTop: '1px solid var(--g-border)' }}>
-                <div className="px-3 py-1.5">
-                  <button onClick={() => setAddOpen(true)} className="text-xs" style={{ color: 'var(--link)' }}>＋ Add person…</button>
-                </div>
-                {months.map(mk => <div key={mk} style={{ borderLeft: '1px solid var(--g-border)' }} />)}
+              )}
+              <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 14 }}>
+                {[
+                  ['End of view', monthValue(lastMk), !per1000 && summary.endDelta !== 0 ? `${summary.endDelta > 0 ? '+' : '−'}${Math.abs(summary.endDelta)} on now` : monthLabel(lastMk), summary.endDelta < 0 ? 'var(--sl-short-fg)' : null],
+                  ['Low point', monthValue(summary.lowMk), `${monthLabel(summary.lowMk)} ${summary.lowMk.slice(0, 4)}`, dips ? 'var(--sl-tight-fg)' : null],
+                  ['Changes', (plan.events || []).length, 'recorded', null],
+                ].map(([label, val, note, colour]) => (
+                  <div key={label} className="sl-in" style={{ padding: '8px 10px' }}>
+                    <div className="sl-d" style={{ fontSize: 12 }}>{label}</div>
+                    <div className="sl-h" style={{ fontSize: 20, fontWeight: 500, lineHeight: 1.2, color: colour || 'var(--g-text-max)' }}>{val ?? '–'}</div>
+                    <div className="sl-d" style={{ fontSize: 12 }}>{note}</div>
+                  </div>
+                ))}
               </div>
-            )}
-            <div style={{ display: 'grid', gridTemplateColumns: GRID_COLS, borderTop: '2px solid var(--g-border-2)', background: 'rgba(99,102,241,0.05)' }}>
-              <div className="px-3 py-1.5 text-xs font-bold" style={{ color: 'var(--g-text-hi)' }}>TOTAL {per1000 ? '/1k patients' : '/ week'}</div>
-              {months.map(mk => (
-                <div key={mk} className="text-center py-1.5 text-[11px] font-bold" style={{ borderLeft: '1px solid var(--g-border)', fontFamily: 'var(--font-mono)', color: 'var(--g-text-hi)' }}>
-                  {per1000 ? (perK[mk] ?? '—') : totals[mk]}
+              {!year && (
+                <p className="sl-d" style={{ fontSize: 13, margin: '12px 0 0', lineHeight: 1.45 }}>
+                  Counts {roles.length > 0 ? 'the roles chosen' : 'everyone on the rota'}. For the day-by-day line, and who moves it, open the{' '}
+                  <button type="button" className="sl-link" onClick={() => changeSpan('year')}>year view</button>.
+                </p>
+              )}
+            </div>
+          </Panel>
+
+          <Panel title="From the buddy board" style={year ? undefined : { flex: 1 }}>
+            <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {/* Long absences that sit on the board with no change here: the
+                  ones recorded on the board itself, or before this page
+                  existed. Without them this page claims to be every change
+                  and is not. */}
+              {boardAbsences.map(({ a, state }) => (
+                <div key={`b|${a.clinicianId}|${a.startDate}`} className="sl-in" style={{ padding: '10px 12px', lineHeight: 1.4, borderColor: 'var(--sl-tight)' }}>
+                  <b style={{ color: 'var(--g-text-max)' }}>
+                    {state === 'upcoming'
+                      ? `${nameOfRef(a.clinicianId)} is away from ${fmtDate(a.startDate)}`
+                      : weeksAway(a) >= 1
+                        ? `${nameOfRef(a.clinicianId)} has been absent for ${weeksAway(a)} ${weeksAway(a) === 1 ? 'week' : 'weeks'}`
+                        : `${nameOfRef(a.clinicianId)} has been absent since ${fmtDate(a.startDate)}`}
+                  </b><br />
+                  <span className="sl-d" style={{ fontSize: 13 }}>
+                    From Buddy cover: {(a.reason || 'long absence').toLowerCase()}, {fmtDate(a.startDate)} to {fmtDate(a.endDate)}. Not recorded as a change here.
+                  </span>
+                  {canEdit && <><br /><button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)' }} onClick={() => removeBoardAbsence(a)}>Remove from Buddy cover</button></>}
                 </div>
               ))}
+              {/* Wind-downs set on the board that could be a change here. */}
+              {canEdit && suggestions.map((sg, i) => (
+                <div key={`s${i}`} className="sl-in" style={{ padding: '10px 12px', lineHeight: 1.4, borderColor: 'var(--sl-tight)' }}>
+                  <b style={{ color: 'var(--g-text-max)' }}>{sg.personName} {sg.type === 'leave' ? `leaves in ${monthLabel(sg.month)}` : `is away ${monthLabel(sg.month)} to ${monthLabel(sg.toMonth)}`}</b><br />
+                  <span className="sl-d" style={{ fontSize: 13 }}>Already recorded on the buddy board. Add it here so the sessions follow.</span><br />
+                  <button type="button" className="sl-btn sl-btn-sm" style={{ marginTop: 6 }} onClick={() => addEvent(sg, { skipSync: true })}>Add as a change</button>
+                </div>
+              ))}
+              {pushed.map(({ ev, state }) => (
+                <div key={`p${ev.id}`} className="sl-in" style={{ padding: '10px 12px', lineHeight: 1.4 }}>
+                  <b style={{ color: 'var(--g-text-max)' }}>{nameOfRef(ev.personRef)}</b><br />
+                  <span className="sl-d" style={{ fontSize: 13 }}>{eventTitle(ev)}. Recorded here, {state === 'active' ? 'and Buddy cover is covering them now' : 'and Buddy cover will pick it up'}.</span>
+                </div>
+              ))}
+              {boardAbsences.length === 0 && pushed.length === 0 && (!canEdit || suggestions.length === 0) && (
+                <span className="sl-d" style={{ fontSize: 14, padding: '6px 0' }}>No long absences on Buddy cover.</span>
+              )}
             </div>
-          </div>
+            <div className="sl-d" style={{ padding: '12px 16px', borderTop: '1px solid var(--sl-line)', fontSize: 13, lineHeight: 1.5 }}>
+              Long absences marked on <button type="button" className="sl-link" onClick={() => navigate?.('buddy-cover')}>Buddy cover</button> show here, and leave recorded here is sent there. Day-to-day absence stays on Buddy cover.
+            </div>
+          </Panel>
         </div>
       </div>
 
-      {/* ── Running changes ────────────────────────────────────────────
-          Every change on one list, newest first, so there is one place to
-          answer "what has been recorded, by whom, and is it still to
-          come". Removing here undoes the buddy-board side too. */}
-      <div className="rounded-xl mt-3" style={{ background: 'var(--g-panel-2)', border: '1px solid var(--g-border)' }}>
-        <div className="flex items-center gap-2 px-4 py-2.5" style={{ borderBottom: '1px solid var(--g-tile)' }}>
-          <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: 14, fontWeight: 600, color: 'var(--g-text-hi)', margin: 0 }}>Running changes</h3>
-          <span className="text-[11px]" style={{ color: 'var(--meta)' }}>
-            {runningChanges.length} recorded{boardAbsences.length > 0 ? ` · ${boardAbsences.length} from the buddy board` : ''}
-          </span>
-          <span className="ml-auto text-[11px]" style={{ color: 'var(--meta)' }}>Leave and temporary leave also drive buddy cover</span>
-        </div>
-        {(() => {
-          // One list, three shelves. What needs attention today is on the
-          // counter; what has happened and what is yet to come are a click
-          // away, so twenty past joins do not bury the one live absence.
-          const renderRow = (row) => row.kind === 'board' ? (
-            <div key={row.key} className="flex items-center gap-3 px-4 py-2" style={{ borderTop: '1px solid var(--g-border)' }}>
-              <span style={S.chip('temp_leave')}>away</span>
-              <span className="text-sm font-semibold" style={{ color: 'var(--g-text-hi)', minWidth: 150 }}>{nameOfRef(row.a.clinicianId)}</span>
-              <span className="text-sm flex-1 min-w-0" style={{ color: 'var(--g-text-hi)' }}>
-                {row.a.reason || 'Long absence'} from {fmtDate(row.a.startDate)} to {fmtDate(row.a.endDate)}
-              </span>
-              <span className="text-[11px]" title="Recorded on the buddy board rather than here" style={{ color: 'var(--link)' }}>buddy</span>
-              <span className="text-[11px] hidden lg:inline" style={{ color: 'var(--meta)', minWidth: 120 }}>from the board</span>
-              {canEdit && (
-                <button onClick={() => removeBoardAbsence(row.a)} className="text-xs shrink-0" style={{ color: 'var(--c-red)' }}>remove</button>
-              )}
-            </div>
-          ) : (
-            <div key={row.key} className="flex items-center gap-3 px-4 py-2" style={{ borderTop: '1px solid var(--g-border)' }}>
-              <span style={S.chip(row.ev.type)}>{row.ev.type === 'temp_leave' ? 'away' : row.ev.type === 'change' ? '±sess' : row.ev.type}</span>
-              <span className="text-sm font-semibold" style={{ color: 'var(--g-text-hi)', minWidth: 150 }}>{nameOfRef(row.ev.personRef)}</span>
-              <span className="text-sm flex-1 min-w-0" style={{ color: 'var(--g-text-hi)' }}>{eventTitle(row.ev)}</span>
-              {(row.ev.absenceId || row.ev.absenceStart) && <span className="text-[11px]" title="Pushed to the buddy board" style={{ color: 'var(--link)' }}>buddy</span>}
-              <span className="text-[11px] hidden lg:inline" style={{ color: 'var(--meta)', minWidth: 120 }}>
-                {row.ev.by ? `by ${row.ev.by}` : ''}
-              </span>
-              {canEdit && (
-                <button onClick={() => removeEvent(row.ev.id)} className="text-xs shrink-0" style={{ color: 'var(--c-red)' }}>remove</button>
-              )}
-            </div>
-          );
-
-          const rows = [
-            ...boardAbsences.map(({ a, state }) => ({ key: `b|${a.clinicianId}|${a.startDate}`, kind: 'board', state, from: a.startDate, a })),
-            ...runningChanges.map(({ ev, state, from }) => ({ key: `e|${ev.id}`, kind: 'event', state, from, ev })),
-          ];
-          if (rows.length === 0) {
-            return (
-              <div className="px-4 py-5 text-sm text-center" style={{ color: 'var(--meta)' }}>
-                Nothing recorded yet. Click a square in the grid above to add a join, a leave, temporary leave or a session change.
-              </div>
-            );
-          }
-          const active = rows.filter(r => r.state === 'active').sort((x, y) => x.from.localeCompare(y.from));
-          const upcoming = rows.filter(r => r.state === 'upcoming').sort((x, y) => x.from.localeCompare(y.from));
-          const past = rows.filter(r => r.state === 'past').sort((x, y) => y.from.localeCompare(x.from));
-          const shelfHead = (label, colour) => (
-            <div className="px-4 pt-2.5 pb-1 label-caps" style={{ color: colour }}>{label}</div>
-          );
-          const foldButton = (label, n, open, toggle) => (
-            <button onClick={toggle} aria-expanded={open}
-              className="w-full text-left px-4 py-2 text-xs flex items-center gap-2"
-              style={{ color: 'var(--meta)', borderTop: '1px solid var(--g-border)' }}>
-              <span style={{ display: 'inline-block', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }}>▶</span>
-              {label} <span className="font-mono-data" style={{ color: 'var(--meta)' }}>{n}</span>
-            </button>
-          );
-          return (
-            <div>
-              {shelfHead('Active now', 'var(--ev-away)')}
-              {active.length > 0
-                ? active.map(renderRow)
-                : <div className="px-4 pb-2 text-sm" style={{ color: 'var(--meta)' }}>Nothing running today.</div>}
-              {upcoming.length > 0 && foldButton('Upcoming', upcoming.length, showUpcoming, () => setShowUpcoming(v => !v))}
-              {showUpcoming && upcoming.map(renderRow)}
-              {past.length > 0 && foldButton('Past', past.length, showPast, () => setShowPast(v => !v))}
-              {showPast && past.map(renderRow)}
-            </div>
-          );
-        })()}
-      </div>
-
+      {/* choose who a new change is for */}
+      {pickOpen && (
+        <PickPersonDialog people={allPeople} onClose={() => setPickOpen(false)}
+          onPick={(p) => { setPickOpen(false); openEditor(p, todayMk, today); }}
+          onNewPerson={() => { setPickOpen(false); setAddOpen(true); }} />
+      )}
       {/* cell editor */}
       {editor && (
         <CellEditor editor={editor} onClose={() => setEditor(null)} onAdd={addEvent} onRemove={removeEvent}
-          existing={cellEvents(editor.personRef, editor.month).filter(e => e.month === editor.month)} months={months} today={today}
+          existing={cellEvents(editor.personRef, editor.month).filter(e => e.month === editor.month)} today={today}
           sessionsBefore={(date) => {
             // What a change on this date would change FROM. Only a real
             // person has a level to change from; a planned one starts at 0.
@@ -655,222 +692,10 @@ export default function StaffChanges({ data, saveData }) {
           onRemove={() => { removePlannedPerson(plannedEdit.id); setPlannedEdit(null); }}
           onClose={() => setPlannedEdit(null)} />
       )}
-      {/* add person */}
       {addOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)' }} onClick={() => setAddOpen(false)}>
-          <form className="rounded-xl p-4 w-80" style={{ background: 'var(--g-surface-2)', border: '1px solid var(--g-border-2)' }}
-            onClick={e => e.stopPropagation()}
-            onSubmit={(e) => { e.preventDefault(); addPlannedPerson(); }}>
-            {/* A form, not loose inputs: pressing Enter after typing a name
-                did nothing at all, which read as the button being broken. */}
-            <div className="text-sm font-semibold mb-2" style={{ color: 'var(--g-text-hi)' }}>Add a planned person</div>
-            <input autoFocus value={newPerson.name} onChange={e => setNewPerson(p => ({ ...p, name: e.target.value }))}
-              placeholder="e.g. Dr Locum, New salaried GP?" className="w-full rounded-md px-2.5 py-1.5 text-sm mb-2"
-              style={{ background: 'var(--g-field)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }} />
-            <input value={newPerson.role} list="staff-changes-roles" onChange={e => setNewPerson(p => ({ ...p, role: e.target.value }))}
-              placeholder="Role" className="w-full rounded-md px-2.5 py-1.5 text-sm mb-3"
-              style={{ background: 'var(--g-field)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }} />
-            <datalist id="staff-changes-roles">
-              {roleOptions.map(o => <option key={o.id} value={o.id} />)}
-            </datalist>
-            <div className="flex gap-2 justify-end">
-              <button type="button" onClick={() => setAddOpen(false)} className="px-3 py-1.5 rounded-lg text-sm" style={{ color: 'var(--meta)' }}>Cancel</button>
-              <button type="submit" disabled={!newPerson.name.trim()}
-                className="px-3 py-1.5 rounded-lg text-sm font-semibold disabled:opacity-40"
-                style={{ background: 'var(--accent)', color: '#fff' }}>Add</button>
-            </div>
-            <p className="text-[11px] mt-2" style={{ color: 'var(--meta)' }}>Planned people are drawn italic. Give them a join event to add their sessions.</p>
-          </form>
-        </div>
+        <AddPersonDialog person={newPerson} onChange={setNewPerson} roleOptions={roleOptions}
+          onAdd={addPlannedPerson} onClose={() => setAddOpen(false)} />
       )}
-    </div>
-  );
-}
-
-function PlannedPersonEditor({ edit, onChange, roleOptions, candidates, onSave, onLink, onRemove, onClose }) {
-  const [linkTo, setLinkTo] = useState('');
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)' }} onClick={onClose}>
-      <form className="rounded-xl p-4 w-96" style={{ background: 'var(--g-surface-2)', border: '1px solid var(--g-border-2)' }}
-        onClick={e => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); onSave(edit); }}>
-        <div className="text-sm font-semibold mb-2" style={{ color: 'var(--g-text-hi)' }}>Planned person</div>
-        <input autoFocus value={edit.name} onChange={e => onChange({ ...edit, name: e.target.value })}
-          placeholder="Name" className="w-full rounded-md px-2.5 py-1.5 text-sm mb-2"
-          style={{ background: 'var(--g-field)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }} />
-        <input value={edit.role} list="staff-changes-roles-edit" onChange={e => onChange({ ...edit, role: e.target.value })}
-          placeholder="Role — Locum, Salaried GP…" className="w-full rounded-md px-2.5 py-1.5 text-sm mb-1"
-          style={{ background: 'var(--g-field)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }} />
-        <datalist id="staff-changes-roles-edit">
-          {roleOptions.map(o => <option key={o.id} value={o.id} />)}
-        </datalist>
-        <p className="text-[11px] mb-3" style={{ color: 'var(--meta)' }}>
-          The role shows on the row as {roleCode(edit.role)}, in {isTemporaryRole(edit.role) ? 'amber for temporary cover' : 'green for a permanent appointment'}.
-        </p>
-
-        <div className="rounded-lg p-2.5 mb-3" style={{ background: 'var(--g-tile-2)', border: '1px solid var(--g-border)' }}>
-          <div className="text-xs font-semibold mb-1" style={{ color: 'var(--g-text-hi)' }}>Have they started?</div>
-          <p className="text-[11px] mb-2" style={{ color: 'var(--meta)' }}>
-            Once they are on EMIS with their own sessions they are in the register twice — here as a plan, and there for real. Linking hands their planned changes to the real clinician and removes this row, so nobody is counted twice.
-          </p>
-          <div className="flex gap-2">
-            <select value={linkTo} onChange={e => setLinkTo(e.target.value)}
-              className="flex-1 rounded-md px-2 py-1.5 text-sm min-w-0"
-              style={{ background: 'var(--g-field)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>
-              <option value="">This person is now…</option>
-              {candidates.map(c => <option key={c.id} value={c.id}>{c.name} · {c.sessions}/wk</option>)}
-            </select>
-            <button type="button" disabled={!linkTo} onClick={() => onLink(edit.id, linkTo)}
-              className="px-3 py-1.5 rounded-lg text-sm font-semibold disabled:opacity-40 shrink-0"
-              style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--link)' }}>Link</button>
-          </div>
-        </div>
-
-        <div className="flex gap-2 items-center">
-          <button type="button" onClick={onRemove} className="text-xs" style={{ color: 'var(--c-red)' }}>Remove person</button>
-          <button type="button" onClick={onClose} className="ml-auto px-3 py-1.5 rounded-lg text-sm" style={{ color: 'var(--meta)' }}>Cancel</button>
-          <button type="submit" disabled={!edit.name.trim()}
-            className="px-3 py-1.5 rounded-lg text-sm font-semibold disabled:opacity-40"
-            style={{ background: 'var(--accent)', color: '#fff' }}>Save</button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-function CellEditor({ editor, onClose, onAdd, onRemove, existing, today, sessionsBefore }) {
-  const [mode, setMode] = useState(null);
-  const [reason, setReason] = useState('maternity');
-  // Exact dates, not just the month. The buddy board covers people day by
-  // day, so "October" is not enough to know who needs cover on the 3rd.
-  const firstOfMonth = `${editor.month}-01`;
-  const [startDate, setStartDate] = useState(firstOfMonth);
-  // A change is "from X to Y". X defaults to what they are on at that date
-  // and follows the date until it is typed over: the rota already shows the
-  // new number for a change in the past, so the default is only a guess
-  // there, and the typed value is what puts the step back on the chart.
-  const suggestedFrom = sessionsBefore ? sessionsBefore(startDate) : null;
-  const [fromTyped, setFromTyped] = useState(null);
-  const fromSessions = fromTyped ?? suggestedFrom;
-  const [sessions, setSessions] = useState(() => (sessionsBefore && sessionsBefore(firstOfMonth)) || 4);
-  const inThePast = !!today && startDate <= today;
-  const [endDate, setEndDate] = useState(monthEndDate(addMonths(editor.month, 2)));
-  const base = { personRef: editor.personRef, month: editor.month };
-  const pretty = `${monthLabel(editor.month)} ${editor.month.slice(0, 4)}`;
-  const dateInput = {
-    background: 'var(--g-field)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)',
-    borderRadius: 6, padding: '4px 8px', fontSize: 13, colorScheme: 'dark',
-  };
-  const endsBeforeStart = endDate && startDate && endDate < startDate;
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)' }} onClick={onClose}>
-      <div className="rounded-xl p-4 w-[420px]" style={{ background: 'var(--g-surface-2)', border: '1px solid var(--g-border-2)' }} onClick={e => e.stopPropagation()}>
-        <div className="text-[11px] mb-2" style={{ fontFamily: 'var(--font-mono)', color: 'var(--meta)' }}>{editor.personName.toUpperCase()} · {pretty.toUpperCase()}</div>
-
-        {existing.length > 0 && (
-          <div className="mb-3">
-            {existing.map(e => (
-              <div key={e.id} className="flex items-start gap-2 text-sm py-1" style={{ color: 'var(--g-text-hi)' }}>
-                <span className="flex-1">
-                  {eventTitle(e)}
-                  {e.by && <span className="block text-[11px]" style={{ color: 'var(--meta)' }}>added by {e.by}</span>}
-                </span>
-                <button onClick={() => { onRemove(e.id); onClose(); }} className="text-xs shrink-0" style={{ color: 'var(--c-red)' }}>remove</button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {!mode && (
-          <div className="flex flex-col gap-1.5">
-            {[
-              ['join', '▶ Joins', 'sets sessions from a date'],
-              ['leave', '■ Leaves', 'last working day'],
-              ['temp_leave', '⏸ Temporary leave', 'maternity, sickness, sabbatical'],
-              ['change', '± Change sessions', 'new weekly total from a date'],
-            ].map(([m, label, hint]) => (
-              <button key={m} onClick={() => setMode(m)}
-                className="text-left px-3 py-2 rounded-lg text-sm"
-                style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>
-                {label} <span style={{ color: 'var(--meta)' }}>— {hint}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {mode && (
-          <div className="flex flex-col gap-2.5">
-            {(mode === 'join' || mode === 'change') && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <label className="text-sm" style={{ color: 'var(--g-text-hi)' }}>{mode === 'join' ? 'Joins on' : (suggestedFrom != null ? 'From' : 'New total')}</label>
-                {mode === 'change' && suggestedFrom != null && (
-                  <>
-                    <input type="number" min="0" max="12" step="0.5" value={fromSessions} aria-label="Sessions a week before the change"
-                      onChange={e => setFromTyped(parseFloat(e.target.value) || 0)}
-                      className="w-16 text-center" style={dateInput} />
-                    <span className="text-sm" style={{ color: 'var(--meta)' }}>to</span>
-                  </>
-                )}
-                <input type="number" min="0.5" max="12" step="0.5" value={sessions} aria-label={mode === 'join' ? 'Sessions a week' : 'Sessions a week after the change'}
-                  onChange={e => setSessions(parseFloat(e.target.value) || 0)}
-                  className="w-16 text-center" style={dateInput} />
-                <span className="text-sm" style={{ color: 'var(--meta)' }}>sessions/wk from</span>
-                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} style={dateInput} />
-              </div>
-            )}
-
-            {mode === 'leave' && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <label className="text-sm" style={{ color: 'var(--g-text-hi)' }}>Last working day</label>
-                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} style={dateInput} />
-              </div>
-            )}
-
-            {mode === 'temp_leave' && (
-              <>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <select value={reason} onChange={e => setReason(e.target.value)} style={dateInput}>
-                    {['maternity', 'paternity', 'sickness', 'sabbatical', 'other'].map(r => <option key={r} value={r}>{r}</option>)}
-                  </select>
-                  <span className="text-sm" style={{ color: 'var(--meta)' }}>from</span>
-                  <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} style={dateInput} />
-                  <span className="text-sm" style={{ color: 'var(--meta)' }}>to</span>
-                  <input type="date" value={endDate} min={startDate} onChange={e => setEndDate(e.target.value)} style={dateInput} />
-                </div>
-                {endsBeforeStart && <div className="text-xs" style={{ color: 'var(--c-red)' }}>The end date is before the start date.</div>}
-              </>
-            )}
-
-            <p className="text-[11px]" style={{ color: 'var(--meta)' }}>
-              {mode === 'leave' || mode === 'temp_leave'
-                ? 'These exact dates are pushed to the buddy board, so cover is arranged for the right days.'
-                : mode === 'change' && inThePast && suggestedFrom != null
-                  ? 'This date has passed, so the rota already shows the new number. Check the from figure: it is what draws the step on the chart and in the months before.'
-                  : 'Sessions step from this date; the graph and totals follow.'}
-            </p>
-
-            <div className="flex gap-2 justify-end">
-              <button onClick={() => setMode(null)} className="px-3 py-1.5 rounded-lg text-sm" style={{ color: 'var(--meta)' }}>Back</button>
-              <button
-                disabled={mode === 'temp_leave' && endsBeforeStart}
-                onClick={() => {
-                  const month = monthKey(startDate);
-                  if (mode === 'temp_leave') {
-                    onAdd({ ...base, month, toMonth: monthKey(endDate), type: 'temp_leave', reason, startDate, endDate });
-                  } else if (mode === 'leave') {
-                    onAdd({ ...base, month, type: 'leave', startDate, endDate: startDate });
-                  } else if (mode === 'change') {
-                    onAdd({ ...base, month, type: 'change', sessions, startDate, ...(fromSessions != null ? { fromSessions } : {}) });
-                  } else {
-                    onAdd({ ...base, month, type: mode, sessions, startDate });
-                  }
-                }}
-                className="px-3 py-1.5 rounded-lg text-sm font-semibold disabled:opacity-40"
-                style={{ background: 'var(--accent)', color: '#fff' }}>Add</button>
-            </div>
-          </div>
-        )}
-      </div>
     </div>
   );
 }

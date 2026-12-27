@@ -19,7 +19,7 @@
        scale half of them. zoom scales everything uniformly — text, spacing,
        icons — keeping every layout proportion intact.
        Fallback only; data-zoom is set server-side on <html>. */
-    zoom: 1.25;
+    zoom: 1;
   }
 
   /* ── Reader scale ────────────────────────────────────────────────────
@@ -35,16 +35,25 @@
      Nothing drops below 1.0 at any width: the app has an 11px type floor and
      scaling under 1.0 would put real text back under it. Compact is
      therefore "no magnification", not "shrink". */
+  /* 2026-12 Slate rebuild: the pages are now laid out at true size (14px
+     body, 44px controls), the way the approved designs were drawn, so
+     "default" is no magnification on a normal desk screen and a gentle
+     step up on a wide one. Large is still there for anyone who wants it. */
   html[data-zoom="compact"] { zoom: 1; }
-  html[data-zoom="default"] { zoom: 1.25; }
-  html[data-zoom="large"]   { zoom: 1.45; }
+  html[data-zoom="default"] { zoom: 1; }
+  html[data-zoom="large"]   { zoom: 1.2; }
+  @media (min-width: 1700px) {
+    html[data-zoom="compact"] { zoom: 1; }
+    html[data-zoom="default"] { zoom: 1.15; }
+    html[data-zoom="large"]   { zoom: 1.35; }
+  }
 
   /* Narrower screens have less room, so each step is gentler — a heavy zoom
      crams fixed-width layouts and forces sideways scrolling. */
   @media (max-width: 1024px) {
     html[data-zoom="compact"] { zoom: 1; }
-    html[data-zoom="default"] { zoom: 1.05; }
-    html[data-zoom="large"]   { zoom: 1.2; }
+    html[data-zoom="default"] { zoom: 1; }
+    html[data-zoom="large"]   { zoom: 1.12; }
   }
   @media (max-width: 900px) {
     html[data-zoom="compact"] { zoom: 1; }
@@ -162,6 +171,15 @@
     --g-surface: #0f172a; --g-surface-2: #1b2538; --g-field: #0c1322;
     /* The four capacity states. The only colours that carry meaning. */
     --state-short: #ef4444; --state-tight: #f59e0b; --state-ok: #10b981; --state-over: #3b82f6;
+    /* Slate kit (2026-12). Solid state tiles carry dark ink; hairlines and
+       the control fill are one value each. */
+    --sl-over: #60a5fa; --sl-ok: #34d399; --sl-tight: #fbbf24; --sl-short: #f87171; --sl-tile-ink: #04130d;
+    --sl-line: rgba(255,255,255,0.07); --sl-edge: rgba(255,255,255,0.08); --sl-btn-bd: rgba(255,255,255,0.12);
+    --sl-btn-bg: rgba(27,37,56,0.7); --sl-hover: rgba(255,255,255,0.05); --sl-track: rgba(255,255,255,0.09);
+    --sl-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 24px 48px -28px rgba(0,0,0,0.8);
+    --sl-seg-on-bg: #e2e8f0; --sl-seg-on-fg: #0f172a;
+    --sl-ok-fg: #34d399; --sl-tight-fg: #fbbf24; --sl-short-fg: #f87171; --sl-over-fg: #60a5fa;
+    --sl-ok-soft: rgba(52,211,153,0.14); --sl-tight-soft: rgba(251,191,36,0.14); --sl-short-soft: rgba(248,113,113,0.16); --sl-over-soft: rgba(96,165,250,0.16); --sl-mute-soft: rgba(255,255,255,0.07);
     /* ── Shape scale (theme-independent): controls, buttons/inputs, cards, pills ── */
     --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-pill: 999px;
     /* ── DESIGN SCALE (the standard for all new work) ─────────────────────
@@ -226,6 +244,12 @@
     /* tight was #d97706 at 3.19:1 on a white card, under the 4.5:1 floor.
        #b45309 is 5.02:1 and is the same hue one step down. */
     --state-short: #c92020; --state-tight: #a04d08; --state-ok: #0f7a52; --state-over: #2563eb;
+    --sl-line: rgba(15,23,42,0.09); --sl-edge: rgba(15,23,42,0.12); --sl-btn-bd: rgba(15,23,42,0.16);
+    --sl-btn-bg: #ffffff; --sl-hover: rgba(15,23,42,0.05); --sl-track: rgba(15,23,42,0.1);
+    --sl-shadow: 0 1px 2px rgba(15,23,42,0.05), 0 16px 32px -22px rgba(15,23,42,0.35);
+    --sl-seg-on-bg: #131a26; --sl-seg-on-fg: #ffffff;
+    --sl-ok-fg: #0f7a52; --sl-tight-fg: #8a4a06; --sl-short-fg: #b91c1c; --sl-over-fg: #1d4ed8;
+    --sl-ok-soft: rgba(16,185,129,0.14); --sl-tight-soft: rgba(245,158,11,0.18); --sl-short-soft: rgba(239,68,68,0.13); --sl-over-soft: rgba(59,130,246,0.13); --sl-mute-soft: rgba(15,23,42,0.06);
     --c-blue: #1d4ed8; --c-indigo: #4338ca; --c-purple: #7c3aed; --c-pink: #be185d;
     --card-shadow: 0 1px 2px rgba(15,23,42,0.05), 0 10px 24px -14px rgba(15,23,42,0.28);
     /* Neutral: the hue arrives from the hdr-* classes at 12%, not from here. */
@@ -540,4 +564,55 @@
    page only (1.25 x 0.88 = ~1.10 effective). Requested 2026-06. */
 @media (min-width: 1025px) {
   .buddy-scale-down { zoom: 0.88; }
+}
+
+/* ── Slate kit ─────────────────────────────────────────────────────────
+   The building blocks every page is laid out with (2026-12 rebuild). They
+   mirror the approved designs one for one: a panel, its header band, an
+   inset, a control, a solid state tile, an initials square, a quiet table.
+   React wrappers live in components/ui/slate.js. */
+@layer components {
+  .sl-page { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--g-text-hi); }
+  .sl-h { font-family: var(--font-heading); }
+  .sl-m { font-family: var(--font-mono); }
+  .sl-d { color: var(--g-text-mid); }
+  .sl-k { font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--g-text-mid); font-weight: 500; margin: 0; }
+  .sl-r { display: flex; align-items: center; gap: 10px; }
+  .sl-sb { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .sl-panel { background: var(--g-panel); border: 1px solid var(--sl-edge); border-radius: 16px; box-shadow: var(--sl-shadow); box-sizing: border-box; min-width: 0; overflow: hidden; }
+  .sl-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--sl-line); flex-wrap: wrap; }
+  .sl-title { font-family: var(--font-heading); font-size: 18px; font-weight: 500; color: var(--g-text-max); margin: 0; line-height: 1.25; }
+  .sl-in { background: var(--g-tile); border: 1px solid var(--sl-line); border-radius: 12px; box-sizing: border-box; min-width: 0; }
+  .sl-btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border-radius: 10px; text-decoration: none; border: 1px solid var(--sl-btn-bd); background: var(--sl-btn-bg); color: var(--g-text-hi); font-weight: 500; font-size: 14px; box-sizing: border-box; cursor: pointer; white-space: nowrap; transition: filter 0.12s, background-color 0.12s; }
+  .sl-btn:hover { filter: brightness(1.12); }
+  .sl-btn:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
+  .sl-btn-primary { border-color: #6366f1; background: #6366f1; color: #ffffff; font-weight: 600; }
+  .sl-btn-sm { min-height: 34px; padding: 0 11px; font-size: 13px; border-radius: 8px; }
+  .sl-tile { border-radius: 8px; color: var(--sl-tile-ink); font-weight: 700; display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; line-height: 1.1; }
+  .sl-over { background: var(--sl-over); } .sl-ok { background: var(--sl-ok); } .sl-tight { background: var(--sl-tight); } .sl-short { background: var(--sl-short); }
+  .sl-none { background: var(--sl-mute-soft); color: var(--g-text-mid); }
+  .sl-sq { flex: none; width: 36px; height: 36px; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; font-family: var(--font-mono); }
+  .sl-table { width: 100%; border-collapse: separate; border-spacing: 0; overflow: clip; font-size: 14px; }
+  .sl-table th, .sl-table td { padding: 12px 12px 12px 0; border-bottom: 1px solid var(--sl-line); text-align: left; font-weight: 400; vertical-align: middle; }
+  .sl-table thead th { font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--g-text-mid); font-weight: 500; }
+  .sl-table tbody tr:last-child th, .sl-table tbody tr:last-child td { border-bottom: 0; }
+  .sl-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 6px; font-size: 13px; font-weight: 500; white-space: nowrap; line-height: 1.5; }
+  .sl-chip-ok { background: var(--sl-ok-soft); color: var(--sl-ok-fg); }
+  .sl-chip-tight { background: var(--sl-tight-soft); color: var(--sl-tight-fg); }
+  .sl-chip-short { background: var(--sl-short-soft); color: var(--sl-short-fg); }
+  .sl-chip-over { background: var(--sl-over-soft); color: var(--sl-over-fg); }
+  .sl-chip-mute { background: var(--sl-mute-soft); color: var(--g-text-soft); }
+  .sl-chip-solid-tight { background: var(--sl-tight); color: var(--sl-tile-ink); font-weight: 700; }
+  .sl-chip-solid-short { background: var(--sl-short); color: var(--sl-tile-ink); font-weight: 700; }
+  .sl-chip-solid-ok { background: var(--sl-ok); color: var(--sl-tile-ink); font-weight: 700; }
+  .sl-link { color: var(--g-text-soft); text-decoration: underline; text-underline-offset: 2px; font-size: 13px; cursor: pointer; background: none; border: 0; padding: 0; }
+  .sl-link:hover { color: var(--g-text-max); }
+  .sl-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--sl-line); }
+  .sl-row:last-child { border-bottom: 0; }
+  .sl-seg { display: inline-flex; flex-wrap: nowrap; gap: 2px; padding: 4px; border-radius: 12px; background: var(--g-tile); border: 1px solid var(--sl-edge); max-width: 100%; overflow-x: auto; }
+  .sl-seg > button { min-height: 40px; padding: 0 14px; border-radius: 9px; font-size: 14px; font-weight: 500; color: var(--g-text-soft); white-space: nowrap; flex: none; background: transparent; border: 0; cursor: pointer; }
+  .sl-seg > button[aria-selected="true"], .sl-seg > button[aria-pressed="true"] { background: var(--sl-seg-on-bg); color: var(--sl-seg-on-fg); font-weight: 600; }
+  .sl-grid { display: grid; gap: 14px; }
+  @media (max-width: 1023px) { .sl-stack-lg { grid-template-columns: minmax(0, 1fr) !important; } }
+  @media (max-width: 767px) { .sl-stack-md { grid-template-columns: minmax(0, 1fr) !important; } .sl-head { padding: 12px 14px; } }
 }

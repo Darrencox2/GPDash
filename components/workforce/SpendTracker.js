@@ -13,17 +13,25 @@ import { confirmDialog } from '@/components/ui';
 // the human control, so months need no separate sign-off.
 
 import { useState, useMemo, useEffect } from 'react';
-import { PageHeader, EmptyState } from '@/components/ui';
-import { Headline } from '@/components/ui';
+import { EmptyState } from '@/components/ui';
+import { PageTop, Panel, Seg, Stat, StatRow } from '@/components/ui/slate';
+import ReviewQueue from '@/components/workforce/spend/ReviewQueue';
+import { gbp, MonthBars, RecentDecisions, RatesPanel, MonthDetail } from '@/components/workforce/spend/SpendPanels';
 import { spendHeadline } from '@/lib/headline';
 import { canEditPracticeData } from '@/lib/permissions';
 import { logEvent } from '@/lib/data';
 import {
   findCandidateExtras, computeMonthlySpend, availableMonths,
-  isLocum, SLOT_LABELS, currentRate, withRateStep, findUnclassifiedNames, describeRateHistory,
+  isLocum, currentRate, withRateStep, findUnclassifiedNames, rateForDate,
 } from '@/lib/spend';
 
-const gbp = (n) => `\u00a3${(Number(n) || 0).toLocaleString('en-GB', { maximumFractionDigits: 0 })}`;
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const thisMonth = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`; };
+const monthShort = (m) => {
+  const [y, mo] = m.split('-').map(Number);
+  return new Date(y, mo - 1, 1).toLocaleDateString('en-GB', { month: 'short' });
+};
+const quarterOf = (m) => { const [y, mo] = m.split('-').map(Number); return `${y}-${Math.floor((mo - 1) / 3)}`; };
 const monthLabel = (m) => {
   const [y, mo] = m.split('-').map(Number);
   return new Date(y, mo - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
@@ -34,6 +42,8 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
   const months = useMemo(() => availableMonths(huddleData), [huddleData]);
   const [month, setMonth] = useState(months[0]);
   const [showRates, setShowRates] = useState(false);
+  // The page's own two views: the spend picture, or the whole review queue.
+  const [view, setView] = useState('spend');
   // Arriving from Settings with the rate card asked for.
   useEffect(() => { if (requestedOpen?.key === 'locum-rates') setShowRates(true); }, [requestedOpen]);
 
@@ -51,10 +61,10 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
   );
   const trend = useMemo(() => {
     if (!huddleData) return [];
-    return [...months].reverse().map((m) => ({
-      month: m,
-      total: computeMonthlySpend({ huddleData, data, month: m }).grandTotal,
-    }));
+    return [...months].reverse().map((m) => {
+      const sp = computeMonthlySpend({ huddleData, data, month: m });
+      return { month: m, total: sp.grandTotal, spend: sp, label: m === thisMonth() ? `${monthShort(m)} so far` : monthShort(m) };
+    });
   }, [huddleData, data, months]);
 
   const exportCsv = () => {
@@ -77,6 +87,43 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
     () => (huddleData && month ? computeMonthlySpend({ huddleData, data, month }) : null),
     [huddleData, data, month]
   );
+
+  // The quarter the chosen month sits in, summed from the same monthly
+  // figures the chart draws (only months there is EMIS data for).
+  const quarter = useMemo(() => {
+    if (!month) return null;
+    const inQ = trend.filter((t) => quarterOf(t.month) === quarterOf(month));
+    if (!inQ.length) return null;
+    const first = inQ[0].month, last = inQ[inQ.length - 1].month;
+    return {
+      total: inQ.reduce((s, t) => s + t.total, 0),
+      current: quarterOf(thisMonth()) === quarterOf(month),
+      range: first === last ? monthLabel(first) : `${monthShort(first)} to ${monthShort(last)}`,
+    };
+  }, [trend, month]);
+
+  // Who the month's money mostly went on, when one name is over half of it.
+  const mostOf = useMemo(() => {
+    if (!spend || !(spend.grandTotal > 0)) return null;
+    const byName = new Map();
+    [...spend.locumLines, ...spend.extraLines].forEach((l) => byName.set(l.name, (byName.get(l.name) || 0) + l.total));
+    const top = [...byName.entries()].sort((a, b) => b[1] - a[1])[0];
+    return top && top[1] > spend.grandTotal / 2 ? top[0] : null;
+  }, [spend]);
+
+  // Recent decisions, each paid extra with what it cost (the same rate
+  // rule as the monthly total: the GP's own rate, else the practice default,
+  // as in force on the day).
+  const recentAll = useMemo(() => Object.entries(data?.spendDecisions || {})
+    .map(([key, d]) => {
+      const [clinicianId, iso] = key.split('|');
+      const amount = d?.verdict === 'extra'
+        ? (rateForDate((data?.spendRates?.gpExtra || {})[clinicianId], iso) || rateForDate(data?.spendRates?.gpExtraDefault, iso))
+        : 0;
+      return { key, ...d, amount, rateMissing: d?.verdict === 'extra' && !amount };
+    })
+    .sort((a, b) => (a.at < b.at ? 1 : -1))
+    .slice(0, 12), [data?.spendDecisions, data?.spendRates]);
 
   const decide = (cand, verdict) => {
     if (!canEdit) return;
@@ -188,308 +235,79 @@ export default function SpendTracker({ data, saveData, huddleData, setActiveSect
 
   if (!huddleData?.dates?.length) {
     return (
-      <div className="space-y-6">
-        <PageHeader title="Locum spend" subtitle="Month-on-month spend on locums and extra GP sessions" />
-        <EmptyState title="No EMIS data" description="Upload a CSV on the Today page first - spend is calculated from EMIS sessions." />
+      <div className="sl-page">
+        <PageTop headline="Locum spend. No EMIS data yet." sub="Month-on-month spend on locums and extra GP sessions" />
+        <Panel pad>
+          <EmptyState title="No EMIS data" description="Upload a CSV on the Today page first - spend is calculated from EMIS sessions." />
+        </Panel>
       </div>
     );
   }
 
+  const locumSessions = spend ? spend.locumLines.reduce((s, l) => s + l.sessions, 0) : 0;
+  const extras = spend ? spend.extraLines.length : 0;
+  const h = spendHeadline({ total: spend?.grandTotal || 0, monthLabel: month ? monthLabel(month) : '', locumSessions, extras, toReview: candidates.length });
+  const isNow = month === thisMonth();
+  const review = view === 'review';
+
+  const queue = (
+    <ReviewQueue
+      groups={groups} candidates={candidates} unclassified={unclassified} canEdit={canEdit}
+      limit={review ? 20 : 5} openGroups={openGroups} toggleGroup={toggleGroup}
+      decide={decide} decideGroup={decideGroup} clearLikelySwaps={clearLikelySwaps}
+      onShowAll={review ? null : () => setView('review')}
+      onRates={() => setShowRates((v) => !v)} ratesOpen={showRates}
+      onRegister={typeof setActiveSection === 'function' ? () => setActiveSection('team-members') : null}
+    />
+  );
+
   return (
-    <div className="space-y-6">
-      <h1 className="sr-only">Locum spend</h1>
-      <PageHeader title="Locum spend" subtitle="Month-on-month spend on locums and extra GP sessions">
-        <div className="flex items-center gap-2">
-          <select value={month} onChange={(e) => setMonth(e.target.value)}
-            className="rounded-md px-2 py-1.5 text-sm"
-            style={{ background: 'var(--g-tile)', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--g-text-hi)' }}>
-            {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
-          </select>
-          <button onClick={exportCsv}
-            title="Download this month as a CSV for your accountant"
-            className="px-3 py-1.5 rounded-md text-sm font-medium"
-            style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--g-text-mid)' }}>
-            Export CSV
-          </button>
-          {canEdit && (
-            <button onClick={() => setShowRates((v) => !v)}
-              className="px-3 py-1.5 rounded-md text-sm font-medium"
-              style={{ background: showRates ? 'rgba(99,102,241,0.25)' : 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: showRates ? 'var(--accent-pale)' : 'var(--g-text-mid)' }}>
-              Rates
-            </button>
-          )}
-        </div>
-      </PageHeader>
-
-      {spend && (
-        <Headline h={spendHeadline({
-          total: spend.grandTotal, monthLabel: monthLabel(month),
-          locumSessions: spend.locumLines.reduce((s, l) => s + l.sessions, 0),
-          extras: spend.extraLines.length, toReview: candidates.length,
-        })} />
-      )}
-
-      {/* Totals */}
-      {spend && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {[
-            { label: 'Locum sessions', value: spend.locumTotal, sub: `${spend.locumLines.reduce((s, l) => s + l.sessions, 0)} sessions` },
-            { label: 'GP extra sessions', value: spend.extraTotal, sub: `${spend.extraLines.length} confirmed` },
-            { label: `Total - ${monthLabel(month)}`, value: spend.grandTotal, sub: 'locums + confirmed extras', big: true },
-          ].map((t) => (
-            <div key={t.label} className="rounded-xl p-4" style={{ background: 'var(--g-panel)', border: `1px solid ${t.big ? 'var(--g-border-strong)' : 'rgba(255,255,255,0.08)'}` }}>
-              <div className="text-xs text-slate-400">{t.label}</div>
-              <div className="text-2xl font-bold font-mono-data mt-1" style={{ color: 'var(--g-text-hi)' }}>{gbp(t.value)}</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">{t.sub}</div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Rates editor */}
-      {showRates && canEdit && (
-        <div className="rounded-xl p-4 space-y-4" style={{ background: 'var(--g-panel)', border: '1px solid rgba(255,255,255,0.08)' }}>
-          <div className="text-sm font-semibold text-slate-200">Session rates</div>
-          <div className="space-y-2">
-            <div className="text-xs text-slate-400">Locums (per session)</div>
-            {locums.length === 0 && <div className="text-xs text-slate-400">No locums on the staff register (role containing Locum).</div>}
-            {locums.map((lc) => (
-              <div key={lc.id} className="flex items-center gap-3">
-                <span className="text-sm text-slate-300 flex-1 truncate" title={describeRateHistory(rates.locums?.[lc.id]).join('\n') || 'No rate set yet'}>
-                  {lc.name}
-                  {Array.isArray(rates.locums?.[lc.id]) && rates.locums[lc.id].length > 1 && (
-                    <span className="ml-1.5 text-[11px] text-slate-400">({rates.locums[lc.id].length} rate changes - hover)</span>
-                  )}
-                </span>
-                <span className="text-xs text-slate-400">\u00a3</span>
-                <input type="number" min="0" defaultValue={currentRate(rates.locums?.[lc.id]) || ''}
-                  onBlur={(e) => setRate('locums', lc.id, e.target.value)}
-                  className="w-24 rounded-md px-2 py-1 text-sm text-right font-mono-data"
-                  style={{ background: 'var(--g-tile)', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--g-text-hi)' }} />
-              </div>
-            ))}
-          </div>
-          <div className="space-y-2 pt-2" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-            <div className="text-xs text-slate-400">GP extra sessions - default rate (per session)</div>
-            <div className="flex items-center gap-3">
-              <span className="text-sm text-slate-300 flex-1" title={describeRateHistory(rates.gpExtraDefault).join('\n') || 'No rate set yet'}>Practice-wide default</span>
-              <span className="text-xs text-slate-400">\u00a3</span>
-              <input type="number" min="0" defaultValue={currentRate(rates.gpExtraDefault) || ''}
-                onBlur={(e) => setRate('gpExtraDefault', null, e.target.value)}
-                className="w-24 rounded-md px-2 py-1 text-sm text-right font-mono-data"
-                style={{ background: 'var(--g-tile)', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--g-text-hi)' }} />
-            </div>
-            <div className="text-[11px] text-slate-400">Used for every confirmed extra unless a GP has their own rate below. Rate changes apply from today - earlier months keep the rate that was in force at the time.</div>
-            {clinicians.filter((c) => currentRate((rates.gpExtra || {})[c.id]) || spend?.extraLines.some((l) => l.id === c.id)).map((gp) => (
-              <div key={gp.id} className="flex items-center gap-3">
-                <span className="text-sm text-slate-300 flex-1 truncate" title={describeRateHistory(rates.gpExtra?.[gp.id]).join('\n') || 'Uses the practice-wide default'}>{gp.name}</span>
-                <span className="text-xs text-slate-400">\u00a3</span>
-                <input type="number" min="0" defaultValue={currentRate(rates.gpExtra?.[gp.id]) || ''}
-                  placeholder="default"
-                  onBlur={(e) => setRate('gpExtra', gp.id, e.target.value)}
-                  className="w-24 rounded-md px-2 py-1 text-sm text-right font-mono-data"
-                  style={{ background: 'var(--g-tile)', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--g-text-hi)' }} />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Unclassified names - the biggest hole in the spend number */}
-      {unclassified.length > 0 && (
-        <div className="rounded-xl p-4" style={{ background: '#f59e0b12', border: '1px solid #f59e0b45' }}>
-          <div className="text-sm font-semibold" style={{ color: 'var(--c-amber-2)' }}>
-            {unclassified.length} {unclassified.length === 1 ? 'person' : 'people'} worked sessions but cannot be classified
-          </div>
-          <div className="text-xs text-slate-400 mt-1 leading-normal">
-            These EMIS names are either not on the staff register or have no role set, so the spend figure cannot tell whether they are locums. They are very often ad-hoc locums - classifying them protects the accuracy of the totals.
-          </div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {unclassified.slice(0, 12).map((u) => (
-              <span key={u.csvName} className="px-2 py-1 rounded-md text-xs" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--g-text-hi)' }}
-                title={`${u.dates} session day${u.dates === 1 ? '' : 's'} in the last 60 days${u.status === 'noRole' ? ' - on the register but no role set' : ' - not on the register'}`}>
-                {u.csvName}{u.status === 'noRole' ? ' (no role)' : ''}
-              </span>
-            ))}
-          </div>
-          {typeof setActiveSection === 'function' && (
-            <button onClick={() => setActiveSection('team-members')}
-              className="mt-3 px-3 py-1.5 rounded-md text-xs font-semibold"
-              style={{ background: '#f59e0b25', border: '1px solid #f59e0b60', color: 'var(--c-amber-2)' }}>
-              Update the staff register
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Month-on-month trend */}
-      {trend.length > 1 && (
-        <div className="rounded-xl p-4" style={{ background: 'var(--g-panel)', border: '1px solid rgba(255,255,255,0.08)' }}>
-          <div className="text-sm font-semibold text-slate-200 mb-3">Month on month</div>
-          <div className="flex items-end gap-2" style={{ height: 96 }}>
-            {trend.map((t) => {
-              const max = Math.max(...trend.map((x) => x.total), 1);
-              const h = Math.max(4, Math.round((t.total / max) * 80));
-              const sel = t.month === month;
-              return (
-                <button key={t.month} onClick={() => setMonth(t.month)} className="flex-1 flex flex-col items-center gap-1" title={`${monthLabel(t.month)}: ${gbp(t.total)}`}>
-                  <span className="text-[11px] font-mono-data" style={{ color: sel ? 'var(--c-amber-2)' : 'var(--meta)' }}>{gbp(t.total)}</span>
-                  <span className="w-full rounded-t-sm" style={{ height: h, background: sel ? '#f59e0b' : 'rgba(245,158,11,0.35)' }} />
-                  <span className="text-[11px]" style={{ color: sel ? 'var(--g-text-hi)' : 'var(--meta)' }}>{t.month.slice(5)}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Review queue */}
-      <div className="rounded-xl overflow-hidden" style={{ background: 'var(--g-panel)', border: '1px solid rgba(255,255,255,0.08)' }}>
-        <div className="px-4 py-3 flex items-center gap-2" style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-          <span className="text-sm font-semibold text-slate-200">Review queue</span>
-          <span className="text-xs text-slate-400">sessions outside a GP's usual pattern, one row per person per week. A week above their normal looks like paid extras; a week that matches it looks like swaps</span>
-          {candidates.length > 0 && (
-            <span className="ml-auto flex items-center gap-2">
-              {canEdit && candidates.some((c) => c.likelySwap) && (
-                <button onClick={clearLikelySwaps}
-                  className="px-2.5 py-1 rounded-md text-[11px] font-semibold"
-                  style={{ background: 'rgba(96,165,250,0.15)', border: '1px solid rgba(96,165,250,0.4)', color: 'var(--c-blue-2)' }}>
-                  Mark all {candidates.filter((c) => c.likelySwap).length} likely swaps as not extras
-                </button>
-              )}
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: '#f59e0b25', border: '1px solid #f59e0b50', color: 'var(--c-amber-2)' }}>{candidates.length}</span>
-            </span>
-          )}
-        </div>
-        {candidates.length === 0 ? (
-          <div className="px-4 py-6 text-sm text-slate-400">Nothing to review - no sessions outside anyone's usual pattern.</div>
-        ) : (
-          <div className="divide-y" style={{ borderColor: 'rgba(255,255,255,0.04)' }}>
-            {groups.slice(0, 20).map((g) => {
-              const open = openGroups.has(g.key);
-              const tone = g.allSwap ? { fg: 'var(--c-blue-2)', word: 'probably swaps' } : g.allExtra ? { fg: 'var(--c-amber)', word: 'looks like paid extras' } : { fg: 'var(--g-text-mid)', word: 'mixed: open to decide one by one' };
-              return (
-                <div key={g.key}>
-                  <div className="px-4 py-3 flex items-center gap-3 flex-wrap">
-                    <button onClick={() => toggleGroup(g.key)} aria-expanded={open} className="flex-1 min-w-[260px] text-left flex items-start gap-2" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-                      <span className="text-slate-400 mt-1" style={{ display: 'inline-block', width: 12, transition: 'transform 0.15s', transform: open ? 'rotate(90deg)' : 'none' }}>&#9656;</span>
-                      <span>
-                        <span className="text-sm font-medium text-slate-200">{g.name}</span>
-                        <span className="text-sm text-slate-400"> · w/c {g.weekLabel} · </span>
-                        <span className="text-sm font-mono-data text-slate-200">{g.items.length}</span>
-                        <span className="text-sm text-slate-400"> session{g.items.length === 1 ? '' : 's'} outside their pattern</span>
-                        <span className="block text-xs mt-0.5" style={{ color: tone.fg }}>
-                          This week <span className="font-mono-data">{g.weekTotal}</span> sessions against a usual <span className="font-mono-data">{g.expectedWeekly}</span> &middot; {tone.word}
-                        </span>
-                      </span>
-                    </button>
-                    {canEdit && (
-                      <div className="flex items-center gap-2 flex-shrink-0">
-                        <button onClick={() => decideGroup(g, 'extra')}
-                          className="px-3 py-1.5 rounded-md text-xs font-semibold"
-                          style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }}>
-                          All paid extras
-                        </button>
-                        <button onClick={() => decideGroup(g, 'not')}
-                          className="px-3 py-1.5 rounded-md text-xs font-semibold"
-                          style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-mid)' }}>
-                          None are extras
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  {open && (
-                    <div className="pb-2" style={{ background: 'var(--g-tile-2)' }}>
-                      {g.items.map((c) => (
-                        <div key={c.key} className="pl-10 pr-4 py-2 flex items-center gap-3 flex-wrap" style={{ borderTop: '1px solid var(--g-border)' }}>
-                          <div className="flex-1 min-w-[220px]">
-                            <span className="text-sm text-slate-200">{new Date(c.date + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' })} &middot; {c.slotLabel.toLowerCase()}</span>
-                            <span className="text-xs text-slate-400 ml-2">usual {c.dayName}: {c.expectedThatDay.length ? c.expectedThatDay.map((s) => SLOT_LABELS[s].toLowerCase()).join(' + ') : 'not in'}</span>
-                          </div>
-                          {canEdit && (
-                            <div className="flex items-center gap-2 flex-shrink-0">
-                              <button onClick={() => decide(c, 'extra')} className="px-2.5 py-1 rounded-md text-[11px] font-semibold" style={{ background: '#f59e0b25', border: '1px solid #f59e0b60', color: 'var(--c-amber)' }}>Paid extra</button>
-                              <button onClick={() => decide(c, 'not')} className="px-2.5 py-1 rounded-md text-[11px] font-semibold" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-mid)' }}>Not an extra</button>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {groups.length > 20 && (
-              <div className="px-4 py-2 text-[11px] text-slate-400">Showing the 20 most recent weeks - decide these and older ones will surface.</div>
-            )}
-          </div>
+    <div className="sl-page" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <PageTop
+        className="!mb-0"
+        headline={{ ...h, title: `Locum spend. ${h.title}` }}
+        sub={mostOf ? `${mostOf} accounts for most of it` : null}
+        actions={(
+          <>
+            <Seg label="Locum spend views" value={view} onChange={setView}
+              options={[{ id: 'spend', label: 'Spend' }, { id: 'review', label: candidates.length ? `Review queue (${candidates.length})` : 'Review queue' }]} />
+            <select value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month" className="sl-btn" style={{ paddingRight: 8 }}>
+              {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+            </select>
+            <button type="button" className="sl-btn" onClick={exportCsv} title="Download this month as a CSV for your accountant">Export</button>
+          </>
         )}
-      </div>
+      />
 
-      {/* Recent decisions - undo lives here so errors are recoverable */}
-      {(() => {
-        const recent = Object.entries(data?.spendDecisions || {})
-          .map(([key, d]) => ({ key, ...d }))
-          .sort((a, b) => (a.at < b.at ? 1 : -1))
-          .slice(0, 12);
-        if (!recent.length) return null;
-        return (
-          <div className="rounded-xl overflow-hidden" style={{ background: 'var(--g-panel)', border: '1px solid rgba(255,255,255,0.08)' }}>
-            <div className="px-4 py-3 flex items-center gap-2" style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-              <span className="text-sm font-semibold text-slate-200">Recent decisions</span>
-              <span className="text-xs text-slate-400">undo returns a session to the review queue</span>
-            </div>
-            {recent.map((d) => (
-              <div key={d.key} className="px-4 py-2 flex items-center gap-3 text-sm" style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                <span className="flex-1 text-slate-300 truncate">
-                  {d.name || d.key} - {d.date || ''} {String(d.slotLabel || '').toLowerCase()}
-                </span>
-                <span className="text-xs font-semibold" style={{ color: d.verdict === 'extra' ? 'var(--c-amber-2)' : 'var(--g-text-mid)' }}>
-                  {d.verdict === 'extra' ? 'Paid extra' : 'Not an extra'}
-                </span>
-                {d.by && <span className="text-[11px] text-slate-400">by {d.by}</span>}
-                {canEdit && (
-                  <button onClick={() => undoDecision(d.key)}
-                    className="px-2 py-1 rounded-md text-[11px] font-semibold"
-                    style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.15)', color: 'var(--g-text-mid)' }}>
-                    Undo
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        );
-      })()}
-
-      {/* Month detail */}
-      {spend && (spend.locumLines.length > 0 || spend.extraLines.length > 0) && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="rounded-xl overflow-hidden" style={{ background: 'var(--g-panel)', border: '1px solid rgba(255,255,255,0.08)' }}>
-            <div className="px-4 py-3 text-sm font-semibold text-slate-200" style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>Locums - {monthLabel(month)}</div>
-            {spend.locumLines.length === 0 ? (
-              <div className="px-4 py-4 text-sm text-slate-400">No locum sessions this month.</div>
-            ) : spend.locumLines.map((l) => (
-              <div key={`${l.id}-${l.rate}`} className="px-4 py-2.5 flex items-center gap-3 text-sm" style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                <span className="flex-1 text-slate-300 truncate">{l.name}</span>
-                <span className="text-xs text-slate-400">{l.sessions} x {l.rateMissing ? 'no rate set' : gbp(l.rate)}</span>
-                <span className="font-mono-data font-semibold" style={{ color: l.rateMissing ? 'var(--c-red-2)' : 'var(--g-text-hi)' }}>{gbp(l.total)}</span>
-              </div>
-            ))}
-          </div>
-          <div className="rounded-xl overflow-hidden" style={{ background: 'var(--g-panel)', border: '1px solid rgba(255,255,255,0.08)' }}>
-            <div className="px-4 py-3 text-sm font-semibold text-slate-200" style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>Confirmed GP extras - {monthLabel(month)}</div>
-            {spend.extraLines.length === 0 ? (
-              <div className="px-4 py-4 text-sm text-slate-400">No confirmed extras this month.</div>
-            ) : spend.extraLines.map((l) => (
-              <div key={`${l.id}-${l.date}-${l.slot}`} className="px-4 py-2.5 flex items-center gap-3 text-sm" style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                <span className="flex-1 text-slate-300 truncate">{l.name}</span>
-                <span className="text-xs text-slate-400">{new Date(l.date + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} {l.slotLabel.toLowerCase()}{l.rateMissing ? ' - no rate set' : ''}</span>
-                <span className="font-mono-data font-semibold" style={{ color: l.rateMissing ? 'var(--c-red-2)' : 'var(--g-text-hi)' }}>{gbp(l.total)}</span>
-              </div>
-            ))}
-          </div>
-        </div>
+      {spend && (
+        <StatRow min={150}>
+          <Stat label={isNow ? 'This month so far' : monthLabel(month)} value={gbp(spend.grandTotal)}
+            sub={`${locumSessions} locum, ${plural(extras, 'extra session', 'extra sessions')}`} />
+          {quarter && <Stat label={quarter.current ? 'Quarter to date' : 'Quarter total'} value={gbp(quarter.total)} sub={quarter.range} />}
+          <Stat label="Locum sessions" value={locumSessions} sub={`${gbp(spend.locumTotal)} in ${monthShort(month)}`} />
+          <Stat label="Extra sessions" value={extras} sub={`${gbp(spend.extraTotal)} confirmed`} />
+          <Stat label="To review" tone={candidates.length || unclassified.length ? 'tight' : null}
+            value={candidates.length}
+            sub={unclassified.length ? `sessions · ${plural(unclassified.length, 'name', 'names')} not yet classified` : 'sessions out of pattern'}
+            onClick={() => setView('review')} title="Open the review queue" />
+        </StatRow>
       )}
+
+      {showRates && canEdit && (
+        <RatesPanel locums={locums} rates={rates} setRate={setRate} onClose={() => setShowRates(false)}
+          gpRows={clinicians.filter((c) => currentRate((rates.gpExtra || {})[c.id]) || spend?.extraLines.some((l) => l.id === c.id))} />
+      )}
+
+      <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)', alignItems: 'stretch' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+          {queue}
+          {!review && <MonthBars items={trend} month={month} onPick={setMonth} monthLabel={monthLabel} />}
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+          <RecentDecisions recent={review ? recentAll : recentAll.slice(0, 6)} canEdit={canEdit} onUndo={undoDecision} />
+          {!review && spend && <MonthDetail spend={spend} label={monthLabel(month)} />}
+        </div>
+      </div>
     </div>
   );
 }

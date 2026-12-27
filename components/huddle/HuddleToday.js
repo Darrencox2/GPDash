@@ -1,21 +1,20 @@
 'use client';
 import { useState, useRef, useMemo, useEffect } from 'react';
-import { Button, Card, EmptyState } from '@/components/ui';
+import { PageTop, Gauge, Ring, Chip, useShell } from '@/components/ui/slate';
 import { getHuddleCapacity, parseHuddleCSV, mergeHuddleData, getNDayAvailability, getPastWeeksRoutine, getDutyDoctor, getDutyDoctorDiagnostic, getBand, getCliniciansForDate, getSiteColour, getActiveSlotTypes } from '@/lib/huddle';
 import SlotFilter from './SlotFilter';
 import { todayHeadline } from '@/lib/headline';
-import { Headline } from '@/components/ui';
 import WhosInOut from './WhosInOut';
 import HuddleFullscreen from './HuddleFullscreen';
 import { guessGroupFromRole, buddyDefaultsForRole, matchesStaffMember, toLocalIso, toHuddleDateStr, logEvent } from '@/lib/data';
 import { predictDemand } from '@/lib/demandPredictor';
 import { getSchoolHolidaysForLEA } from '@/lib/school-holidays-by-lea';
-import { MiniGauge, SevenDayStrip, TwentyEightDayChart, ROLE_COLOURS, SpeedometerGauge, ACCENT_BAR_COLOURS, ClinicianDayPanel } from './HuddleShared';
+import { SevenDayStrip, TwentyEightDayChart, ACCENT_BAR_COLOURS, ClinicianDayPanel } from './HuddleShared';
 import { canEditPracticeData } from '@/lib/permissions';
 import { inferWeeklyRota } from '@/lib/auto-rota';
 import NhsBenchmarkRibbon from './NhsBenchmarkRibbon';
-import RoutineWaitTime from './RoutineWaitTime';
-import { onKeyActivate, badgeColors } from '@/lib/a11y';
+import RoutineWaitTime, { useRoutineWaits, formatWait, waitDate } from './RoutineWaitTime';
+import { DateStepper, SessionCard, MiniStat, WeekBars, Noticeboard, Icon, ICONS, stateOf } from './today/pieces';
 
 // ── Colour palette for capacity cards ─────────────────────────────
 const CARD_COLOURS = [
@@ -30,7 +29,6 @@ const CARD_COLOURS = [
   { key: 'emerald', label: 'Emerald', gradient: 'from-emerald-500 to-teal-600' },
   { key: 'teal', label: 'Teal', gradient: 'from-teal-500 to-emerald-600' },
 ];
-const GRADIENT_MAP = Object.fromEntries(CARD_COLOURS.map(c => [c.key, c.gradient]));
 
 // New practices start with no capacity cards. The empty state below the
 // "Add card" button explains how to create them. Previously HuddleToday
@@ -451,8 +449,6 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     setViewingDate(d);
   };
 
-  const hasUrgentFilter = !!urgentOverrides;
-  const hasRoutineFilter = !!routineOverrides;
 
   // 8AM daily snapshot — save today's capacity once per day
   useEffect(() => {
@@ -506,945 +502,523 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     }
   }, [viewingDate]);
 
-  return (
-    <div className="-m-4 lg:-m-6 min-h-screen animate-in" style={{background:'var(--app-bg)'}}
-      onDragOver={canEdit ? e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setIsDragging(true); } } : undefined}
-      onDragLeave={canEdit ? e => { e.preventDefault(); setIsDragging(false); } : undefined}
-      onDrop={canEdit ? e => { if (e.dataTransfer.types.includes('Files')) { onDrop(e); } } : undefined}>
-    <div className="max-w-6xl mx-auto px-3 py-4 sm:p-4 lg:p-6 space-y-4">
-      {isFullscreen && <HuddleFullscreen data={data} huddleData={huddleData} viewingDate={viewingDate} onExit={() => { setIsFullscreen(false); setHuddleScreen(null); if (huddleScreen === 2) window.close(); }} onNavigateDay={navigateDay} screen={huddleScreen} />}
-      {isDragging && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center pointer-events-none" style={{background:'rgba(15,23,42,0.7)'}}>
-          <div className="glass rounded-2xl p-8 text-center" style={{border:'2px dashed rgba(16,185,129,0.4)'}}>
-            <div className="text-4xl mb-2">📊</div>
-            <div className="text-lg font-medium text-slate-200">Drop CSV here</div>
-          </div>
-        </div>
-      )}
+  // ── What the page draws, worked out once ──────────────────────────
+  const { navigate } = useShell();
+  const go = navigate || setActiveSection;
+  const waits = useRoutineWaits(data, huddleData, effectiveRoutineOverrides);
+  // Which detail under the first panel is open: 'demand', 'slots' or none.
+  const [openDetail, setOpenDetail] = useState(null);
 
-      {/* Date header with navigation */}
-      <div className="flex items-center justify-between gap-2 mb-4">
-        <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-          <div className="glass-dark rounded-xl px-2 sm:px-4 py-2 sm:py-3 flex items-center gap-1 sm:gap-3 cursor-pointer relative flex-shrink-0" role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => setShowCalendar(!showCalendar)}>
-            <button aria-label="Previous day" onClick={(e) => { e.stopPropagation(); navigateDay(-1); }} className="w-7 h-7 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 transition-colors">
-              <svg className="w-4 h-4 sm:w-5 sm:h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M15 18l-6-6 6-6"/></svg>
-            </button>
-            <div className="text-center px-1">
-              <div className="font-mono-data text-2xl sm:text-3xl font-bold text-slate-900 leading-none">{viewingDate.getDate()}</div>
-              <div className="text-[11px] sm:text-sm text-slate-400 uppercase tracking-wider">{viewingDate.toLocaleDateString('en-GB', { month: 'short' })}</div>
-            </div>
-            <button aria-label="Next day" onClick={(e) => { e.stopPropagation(); navigateDay(1); }} className="w-7 h-7 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 transition-colors">
-              <svg className="w-4 h-4 sm:w-5 sm:h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M9 18l6-6-6-6"/></svg>
-            </button>
-            {showCalendar && (
-              <div className="absolute top-full left-0 mt-2 z-50 rounded-xl shadow-2xl p-3" style={{background:"var(--surface-solid)",border:"1px solid var(--border)"}} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={e => e.stopPropagation()}>
-                <input type="date" value={toLocalIso(viewingDate)} min={toLocalIso(minDate)} max={toLocalIso(maxDate)} onChange={(e) => goToDate(e.target.value)}
-                  className="px-3 py-2 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500" style={{background:"var(--surface-2)",border:"1px solid var(--border)",color:"var(--text-1)"}} />
-              </div>
-            )}
+  const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const todayDayName = DAY_NAMES[viewingDate.getDay()];
+  const slug = data?._v4?.practiceSlug;
+  const longDate = viewingDate.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const sessionSlots = (cap, s) => (cap ? (cap[s].total || 0) + (cap[s].embargoed || 0) + (cap[s].booked || 0) : 0);
+  const sessionFree = (cap, s) => (cap ? (cap[s].total || 0) + (cap[s].embargoed || 0) : 0);
+  const isOpenDay = !!huddleData && !isPracticeClosed && !!capacity;
+
+  const urgentAm = sessionSlots(capacity, 'am'), urgentPm = sessionSlots(capacity, 'pm');
+  const expectedAm = hs.expectedCapacity?.[todayDayName]?.am || 0;
+  const expectedPm = hs.expectedCapacity?.[todayDayName]?.pm || 0;
+
+  // The sentence the page opens with. On an open day it comes from the same
+  // totals and the same bands as the two session cards beneath it.
+  let headline;
+  if (!huddleData) headline = { state: 'none', title: 'No appointment data yet.', detail: null };
+  else if (!isOpenDay) headline = { state: 'none', title: 'Closed.', detail: viewingPrediction?.isBankHoliday ? 'Bank holiday' : (!isViewingToday && !hasDataForDate ? 'No CSV data available for this date' : null) };
+  else {
+    // The sentence only: its detail (each session against its target) is
+    // what the two session cards show, and the no-target note sits by the dial.
+    const h = todayHeadline({ urgentAm, urgentPm, expectedAm, expectedPm });
+    headline = { state: h.state, title: h.title, detail: null, note: h.state === 'none' ? h.detail : null };
+  }
+  const uploadedAt = data?.huddleCsvUploadedAt ? new Date(data.huddleCsvUploadedAt) : null;
+  const uploadLine = !uploadedAt ? 'No EMIS export uploaded'
+    : isUploadedToday ? `EMIS export uploaded ${uploadedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+    : `EMIS export uploaded ${uploadedAt.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+  const sub = (
+    <>
+      {longDate} · {uploadLine}
+      {!isViewingToday && <> · <button type="button" className="sl-link" onClick={goToToday}>Back to today</button></>}
+    </>
+  );
+
+  const actions = (
+    <>
+      <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={onFileChange} />
+      {canEdit && (
+        /* Until today's export is in, uploading it is the one primary action
+           here. Once it is in, this is a quiet status and the board leads. */
+        <button type="button" onClick={() => fileRef.current?.click()} className={`sl-btn ${isUploadedToday ? '' : 'sl-btn-primary'}`}
+          aria-label={isUploadedToday ? 'CSV uploaded. Upload again.' : 'Upload CSV'}
+          title={uploadedAt ? `Uploaded ${uploadedAt.toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}` : 'No CSV uploaded'}>
+          <Icon d={ICONS.upload} size={16} />
+          {isUploadedToday && <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 999, background: 'var(--sl-ok)', flexShrink: 0 }} />}
+          <span className="sm:hidden">CSV</span><span className="hidden sm:inline">{isUploadedToday ? 'CSV uploaded' : 'Upload CSV'}</span>
+        </button>
+      )}
+      <button type="button" className="sl-btn" onClick={() => go?.('briefing')} aria-label="Morning briefing" title="Open the morning briefing">
+        <Icon d={ICONS.briefing} size={16} /><span className="sm:hidden">Briefing</span><span className="hidden sm:inline">Morning briefing</span>
+      </button>
+      <button type="button" className={`sl-btn ${isUploadedToday || !canEdit ? 'sl-btn-primary' : ''}`} onClick={() => setIsFullscreen(true)} aria-label="Huddle board" title="Open the wall board">
+        <Icon d={ICONS.board} size={16} /><span className="sm:hidden">Board</span><span className="hidden sm:inline">Huddle board</span>
+      </button>
+    </>
+  );
+
+  const HAIR = '-1px 0 0 var(--sl-line), 0 -1px 0 var(--sl-line)';
+  const dutySlotNames = Array.isArray(dutyDoctorSlot) ? dutyDoctorSlot : (dutyDoctorSlot ? [dutyDoctorSlot] : []);
+
+  // ── First panel: urgent on the day ────────────────────────────────
+  const urgentPanel = () => {
+    const amBand = getBand(urgentAm, expectedAm);
+    const pmBand = getBand(urgentPm, expectedPm);
+    // 8AM snapshot: what has been added since.
+    const snapshot = data.predictionHistory?.[toLocalIso(viewingDate)];
+    const addedAm = snapshot ? urgentAm - snapshot.urgentAm : 0;
+    const addedPm = snapshot ? urgentPm - snapshot.urgentPm : 0;
+
+    const urgTotal = urgentAm + urgentPm;
+    // Gauge target = predicted demand × urgent conversion ratio when both
+    // are available (live, demand-driven). Falls back to the static
+    // expected-capacity table when there is no prediction for the day. The
+    // conversion rate lives in huddleSettings.demandCapacity.conversionRate
+    // (0..1, default 0.25) and is editable in Settings, Targets and demand.
+    const convRate = hs?.demandCapacity?.conversionRate ?? 0.25;
+    const pred = viewingPrediction;
+    const predTotal = pred?.predicted || 0;
+    const demandDrivenTarget = predTotal > 0 ? Math.round(predTotal * convRate) : 0;
+    const staticTarget = expectedAm + expectedPm;
+    const targetTotal = demandDrivenTarget > 0 ? demandDrivenTarget : staticTarget;
+    const targetSource = demandDrivenTarget > 0 ? 'demand' : (staticTarget > 0 ? 'static' : 'none');
+    const coveragePct = targetTotal > 0 ? Math.round((urgTotal / targetTotal) * 100) : 0;
+    // The dial averages the two sessions, so a comfortable morning can hide
+    // a short afternoon. It keeps the average as its number and takes its
+    // colour and its word from the worse of the two, measured against the
+    // same per-session targets the session cards use.
+    const sessionPcts = [];
+    if (expectedAm > 0) sessionPcts.push((urgentAm / expectedAm) * 100);
+    if (expectedPm > 0) sessionPcts.push((urgentPm / expectedPm) * 100);
+    const worstSessionPct = sessionPcts.length ? Math.round(Math.min(...sessionPcts)) : coveragePct;
+    const gaugeState = targetTotal > 0 ? stateOf(getBand(worstSessionPct, 100)) : 'none';
+    const gap = targetTotal - urgTotal;
+    // When the day clears its target but one session does not, the dial is
+    // coloured by that session, so the chip names it.
+    const under = [['Morning', expectedAm - urgentAm, expectedAm], ['Afternoon', expectedPm - urgentPm, expectedPm]].filter(([, g, t]) => t > 0 && g > 0).sort((a, b) => b[1] / b[2] - a[1] / a[2])[0];
+    const shortSession = under && (gaugeState === 'short' || gaugeState === 'tight') ? `${under[0]} ${under[1]} short` : null;
+
+    const predAvgDay = Math.round((pred?.factors?.baseline || 0) + (pred?.factors?.dayOfWeek?.effect || 0));
+    const predDiff = predTotal - predAvgDay;
+    const predLabel = predDiff > 3 ? 'Higher than a normal ' + todayDayName : predDiff < -3 ? 'Lower than a normal ' + todayDayName : 'Typical for a ' + todayDayName;
+    const predColour = predDiff > 3 ? 'var(--sl-tight-fg)' : predDiff < -3 ? 'var(--sl-ok-fg)' : 'var(--g-text-soft)';
+    const displayFactors = [];
+    if (pred?.factors) {
+      const f = pred.factors;
+      if (f.schoolHoliday) displayFactors.push({ label: 'School holiday', impact: f.schoolHoliday });
+      if (f.firstWeekBack) displayFactors.push({ label: 'First week back', impact: f.firstWeekBack });
+      if (f.firstDayBack) displayFactors.push({ label: 'First day back', impact: f.firstDayBack });
+      if (f.secondDayBack) displayFactors.push({ label: 'Second day back', impact: f.secondDayBack });
+      if (f.nearBankHoliday) displayFactors.push({ label: `Near bank holiday (${f.nearBankHoliday.daysAway}d)`, impact: f.nearBankHoliday.effect });
+      if (f.christmasPeriod) displayFactors.push({ label: 'Christmas period', impact: f.christmasPeriod });
+      if (f.endOfMonth) displayFactors.push({ label: 'End of month', impact: f.endOfMonth });
+      if (f.shortWeek) displayFactors.push({ label: `Short week (${f.shortWeek.workingDays}d)`, impact: f.shortWeek.effect });
+      if (f.month) displayFactors.push({ label: 'Month effect', impact: f.month.effect });
+      if (f.trend && Math.abs(f.trend.effect) >= 0.5) displayFactors.push({ label: 'Long-term trend', impact: Math.round(f.trend.effect) });
+    }
+    // Whole requests: the month effect arrives as a long decimal.
+    const liveFactors = displayFactors.map(f => ({ ...f, impact: Math.round(f.impact) })).filter(f => f.impact !== 0);
+
+    // Clinicians: use CSV data when available, else working patterns
+    const dateKey = toLocalIso(viewingDate);
+    const csvClinicians = getCliniciansForDate(huddleData, displayDate);
+    const absentIds = new Set((Array.isArray(data.plannedAbsences) ? data.plannedAbsences : []).filter(a => dateKey >= a.startDate && dateKey <= a.endDate).map(a => a.clinicianId));
+    const visibleClinicians = teamClinicians.filter(c => c.status !== 'left' && c.status !== 'administrative' && c.showWhosIn !== false && !c.longTermAbsent);
+    const inCount = csvClinicians.length > 0
+      ? visibleClinicians.filter(c => csvClinicians.some(csvName => matchesStaffMember(csvName, c))).length
+      : visibleClinicians.filter(c => c.workingPattern?.[todayDayName] && !absentIds.has(c.id)).length;
+
+    // Duty doctor for a session, with their own count among the urgent rows.
+    const dutyFor = (session) => {
+      if (!hasDutySlot) return { duty: null, diag: null };
+      const d = getDutyDoctor(huddleData, displayDate, session, dutyDoctorSlot, teamClinicians);
+      if (!d) return { duty: null, diag: getDutyDoctorDiagnostic(huddleData, displayDate, session, dutyDoctorSlot, teamClinicians) };
+      const matched = teamClinicians.find(tc => matchesStaffMember(d.name, tc));
+      const row = (capacity[session].byClinician || []).find(c => matchesStaffMember(c.name, matched || { name: d.name }));
+      return { duty: { name: matched?.name || d.name, title: matched?.title, location: d.location, csvName: d.name, total: row ? (row.available || 0) + (row.embargoed || 0) + (row.booked || 0) : 0 }, diag: null };
+    };
+    const sessions = [
+      { key: 'am', label: 'Morning', slots: urgentAm, avail: sessionFree(capacity, 'am'), booked: capacity.am.booked || 0, added: addedAm, target: expectedAm, band: amBand },
+      { key: 'pm', label: 'Afternoon', slots: urgentPm, avail: sessionFree(capacity, 'pm'), booked: capacity.pm.booked || 0, added: addedPm, target: expectedPm, band: pmBand },
+    ].map(s => ({ ...s, ...dutyFor(s.key) }));
+
+    // This week: both sessions of each weekday of the week being viewed,
+    // against the same per-session targets and bands as the cards.
+    const monday = new Date(viewingDate); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const weekDays = [0, 1, 2, 3, 4].map(i => {
+      const d = new Date(monday); d.setDate(d.getDate() + i);
+      const ds = toHuddleDateStr(d);
+      const dn = DAY_NAMES[d.getDay()];
+      const cap = huddleData.dates?.includes(ds) ? getHuddleCapacity(huddleData, ds, hs, urgentOverrides) : null;
+      const am = sessionSlots(cap, 'am'), pm = sessionSlots(cap, 'pm');
+      const amTarget = hs.expectedCapacity?.[dn]?.am || 0, pmTarget = hs.expectedCapacity?.[dn]?.pm || 0;
+      return {
+        key: ds, date: d, label: dn.slice(0, 3), full: d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }),
+        am, pm, amTarget, pmTarget, amState: stateOf(getBand(am, amTarget)), pmState: stateOf(getBand(pm, pmTarget)),
+        hasData: !!cap && am + pm > 0, closed: !!predictDemand(d, null, predictionOptions)?.isBankHoliday,
+        selected: d.getTime() === viewingDate.getTime(),
+      };
+    });
+
+    const noneSelected = urgentOverrides && Object.values(urgentOverrides).every(v => !v);
+    const waitNext = formatWait(waits?.next);
+    const toggle = (k) => setOpenDetail(openDetail === k ? null : k);
+
+    return (
+      <section className="sl-panel" aria-label="Urgent on the day" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'stretch' }}>
+        {/* Zone 1: the ratio */}
+        <div className="lg:max-w-[300px]" style={{ flex: '1 1 250px', minWidth: 0, padding: '14px 20px 18px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, boxShadow: HAIR, background: gaugeState === 'none' ? undefined : `radial-gradient(70% 70% at 50% 60%, color-mix(in srgb, var(--sl-${gaugeState}) 7%, transparent), transparent 70%)` }}>
+          <div className="sl-sb" style={{ alignSelf: 'stretch', minHeight: 32 }}>
+            <span className="sl-k">Urgent on the day</span>
+            <SlotFilter overrides={urgentOverrides} setOverrides={setUrgentOverrides} knownSlotTypes={knownSlotTypes} activeSlotTypes={activeSlotTypes} title="Urgent Slot Filter" dutyDoctorSlot={dutyDoctorSlot} setDutyDoctorSlot={setDutyDoctorSlot} readOnly={!canEdit} />
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="font-heading text-lg sm:text-2xl font-medium text-slate-900 truncate">
-                {isViewingToday ? 'Today' : viewingDate.toLocaleDateString('en-GB', { weekday: 'short' })}
-              </h1>
-            </div>
-            <span className="text-[11px] sm:text-xs text-slate-400 hidden sm:block">
-              {viewingDate.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-            </span>
-            {!isViewingToday && (
-              <button
-                onClick={goToToday}
-                className="mt-1 inline-flex items-center gap-1 text-[11px] text-emerald-500 hover:text-emerald-400 font-medium"
-                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
-              >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18M3 12l6-6M3 12l6 6"/></svg>
-                Navigate to today
-              </button>
-            )}
+          <Gauge pct={targetTotal > 0 ? coveragePct : NaN} state={gaugeState} width={236} big
+            label={targetSource === 'demand' ? 'of predicted demand' : targetSource === 'static' ? 'of expected capacity' : 'no urgent target set'} />
+          <div className="sl-r" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {targetTotal > 0
+              ? <span title={targetSource === 'demand' ? `Target is ${Math.round(convRate * 100)}% of the ${predTotal} requests predicted` : 'Target from expected capacity'}><b style={{ fontSize: 16, color: 'var(--g-text-max)' }}>{urgTotal}</b> of <b style={{ fontSize: 16, color: 'var(--g-text-max)' }}>{targetTotal}</b> urgent slots</span>
+              : <span><b style={{ fontSize: 16, color: 'var(--g-text-max)' }}>{urgTotal}</b> urgent slots</span>}
+            {targetTotal > 0 && (gap > 0
+              ? <Chip tone={gaugeState === 'short' ? 'solid-short' : gaugeState === 'tight' ? 'solid-tight' : 'mute'}>{gap} short</Chip>
+              : shortSession
+                ? <Chip tone={gaugeState === 'short' ? 'solid-short' : 'solid-tight'} title="The day as a whole meets its target, but this session is under its own">{shortSession}</Chip>
+                : <Chip tone={gaugeState === 'over' ? 'over' : 'solid-ok'}>{gap < 0 ? `${-gap} over` : 'on target'}</Chip>)}
           </div>
-        </div>
-        <div className="flex items-center gap-1.5 flex-shrink-0">
-          <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={onFileChange} />
-          {canEdit && (
-            <button onClick={() => fileRef.current?.click()}
-              className="h-8 w-8 sm:w-auto sm:px-3 rounded-lg flex items-center justify-center sm:gap-1.5 text-xs font-medium transition-colors"
-              /* Not red. Red is the delete colour everywhere else in the app,
-                 and this is a routine upload — it was the single loudest
-                 element on the screen while the genuinely irreversible
-                 controls were quieter. Amber when action is due (no CSV
-                 today), green once done. */
-              /* Slate: once done this is a quiet status, not a green button.
-                 While it is still to do it is the one primary action here. */
-              style={isUploadedToday
-                ? { background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-soft)' }
-                : { background: 'var(--accent)', border: '1px solid var(--accent)', color: '#ffffff' }}
-              title={data?.huddleCsvUploadedAt ? `Uploaded ${new Date(data.huddleCsvUploadedAt).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}` : 'No CSV uploaded'}>
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
-              {isUploadedToday && <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 999, background: 'var(--state-ok)', flexShrink: 0 }} />}
-              <span className="hidden sm:inline">{isUploadedToday ? 'CSV uploaded' : 'Upload CSV'}</span>
-            </button>
+          {headline.note && (
+            <p className="sl-d" style={{ margin: 0, fontSize: 13, textAlign: 'center', lineHeight: 1.4 }}>
+              {headline.note}{canEdit && slug && <> <a className="sl-link" href={`/v4/practice/${slug}?tab=demand`}>Set targets</a></>}
+            </p>
           )}
-          {/* Secondary: two solid CTAs side by side meant neither led. This is
-              a view switch, not the primary action on the screen. */}
-          <button onClick={() => setIsFullscreen(true)} className="h-8 w-8 sm:w-auto sm:px-3 rounded-lg flex items-center justify-center sm:gap-1.5 text-xs font-medium transition-colors"
-            title="Open the wall board" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-soft)' }}>
-            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/></svg>
-            <span className="hidden sm:inline">Wall board</span>
-          </button>
         </div>
-      </div>
 
-      {/* Show a small warning only when CSV data is missing for the
-          viewed date — the redundant "Viewing X" date label has been
-          removed since the date is already prominent in the navigator. */}
-      {!isViewingToday && !hasDataForDate && huddleData && (
-        <div className="glass-dark rounded-lg p-3 flex items-center gap-2 mb-2">
-          <svg className="w-4 h-4 text-slate-400 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-          <span className="text-xs text-slate-400">No CSV data available for this date</span>
-        </div>
-      )}
-
-      {error && <Card className="p-4 bg-red-50 border-red-200 text-red-700 text-sm">{error}</Card>}
-
-      <div style={{ opacity: contentOpacity, transition: 'opacity 0.15s ease-in-out' }}>
-
-      {/* ═══ DATA-DRIVEN SECTIONS ═══ */}
-      {!huddleData ? (
-        <div className="glass rounded-xl">
-          {canEdit
-            ? <EmptyState icon="📊" title="No appointment data yet" description="Upload or drag-and-drop your EMIS CSV to see urgent capacity." action="Select CSV File" actionVariant="primary" onAction={() => fileRef.current?.click()} />
-            : <EmptyState icon="📊" title="No appointment data yet" description="Ask an admin to upload today's EMIS appointment report." />}
-        </div>
-      ) : isPracticeClosed ? (
-        <div className="glass rounded-xl overflow-hidden">
-          <div className="py-16 px-6 text-center">
-            <div className="mx-auto mb-4" style={{ width: 72, height: 72, borderRadius: '50%', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--g-text-faint)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
-                <path d="M9 22V12h6v10" />
-              </svg>
-            </div>
-            <h2 className="font-heading text-xl font-medium text-slate-300 mb-2">Practice closed</h2>
-            <p className="text-sm text-slate-400">{viewingDate.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
-            {viewingPrediction?.isBankHoliday && <span className="inline-block mt-3 text-xs font-medium px-3 py-1 rounded-full" style={{ background: 'rgba(245,158,11,0.15)', color: 'var(--c-amber)', border: '1px solid rgba(245,158,11,0.1)' }}>Bank Holiday</span>}
-            {/* A closed day used to be a dead end — a large empty card with
-                nothing to do. Anyone landing here on a Sunday wants the next
-                day the practice is actually open. */}
-            {(
-              <div className="mt-5">
-                <button
-                  type="button"
-                  onClick={jumpToNextOpenDay}
-                  className="text-sm font-medium px-4 py-2 rounded-lg transition-colors"
-                  style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border-2)', color: 'var(--link)' }}
-                >
-                  Go to the next open day &rarr;
-                </button>
-              </div>
-            )}
+        {noneSelected ? (
+          <div style={{ flex: '3 1 420px', padding: '40px 24px', textAlign: 'center', boxShadow: HAIR }}>
+            <h3 className="sl-title" style={{ marginBottom: 4 }}>No slots selected</h3>
+            <p className="sl-d" style={{ margin: '0 auto', maxWidth: 380 }}>Open the filter beside Urgent on the day to choose which slot types to include as urgent on the day.</p>
           </div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {/* The answer first: one sentence, from the same totals and the
-              same bands as the two session panels below it. */}
-          {(() => {
-            const dayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][viewingDate.getDay()];
-            const h = todayHeadline({
-              urgentAm: (capacity.am.total || 0) + (capacity.am.embargoed || 0) + (capacity.am.booked || 0),
-              urgentPm: (capacity.pm.total || 0) + (capacity.pm.embargoed || 0) + (capacity.pm.booked || 0),
-              expectedAm: hs.expectedCapacity?.[dayName]?.am || 0,
-              expectedPm: hs.expectedCapacity?.[dayName]?.pm || 0,
-            });
-            const slug = data?._v4?.practiceSlug;
-            return <Headline h={h} action={h.state === 'none' && canEdit && slug ? { label: 'Set targets', href: `/v4/practice/${slug}?tab=demand` } : null} />;
-          })()}
-      {/* ═══ URGENT ON THE DAY ═══ */}
-          {(() => {
-            const urgentAm = capacity.am.total + (capacity.am.embargoed || 0) + (capacity.am.booked || 0);
-            const availAm = (capacity.am.total || 0) + (capacity.am.embargoed || 0);
-            const bookedAm = capacity.am.booked || 0;
-            const urgentPm = capacity.pm.total + (capacity.pm.embargoed || 0) + (capacity.pm.booked || 0);
-            const availPm = (capacity.pm.total || 0) + (capacity.pm.embargoed || 0);
-            const bookedPm = capacity.pm.booked || 0;
-
-            const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-            const todayDayName = dayNames[viewingDate.getDay()];
-            const expectedAm = hs.expectedCapacity?.[todayDayName]?.am || 0;
-            const expectedPm = hs.expectedCapacity?.[todayDayName]?.pm || 0;
-            const hasTarget = (expectedAm + expectedPm) > 0;
-
-            const amBand = getBand(urgentAm, expectedAm);
-            const pmBand = getBand(urgentPm, expectedPm);
-
-            // 8AM snapshot for overflow detection
-            const snapshotKey = toLocalIso(viewingDate);
-            const snapshot = data.predictionHistory?.[snapshotKey];
-            const addedAm = snapshot ? urgentAm - snapshot.urgentAm : 0;
-            const addedPm = snapshot ? urgentPm - snapshot.urgentPm : 0;
-
-            // Bar scale = max(actual, target)
-            const barPct = (slots, target) => {
-              const scale = Math.max(slots, target, 1);
-              return { fillPct: (slots / scale) * 100, markerPct: (target / scale) * 100 };
-            };
-
-            // Session panel renderer
-            const SessionPanel = ({ label, slots, avail, booked, added, target, band, isShort, sessionData, dutyDoc, dutyDocDiag, dutySlotNames }) => {
-              const bar = barPct(slots, target);
-              const availPct = slots > 0 ? (avail / slots) * 100 : 0;
-              const bookedPct = slots > 0 ? (booked / slots) * 100 : 0;
-              const allClinicians = (sessionData?.byClinician || [])
-                .map(c => {
-                  const matched = teamClinicians.find(tc => matchesStaffMember(c.name, tc));
-                  const avail = (c.available || 0) + (c.embargoed || 0);
-                  return {
-                    ...c,
-                    displayName: matched?.name || c.name,
-                    title: matched?.title || '',
-                    role: matched?.role || '',
-                    initials: matched?.initials || (c.name || '').split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2),
-                    total: avail + (c.booked || 0),
-                    avail,
-                  };
-                })
-                .filter(c => c.total > 0);
-
-              // Resolve duty doctor and remove from clinician list
-              const dutyDocDisplay = dutyDoc ? (() => {
-                const matched = teamClinicians.find(tc => matchesStaffMember(dutyDoc.name, tc));
-                const dutyInList = allClinicians.find(c => matchesStaffMember(c.name, matched || { name: dutyDoc.name }));
-                return { name: matched?.name || dutyDoc.name, initials: matched?.initials || (dutyDoc.name || '').split(' ').map(w => w[0]).join('').toUpperCase().slice(0,2), title: matched?.title, location: dutyDoc.location, total: dutyInList?.total || 0, csvName: dutyDoc.name, booked: dutyInList?.booked || 0, avail: (dutyInList?.available || 0) + (dutyInList?.embargoed || 0) };
-              })() : null;
-
-              // The remainder list = everyone except the duty doctor, sorted
-              // by available urgent slots descending (who has the most spare
-              // capacity right now). Tie-break on total slots so the busier
-              // session sits above an emptier one with the same availability.
-              const clinicians = (dutyDocDisplay
-                  ? allClinicians.filter(c => !matchesStaffMember(c.name, { name: dutyDocDisplay.name, aliases: [] }))
-                  : allClinicians
-                ).slice().sort((a, b) => (b.avail || 0) - (a.avail || 0) || (b.total || 0) - (a.total || 0));
-
-              const dutyLocCol = dutyDocDisplay?.location ? siteCol(dutyDocDisplay.location) : null;
-              const dutyLocLetter = dutyDocDisplay?.location ? dutyDocDisplay.location.charAt(0) : '';
-
-              return (
-                <div className="flex-1 p-4">
-                  <div className="flex items-center gap-3 mb-3">
-                    <span className="font-mono-data text-4xl md:text-6xl font-bold leading-none" style={{ color: band.ink }}>{slots}</span>
-                    <div className="flex-1">
-                      <div className="relative">
-                        <div className="h-2.5 rounded-full relative overflow-hidden" style={{ background: 'rgba(255,255,255,0.08)' }}>
-                          <div className="absolute left-0 top-0 bottom-0" style={{ width: `${Math.min(bar.fillPct, 100)}%`, display:'flex', borderRadius: '5px' }}>
-                            {avail > 0 && <div style={{flex: avail, background: band.colour}} />}
-                            {booked > 0 && <div style={{flex: booked, background: '#f59e0b'}} />}
-                          </div>
-                        </div>
-                        {target > 0 && <div className="absolute z-[2]" style={{ left: `${Math.min(bar.markerPct, 100)}%`, top: '50%', transform: 'translate(-50%, -50%)' }}><div style={{width:14,height:14,borderRadius:'50%',border:`2.5px solid ${band.colour}`,background:'var(--app-bg)',boxShadow:`0 0 8px ${band.colour}`}} /></div>}
-                      </div>
-                      <div className="flex items-center justify-between mt-1.5">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{background:`${band.colour}20`,color:band.ink}}>{band.label} · {Math.round(band.pct)}%</span>
-                          <span className="text-sm text-slate-400">{avail} available{booked > 0 ? <span> · {booked} booked</span> : ''}{added > 0 ? <span style={{color:'var(--c-indigo)'}}> · +{added} since 8am</span> : ''}</span>
-                        </div>
-                        {target > 0 && <span className="text-sm text-slate-400">target {target}</span>}
-                      </div>
-                    </div>
-                  </div>
-                  {dutyDocDisplay && (
-                    /* The duty doctor is the most important ROLE of the day,
-                       not an emergency — the old solid alarm-red made a
-                       normal day read as an incident, and its bare 0 (duty
-                       triages rather than holding bookable urgent slots)
-                       looked like a fault. Site colour as the rail, raised
-                       surface, star kept; a word where a count would lie. */
-                    <button
-                      onClick={() => setSelectedUrgentClinician({ name: dutyDocDisplay.csvName, accent: dutyLocCol || '#8b5cf6' })}
-                      className="rounded-lg overflow-hidden mb-2 w-full text-left transition-transform hover:scale-[1.01]"
-                      /* Tinted with the duty site's colour, as in the
-                         approved mockup — for Winscombe that is the purple.
-                         Fill at low alpha so the row reads as a role, not an
-                         alert; rail solid for identity. */
-                      style={(() => {
-                        const c = dutyLocCol || '#8b5cf6';
-                        const r = parseInt(c.slice(1, 3), 16), g = parseInt(c.slice(3, 5), 16), b = parseInt(c.slice(5, 7), 16);
-                        return {
-                          background: `rgba(${r},${g},${b},0.14)`,
-                          border: `1px solid rgba(${r},${g},${b},0.4)`,
-                          borderLeft: `4px solid ${c}`,
-                          boxShadow: '0 2px 10px rgba(0,0,0,0.25)',
-                          cursor: 'pointer',
-                        };
-                      })()}
-                    >
-                      <div className="flex items-center gap-2.5 px-3 py-2.5">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="var(--c-amber-2)" className="flex-shrink-0"><path d="M12 2L15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2z"/></svg>
-                        <div className="flex-1 min-w-0">
-                          <div className="text-sm font-semibold text-ink-max truncate">{dutyDocDisplay.title ? `${dutyDocDisplay.title} ` : ''}{dutyDocDisplay.name}</div>
-                          <div className="text-xs" style={{ color: 'var(--meta)' }}>Duty · {dutyDocDisplay.location || '?'}</div>
-                        </div>
-                        <span className="font-mono-data text-xs font-bold flex-shrink-0" style={{ color: dutyDocDisplay.total > 0 ? 'var(--g-text-max)' : 'var(--meta)', letterSpacing: dutyDocDisplay.total > 0 ? 0 : 0.4 }}>
-                          {dutyDocDisplay.total > 0 ? dutyDocDisplay.total : 'triage'}
-                        </span>
-                      </div>
-                    </button>
-                  )}
-                  {/* Diagnostic — shown only when a duty slot is configured
-                      but no real GP was detected. Reveals what the function
-                      actually saw so the cause is visible at a glance:
-                      either no slot data at all for the configured types,
-                      or candidates that all got filtered out as dummies. */}
-                  {!dutyDocDisplay && dutyDocDiag && (dutyDocDiag.candidates?.length > 0 || (dutySlotNames || []).length > 0) && (
-                    <div className="rounded-lg mb-2 px-3 py-2.5 text-xs" style={{
-                      background: 'rgba(239,68,68,0.08)',
-                      border: '1px dashed rgba(239,68,68,0.30)',
-                      color: 'var(--c-red)',
-                    }}>
-                      <div className="font-semibold mb-1" style={{ color: 'var(--c-red)' }}>
-                        Duty doctor not detected — diagnostic
-                      </div>
-                      <div className="opacity-80 mb-1">
-                        Looking for: <span style={{ fontFamily: "var(--font-mono)" }}>{(dutySlotNames || []).map(s => `"${s}"`).join(', ') || '(none)'}</span>
-                      </div>
-                      {dutyDocDiag.candidates.length === 0 ? (
-                        <div className="opacity-80">
-                          No slot data found for these slot types on this date / session.
-                          The slot type may be misspelled or have a leading/trailing space.
-                        </div>
-                      ) : (
-                        <>
-                          <div className="opacity-80 mb-1">Found these candidates (sorted by slot count):</div>
-                          <ul className="space-y-0.5 ml-1">
-                            {dutyDocDiag.candidates.map((c, i) => (
-                              <li key={i} className="flex items-start gap-1.5">
-                                <span className="opacity-60">·</span>
-                                <span style={{ fontFamily: "var(--font-mono)" }}>{c.name}</span>
-                                <span className="opacity-70">({c.count} slot{c.count === 1 ? '' : 's'})</span>
-                                <span className="opacity-70 ml-auto flex-shrink-0">
-                                  {c.matchesStaff ? (
-                                    <span style={{ color: 'var(--c-green)' }}>→ {c.matchedTo}</span>
-                                  ) : (
-                                    <span style={{ color: 'var(--c-red)' }}>no match in staff register</span>
-                                  )}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                          {dutyDocDiag.reason === 'all_filtered_as_dummies' && (
-                            <div className="opacity-80 mt-1.5 pt-1.5" style={{ borderTop: '1px solid rgba(239,68,68,0.15)' }}>
-                              All candidates were filtered out — none of them match a clinician in your staff register. Either the duty slots are being recorded against an EMIS system entry (like &quot;TRIAGE, TELEPHONE&quot;), or the name format in your CSV differs from your saved clinicians. Add an alias for one of these names on the clinician&apos;s record to resolve.
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-                  <div className="flex flex-col gap-2">
-                    {clinicians.map((c, i) => {
-                      const locPill = c.location ? siteCol(c.location) : null;
-                      return (
-                        <button
-                          key={i}
-                          onClick={() => setSelectedUrgentClinician({ name: c.name, accent: band.colour })}
-                          className="glass-inner rounded-lg px-3 py-2 flex items-center justify-between text-left transition-colors hover:bg-white/5"
-                          style={{ cursor: 'pointer' }}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-8 h-8 rounded-md flex items-center justify-center text-xs font-bold flex-shrink-0" style={{fontFamily:"var(--font-heading)", ...badgeColors(band.colour), boxShadow:`0 0 6px ${band.colour}30`}}>{c.initials}</div>
-                            <div className="min-w-0">
-                              <span className="text-sm text-slate-200 truncate">{c.title ? `${c.title} ` : ''}{c.displayName}</span>
-                              {c.role && <div className="text-xs text-slate-400">{c.role}</div>}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2 flex-shrink-0">
-                            <span className="font-mono-data text-sm font-bold" style={{color: band.ink}}>{c.total}</span>
-                            {locPill && <div className="w-5 h-5 rounded flex items-center justify-center text-xs font-bold" style={badgeColors(locPill)}>{c.location.charAt(0)}</div>}
-                          </div>
-                        </button>
-                      );
-                    })}
-                    {clinicians.length === 0 && <div className="text-center text-slate-400 text-sm py-3">No capacity</div>}
-                  </div>
-                </div>
-              );
-            };
-
-            return (
-              <div className="rounded-xl overflow-hidden glass">
-                <div className="glass-header hdr-cyan px-4 py-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <h2 className="font-heading text-base font-medium text-slate-200">Urgent on the day</h2>
-                    <SlotFilter overrides={urgentOverrides} setOverrides={setUrgentOverrides} knownSlotTypes={knownSlotTypes} activeSlotTypes={activeSlotTypes} title="Urgent Slot Filter" dutyDoctorSlot={dutyDoctorSlot} setDutyDoctorSlot={setDutyDoctorSlot} readOnly={!canEdit} />
-                  </div>
-                </div>
-                {displayDate && displayDate !== viewingDateStr && (
-                  <div className="px-4 py-2 text-xs text-amber-400 flex items-center gap-2" style={{background:'rgba(245,158,11,0.1)',borderBottom:'1px solid rgba(245,158,11,0.1)'}}>Date not found in report. Showing {displayDate}.</div>
-                )}
-                {urgentOverrides && Object.values(urgentOverrides).every(v => !v) ? (
-                  <div className="py-12 px-6 text-center glass-inner rounded-b-xl">
-                    <div className="text-slate-400 mb-2" style={{fontSize:32}}>↑</div>
-                    <h3 className="text-base font-semibold text-slate-300 mb-1">No slots selected</h3>
-                    <p className="text-sm text-slate-400 max-w-sm mx-auto">Open the filter above to choose which slot types to include as urgent on the day.</p>
-                  </div>
-                ) : (<>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4">
-                  <div className="rounded-xl overflow-hidden glass">
-                    <div className="glass-header hdr-amber px-4 py-2.5 rounded-t-xl">
-                      <h3 className="font-heading text-sm font-medium text-slate-400">Morning</h3>
-                    </div>
-                    <div>
-                      <SessionPanel label="Morning" slots={urgentAm} avail={availAm} booked={bookedAm} added={addedAm} target={expectedAm} band={amBand} isShort={false} sessionData={capacity.am} dutyDoc={hasDutySlot ? getDutyDoctor(huddleData, displayDate, 'am', dutyDoctorSlot, teamClinicians) : null} dutyDocDiag={hasDutySlot ? getDutyDoctorDiagnostic(huddleData, displayDate, 'am', dutyDoctorSlot, teamClinicians) : null} dutySlotNames={Array.isArray(dutyDoctorSlot) ? dutyDoctorSlot : (dutyDoctorSlot ? [dutyDoctorSlot] : [])} />
-                    </div>
-                  </div>
-                  <div className="rounded-xl overflow-hidden glass">
-                    <div className="glass-header hdr-teal px-4 py-2.5 rounded-t-xl">
-                      <h3 className="font-heading text-sm font-medium text-slate-400">Afternoon</h3>
-                    </div>
-                    <div>
-                      <SessionPanel label="Afternoon" slots={urgentPm} avail={availPm} booked={bookedPm} added={addedPm} target={expectedPm} band={pmBand} isShort={pmBand.colour === '#ef4444' || pmBand.colour === '#f59e0b'} sessionData={capacity.pm} dutyDoc={hasDutySlot ? getDutyDoctor(huddleData, displayDate, 'pm', dutyDoctorSlot, teamClinicians) : null} dutyDocDiag={hasDutySlot ? getDutyDoctorDiagnostic(huddleData, displayDate, 'pm', dutyDoctorSlot, teamClinicians) : null} dutySlotNames={Array.isArray(dutyDoctorSlot) ? dutyDoctorSlot : (dutyDoctorSlot ? [dutyDoctorSlot] : [])} />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Slot type breakdown — collapsible */}
-                {capacity.bySlotType.length > 0 && (
-                  <details className="mx-4 mb-3">
-                    <summary className="text-xs text-slate-400 cursor-pointer hover:text-slate-300 flex items-center gap-1 py-1">
-                      Slot type breakdown
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 9l6 6 6-6"/></svg>
-                    </summary>
-                    <div className="glass-inner rounded-lg p-3 mt-1 space-y-1.5">
-                      {capacity.bySlotType.map((s, i) => {
-                        const allAvail = (s.total || 0) + (s.totalEmb || 0);
-                        const allBooked = s.totalBook || 0;
-                        const slotTotal = allAvail + allBooked;
-                        if (slotTotal === 0) return null;
-                        const locs = s.byLocation || {};
-                        // Build per-location entries dynamically. Order +
-                        // colours come from the practice's configured sites
-                        // (data.roomAllocation.sites). Any locations the CSV
-                        // mentions but that aren't yet configured fall back
-                        // to grey, sorted alphabetically at the end.
-                        const configuredSiteNames = sites.map(x => x.name);
-                        const csvLocations = Object.keys(locs).filter(l => !configuredSiteNames.includes(l)).sort();
-                        const locEntries = [...configuredSiteNames, ...csvLocations]
-                          .map(loc => ({ loc, count: locs[loc] || 0, col: siteCol(loc) }))
-                          .filter(l => l.count > 0);
-                        const locTotal = locEntries.reduce((sum, l) => sum + l.count, 0) || 1;
-                        return (
-                          <div key={i} className="flex items-center gap-2">
-                            <div className="text-xs text-slate-400 truncate" style={{width:130,textAlign:'right',flexShrink:0}} title={s.name}>{s.name}</div>
-                            <div style={{flex:1,height:10,borderRadius:3,overflow:'hidden',background:'var(--border)',display:'flex'}}>
-                              {locEntries.map((l,j) => <div key={j} style={{width:(l.count/locTotal)*100+'%',height:10,background:l.col,minWidth:2}} title={`${l.loc}: ${l.count}`} />)}
-                            </div>
-                            <span className="font-mono-data text-xs font-bold text-slate-300" style={{minWidth:20,textAlign:'right'}}>{slotTotal}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </details>
-                )}
-                </>)}
+        ) : (
+          <>
+            {/* Zone 2: the two sessions and three figures */}
+            <div style={{ flex: '2 1 420px', minWidth: 0, padding: 14, display: 'flex', flexDirection: 'column', gap: 10, boxShadow: HAIR }}>
+              <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, flex: 1 }}>
+                {sessions.map(s => (
+                  <SessionCard key={s.key} label={s.label} slots={s.slots} avail={s.avail} booked={s.booked} added={s.added} target={s.target} band={s.band}
+                    duty={s.duty} dutyColour={s.duty?.location ? siteCol(s.duty.location) : null}
+                    onDuty={() => setSelectedUrgentClinician({ name: s.duty.csvName, accent: s.duty.location ? siteCol(s.duty.location) : '#8b5cf6' })}
+                    dutyDiag={s.diag} dutySlotNames={dutySlotNames} />
+                ))}
               </div>
-            );
-          })()}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                <MiniStat label="Predicted demand" value={predTotal || '–'} sub="requests today"
+                  badge={pred?.usingFallback ? <Chip tone="tight" title="Estimated from list size. Calibrate by uploading an AskMyGP CSV in Settings, Targets and demand." style={{ fontSize: 11, padding: '0 6px' }}>est</Chip> : null} />
+                <MiniStat label="Routine wait" value={waitNext.unit ? `${waitNext.num} ${waitNext.unit}` : waitNext.num} tone={waitNext.tone}
+                  sub={waits?.next ? 'next GP appointment' : 'no routine GP slot found'} title={`Working days until the next available routine GP appointment${waits?.next ? `: ${waitDate(waits.next)}` : ''}`} />
+                <MiniStat label="Clinicians today" value={inCount} sub={`of ${visibleClinicians.length} with slots today`} title="Active clinicians shown on Who's in who have slots in EMIS today" />
+              </div>
+            </div>
 
-      {/* ═══ SUMMARY GAUGE BAR ═══ */}
-      {capacity && (() => {
-        const urgTotal = (capacity.am.total || 0) + (capacity.am.embargoed || 0) + (capacity.am.booked || 0) + (capacity.pm.total || 0) + (capacity.pm.embargoed || 0) + (capacity.pm.booked || 0);
-        const urgAvail = (capacity.am.total || 0) + (capacity.am.embargoed || 0) + (capacity.pm.total || 0) + (capacity.pm.embargoed || 0);
-        const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-        const todayDayName = dayNames[viewingDate.getDay()];
-        // Gauge target = predicted demand × urgent conversion ratio when both
-        // are available (live, demand-driven). Falls back to the static
-        // expected-capacity table (kept for capacity planning use) when
-        // there's no prediction for the day. The conversion rate lives in
-        // huddleSettings.demandCapacity.conversionRate (0..1, default 0.25)
-        // and is editable in Settings → Targets and demand.
-        const convRate = hs?.demandCapacity?.conversionRate ?? 0.25;
-        const predictedToday = viewingPrediction?.predicted || 0;
-        const demandDrivenTarget = predictedToday > 0 ? Math.round(predictedToday * convRate) : 0;
-        const staticTarget = (hs.expectedCapacity?.[todayDayName]?.am || 0) + (hs.expectedCapacity?.[todayDayName]?.pm || 0);
-        const targetTotal = demandDrivenTarget > 0 ? demandDrivenTarget : staticTarget;
-        const targetSource = demandDrivenTarget > 0 ? 'demand' : (staticTarget > 0 ? 'static' : 'none');
-        const coveragePct = targetTotal > 0 ? Math.round((urgTotal / targetTotal) * 100) : 0;
-        const band = getBand(urgTotal, targetTotal);
-        // The dial averages the two sessions, so a comfortable morning can hide
-        // a short afternoon. It keeps the average as its number and takes its
-        // colour and its word from the worse of the two, measured against the
-        // same per-session targets the bars in Urgent on the day use.
-        const amTargetToday = hs.expectedCapacity?.[todayDayName]?.am || 0;
-        const pmTargetToday = hs.expectedCapacity?.[todayDayName]?.pm || 0;
-        const amSlotsToday = (capacity.am.total || 0) + (capacity.am.embargoed || 0) + (capacity.am.booked || 0);
-        const pmSlotsToday = (capacity.pm.total || 0) + (capacity.pm.embargoed || 0) + (capacity.pm.booked || 0);
-        const sessionPcts = [];
-        if (amTargetToday > 0) sessionPcts.push((amSlotsToday / amTargetToday) * 100);
-        if (pmTargetToday > 0) sessionPcts.push((pmSlotsToday / pmTargetToday) * 100);
-        const worstSessionPct = sessionPcts.length ? Math.round(Math.min(...sessionPcts)) : coveragePct;
-        const pred = viewingPrediction;
-        const predTotal = pred?.predicted || 0;
-        const predBaseline = pred?.factors?.baseline || 0;
-        const predDowEffect = pred?.factors?.dayOfWeek?.effect || 0;
-        const predAvgDay = Math.round(predBaseline + predDowEffect);
-        const predDiff = predTotal - predAvgDay;
-        const predLabel = predDiff > 3 ? 'Higher than a normal ' + todayDayName : predDiff < -3 ? 'Lower than a normal ' + todayDayName : 'Typical for a ' + todayDayName;
-        const predColour = predDiff > 3 ? 'var(--state-tight)' : predDiff < -3 ? 'var(--state-ok)' : 'var(--g-text-mid)';
-        const displayFactors = [];
-        if (pred?.factors) {
-          const f = pred.factors;
-          if (f.schoolHoliday) displayFactors.push({ label: 'School holiday', impact: f.schoolHoliday });
-          if (f.firstWeekBack) displayFactors.push({ label: 'First week back', impact: f.firstWeekBack });
-          if (f.firstDayBack) displayFactors.push({ label: 'First day back', impact: f.firstDayBack });
-          if (f.secondDayBack) displayFactors.push({ label: 'Second day back', impact: f.secondDayBack });
-          if (f.nearBankHoliday) displayFactors.push({ label: `Near bank holiday (${f.nearBankHoliday.daysAway}d)`, impact: f.nearBankHoliday.effect });
-          if (f.christmasPeriod) displayFactors.push({ label: 'Christmas period', impact: f.christmasPeriod });
-          if (f.endOfMonth) displayFactors.push({ label: 'End of month', impact: f.endOfMonth });
-          if (f.shortWeek) displayFactors.push({ label: `Short week (${f.shortWeek.workingDays}d)`, impact: f.shortWeek.effect });
-          if (f.month) displayFactors.push({ label: `Month effect`, impact: f.month.effect });
-          if (f.trend && Math.abs(f.trend.effect) >= 0.5) displayFactors.push({ label: 'Long-term trend', impact: Math.round(f.trend.effect) });
-        }
-        // Routine 28-day totals
-        const routineDays28 = getNDayAvailability(huddleData, hs, 28, effectiveRoutineOverrides);
-        const routine28 = routineDays28.filter(d => d.available !== null && !d.isWeekend);
-        const routineAvail = routine28.reduce((s, d) => s + (d.available || 0), 0);
-        const routineEmb = routine28.reduce((s, d) => s + (d.embargoed || 0), 0);
-        // Clinicians: use CSV data when available, else working patterns
-        const dateKey = toLocalIso(viewingDate);
-        const viewingDateStr2 = toHuddleDateStr(viewingDate);
-        const csvClinicians = huddleData?.dates?.includes(viewingDateStr2) ? getCliniciansForDate(huddleData, viewingDateStr2) : [];
-        const plannedAbsences = (Array.isArray(data.plannedAbsences) ? data.plannedAbsences : []).filter(a => dateKey >= a.startDate && dateKey <= a.endDate);
-        const absentIds = new Set(plannedAbsences.map(a => a.clinicianId));
-        const visibleClinicians = teamClinicians.filter(c => c.status !== 'left' && c.status !== 'administrative' && c.showWhosIn !== false && !c.longTermAbsent);
-        let inCount, offCount;
-        if (csvClinicians.length > 0) {
-          // Count unique clinicians in CSV that match our staff register
-          const matchedIds = new Set();
-          visibleClinicians.forEach(c => { if (csvClinicians.some(csvName => matchesStaffMember(csvName, c))) matchedIds.add(c.id); });
-          inCount = matchedIds.size;
-          offCount = visibleClinicians.length - inCount;
-        } else {
-          const scheduledToday = visibleClinicians.filter(c => c.workingPattern?.[todayDayName]);
-          inCount = scheduledToday.filter(c => !absentIds.has(c.id)).length;
-          offCount = visibleClinicians.length - inCount;
-        }
-        // Empty most days. With no notices the board gives its column back to
-        // the summary, which then runs its four tiles in one row instead of a
-        // 2x2 block - the single biggest saving of fold height on this page.
-        const hasNotices = huddleMessages.length > 0;
-        return (
-          <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-            {/* SUMMARY — first in the DOM so reading order, tab order and the
-                mobile stack all agree. No order-* overrides. */}
-            <div className={`glass rounded-xl p-5 panefx-violet ${hasNotices ? 'lg:col-span-3' : 'lg:col-span-4'}`}>
-              <div className="flex flex-col lg:flex-row gap-5 items-stretch">
-                <div className="flex-shrink-0 flex flex-col items-center justify-center gap-1">
-                  {/* slots/target text removed from under the needle: the raw count
-                      lives in the tile beside it, and the target is on the
-                      session bars below. The gauge's one job is the ratio. */}
-                  <SpeedometerGauge percentage={coveragePct} bandPercentage={worstSessionPct} className="w-full max-w-[180px]" width={null} viewBox="0 0 300 145" />
-                  {/* The needle used to carry no caption at all, so the largest
-                      number on the page did not say what it was a ratio of, and
-                      the wall board showed a different percentage for the same
-                      morning because it divides by a different target. */}
-                  {targetTotal > 0 && (
-                    <div className="text-center leading-tight">
-                      <div className="text-sm" style={{color:'var(--g-text-mid)'}}>
-                        <span className="font-mono-data font-semibold">{urgTotal}</span> of <span className="font-mono-data font-semibold">{targetTotal}</span> urgent slots
-                      </div>
-                      <div className="text-xs" style={{color:'var(--meta)'}}>
-                        {targetSource === 'demand' ? 'target from predicted demand' : 'target from expected capacity'}
-                      </div>
-                    </div>
-                  )}
-                </div>
-                <div className={`flex-1 min-w-0 grid grid-cols-2 gap-3 ${hasNotices ? '' : 'lg:grid-cols-4'}`}>
-                  <div className="glass-inner rounded-xl p-4 flex flex-col justify-center relative">
-                    <div className="text-sm text-slate-400 mb-1 flex items-center gap-1.5">
-                      Predicted demand
-                      {pred?.usingFallback && (
-                        <span
-                          title="Estimated from list size — calibrate by uploading an AskMyGP CSV in Settings → Targets and demand"
-                          className="text-[11px] font-medium px-1.5 py-0.5 rounded"
-                          style={{ background: 'rgba(245,158,11,0.15)', color: 'var(--c-amber)', border: '1px solid rgba(245,158,11,0.3)' }}
-                        >
-                          est
-                        </span>
-                      )}
-                    </div>
-                    <div className="font-mono-data text-3xl lg:text-5xl font-bold leading-none" style={{color:'var(--g-text-hi)'}}>{predTotal || '—'}</div>
-                    <div className="text-sm text-slate-400 mt-1">requests today</div>
-                  </div>
-                  <div className="glass-inner rounded-xl p-4 flex flex-col justify-center">
-                    <div className="text-sm text-slate-400 mb-1">Urgent available</div>
-                    <div className="font-mono-data text-3xl lg:text-5xl font-bold leading-none" style={{color:band.ink}}>{urgAvail}</div>
-                    <div className="text-sm text-slate-400 mt-1">appointments today</div>
-                  </div>
-                  <div className="glass-inner rounded-xl p-4 flex flex-col justify-center">
-                    <div className="text-sm text-slate-400 mb-1">Routine 28 days</div>
-                    <div className="font-mono-data text-3xl lg:text-5xl font-bold leading-none" style={{color:'var(--g-text-hi)'}}>{routineAvail + routineEmb}</div>
-                    <div className="text-sm text-slate-400 mt-1">{routineEmb > 0 ? `${routineAvail} avail · ${routineEmb} emb` : 'available'}</div>
-                  </div>
-                  <div className="glass-inner rounded-xl p-4 flex flex-col justify-center">
-                    <div className="text-sm text-slate-400 mb-1">Clinicians today</div>
-                    <div className="flex items-baseline gap-2">
-                      <span className="font-mono-data text-3xl lg:text-5xl font-bold leading-none" style={{color:'var(--g-text-hi)'}}>{inCount}</span>
-                      
-                    </div>
-                    <div className="text-sm text-slate-400 mt-1">of {visibleClinicians.length} active · with slots today</div>
-                  </div>
-                </div>
-              </div>
-            {/* Fallback warning banner — shown when no per-practice
-                demand_settings is in place. The prediction is being
-                derived from list-size-scaled generic baselines rather
-                than the practice's own data. Hides automatically once
-                an NHS auto-seed or CSV calibration has been run. */}
-            {pred?.usingFallback && data?._v4?.practiceSlug && (
-              <div
-                className="rounded-lg p-3 mt-3 flex items-start gap-2.5"
-                style={{
-                  background: 'rgba(245,158,11,0.08)',
-                  border: '1px solid rgba(245,158,11,0.25)',
-                }}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--c-amber)" strokeWidth="2" className="flex-shrink-0 mt-0.5">
-                  <circle cx="12" cy="12" r="10"/>
-                  <line x1="12" y1="8" x2="12" y2="12"/>
-                  <line x1="12" y1="16" x2="12.01" y2="16"/>
-                </svg>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium mb-0.5" style={{color:'var(--c-amber)'}}>Demand prediction is an estimate</div>
-                  <div className="text-xs leading-relaxed" style={{color:'var(--c-amber)', opacity:0.85}}>
-                    Today's prediction uses national-average submission rates scaled to your list size of {(data._v4.practiceListSize || 0).toLocaleString()}.
-                    For a tailored prediction reflecting your practice's actual demand pattern, upload an AskMyGP CSV (12+ weeks recommended) in{' '}
-                    <a
-                      href={`/v4/practice/${data._v4.practiceSlug}?tab=demand`}
-                      className="underline transition-colors"
-                    >
-                      Settings → Targets and demand
-                    </a>.
-                  </div>
-                </div>
-              </div>
-            )}
-            {predTotal > 0 && (
-              /* Was a full card: icon row + a paragraph + the details toggle,
-                 ~120px for one sentence. Same content on one line now — the
-                 approved compaction is height, not information. */
-              <div className="glass-inner rounded-xl px-4 py-2.5 mt-3">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={predColour} strokeWidth="2" className="flex-shrink-0"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-                  <span className="text-sm font-semibold" style={{color:predColour}}>{predLabel}</span>
-                  <span className="text-sm text-slate-400">
-                    avg {todayDayName.slice(0,3)} {predAvgDay}{displayFactors.filter(f => f.impact !== 0).slice(0, 2).map(f => ` · ${f.label} ${f.impact > 0 ? '+' : ''}${f.impact}`).join('')}
+            {/* Zone 3: the week */}
+            <div className="lg:max-w-[340px]" style={{ flex: '1 1 250px', minWidth: 0, padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8, boxShadow: HAIR }}>
+              <div className="sl-sb"><span className="sl-k">This week</span><button type="button" className="sl-link" onClick={() => setActiveSection('huddle-forward')}>Capacity planning</button></div>
+              <WeekBars days={weekDays} onPick={(d) => { if (d >= minDate && d <= maxDate) setViewingDate(new Date(d)); }} />
+            </div>
+
+            {/* The detail behind the figures above, one line until opened. */}
+            <div style={{ flex: '1 1 100%', minWidth: 0, padding: '8px 20px', boxShadow: HAIR, fontSize: 13 }}>
+              <div className="sl-r" style={{ flexWrap: 'wrap', gap: '4px 14px' }}>
+                {predTotal > 0 && (
+                  <span style={{ flex: '1 1 260px', minWidth: 0 }}>
+                    <span style={{ fontWeight: 600, color: predColour }}>{predLabel}</span>
+                    <span className="sl-d"> · avg {todayDayName.slice(0, 3)} {predAvgDay}{liveFactors.slice(0, 2).map(f => ` · ${f.label} ${f.impact > 0 ? '+' : ''}${f.impact}`).join('')}</span>
                   </span>
+                )}
+                <span className="sl-r" style={{ gap: 14, marginLeft: 'auto', flexWrap: 'wrap' }}>
+                  {predTotal > 0 && <button type="button" className="sl-link" aria-expanded={openDetail === 'demand'} onClick={() => toggle('demand')}>Demand factors</button>}
+                  {capacity.bySlotType.length > 0 && <button type="button" className="sl-link" aria-expanded={openDetail === 'slots'} onClick={() => toggle('slots')}>Slot type breakdown</button>}
+                </span>
+              </div>
+              {/* Shown while no per-practice demand settings are in place: the
+                  prediction is list-size-scaled national rates, not this
+                  practice's own pattern. Goes once a calibration has run. */}
+              {pred?.usingFallback && slug && (
+                <p style={{ margin: '4px 0 0', color: 'var(--sl-tight-fg)', lineHeight: 1.45 }}>
+                  <b>Demand prediction is an estimate.</b> It uses national-average submission rates scaled to your list size of {(data._v4.practiceListSize || 0).toLocaleString()}. For a prediction that reflects your own demand, upload an AskMyGP CSV (12+ weeks recommended) in{' '}
+                  <a href={`/v4/practice/${slug}?tab=demand`} className="underline" style={{ color: 'inherit' }}>Settings → Targets and demand</a>.
+                </p>
+              )}
+              {openDetail === 'demand' && predTotal > 0 && (
+                <div className="sl-in" style={{ margin: '8px 0 6px', padding: '10px 14px', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div className="sl-sb"><span className="sl-d">Base {todayDayName} avg</span><b>{predAvgDay}</b></div>
+                  {liveFactors.map((f, i) => (
+                    <div key={i} className="sl-sb"><span className="sl-d">{f.label}</span><b style={{ color: f.impact > 0 ? 'var(--sl-short-fg)' : 'var(--sl-ok-fg)' }}>{f.impact > 0 ? '+' : ''}{f.impact}</b></div>
+                  ))}
+                  <div className="sl-sb" style={{ paddingTop: 6, borderTop: '1px solid var(--sl-line)' }}><span style={{ fontWeight: 500 }}>Predicted total</span><b style={{ color: 'var(--g-text-max)' }}>{predTotal}</b></div>
                 </div>
-                <details className="mt-1">
-                  <summary className="text-sm text-slate-400 cursor-pointer hover:text-slate-300 flex items-center gap-1">
-                    Demand factors
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 9l6 6 6-6"/></svg>
-                  </summary>
-                  <div className="mt-2 space-y-1.5">
-                    <div className="flex justify-between text-sm"><span className="text-slate-400">Base {todayDayName} avg</span><span className="font-bold text-slate-300 font-mono-data">{predAvgDay}</span></div>
-                    {displayFactors.filter(f => f.impact !== 0).map((f, i) => (
-                      <div key={i} className="flex justify-between text-sm">
-                        <span className="text-slate-400">{f.label}</span>
-                        <span className="font-bold font-mono-data" style={{color: f.impact > 0 ? 'var(--c-red-2)' : f.impact < 0 ? 'var(--c-green-2)' : 'var(--meta)'}}>{f.impact > 0 ? '+' : ''}{f.impact}</span>
-                      </div>
-                    ))}
-                    <div className="flex justify-between text-sm pt-1.5 mt-1.5" style={{borderTop:'1px solid var(--border)'}}>
-                      <span className="text-slate-300 font-medium">Predicted total</span>
-                      <span className="font-bold text-amber-400 font-mono-data">{predTotal}</span>
-                    </div>
-                  </div>
-                </details>
-              </div>
-            )}
-            </div>
-            {/* NOTICEBOARD — message-thread style (Option B from the design pass).
-                Avatars use a deterministic colour per author so the same
-                person always looks the same. No more random rainbow rotation. */}
-            {/* Empty most days — and a full column saying "no notices" is
-                prime space spent on nothing. Collapsed to one line until it
-                has content; the moment a notice exists it gets the panel. */}
-            <div className={`glass rounded-xl overflow-hidden flex panefx-cyan ${hasNotices ? 'flex-col' : 'flex-col sm:flex-row sm:items-center lg:col-span-4'}`}>
-              <div className="px-4 py-2.5 flex items-center gap-2 flex-shrink-0" style={{borderBottom: hasNotices ? '1px solid rgba(255,255,255,0.04)' : 'none'}}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--g-text-mid)" strokeWidth="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
-                <h2 className="font-heading text-sm font-medium text-slate-300">Noticeboard</h2>
-                {huddleMessages.length > 0
-                  ? <span className="text-xs text-slate-400 ml-auto">{huddleMessages.length} today</span>
-                  : <span className="text-xs text-slate-400 ml-auto">no notices</span>}
-              </div>
-              {hasNotices && (
-              <div className="flex-1 overflow-y-auto" style={{maxHeight:'420px'}}>
-                {huddleMessages.map((msg, i) => {
-                  // Deterministic palette — hash the author name into one of 5
-                  // muted accent colours so the same person is always shown
-                  // with the same avatar tint.
-                  const palette = [
-                    { bg: 'rgba(59,130,246,0.18)', fg: 'var(--c-blue)' },   // blue
-                    { bg: 'rgba(16,185,129,0.18)', fg: 'var(--c-green)' },   // green
-                    { bg: 'rgba(168,85,247,0.18)', fg: 'var(--c-purple)' },   // purple
-                    { bg: 'rgba(245,158,11,0.18)', fg: 'var(--c-amber)' },   // amber
-                    { bg: 'rgba(236,72,153,0.18)', fg: 'var(--c-pink)' },   // pink
-                  ];
-                  const authorKey = msg.author || 'anon';
-                  let h = 0; for (let k = 0; k < authorKey.length; k++) h = (h * 31 + authorKey.charCodeAt(k)) | 0;
-                  const c = palette[Math.abs(h) % palette.length];
-                  const initials = msg.author
-                    ? msg.author.split(/\s+/).filter(Boolean).map(w => w[0]).join('').toUpperCase().slice(0, 2)
-                    : '?';
-                  const time = msg.addedAt ? new Date(msg.addedAt).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
-                  return (
-                    <div key={msg.id || i} className="px-4 py-2.5 flex gap-2.5 items-start group hover:bg-white/[0.02] transition-colors">
-                      <div className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-medium flex-shrink-0" style={{ background: c.bg, color: c.fg }}>{initials}</div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-baseline gap-2 mb-0.5">
-                          <span className="text-xs font-medium text-slate-200">{msg.author || 'Anonymous'}</span>
-                          {time && <span className="text-[11px] text-slate-400">{time}</span>}
+              )}
+              {openDetail === 'slots' && (
+                <div className="sl-in" style={{ margin: '8px 0 6px', padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {capacity.bySlotType.map((s, i) => {
+                    const slotTotal = (s.total || 0) + (s.totalEmb || 0) + (s.totalBook || 0);
+                    if (slotTotal === 0) return null;
+                    const locs = s.byLocation || {};
+                    // Order and colours come from the practice's configured
+                    // sites. Locations only the CSV mentions fall back to
+                    // grey, sorted alphabetically at the end.
+                    const configuredSiteNames = sites.map(x => x.name);
+                    const csvLocations = Object.keys(locs).filter(l => !configuredSiteNames.includes(l)).sort();
+                    const locEntries = [...configuredSiteNames, ...csvLocations].map(loc => ({ loc, count: locs[loc] || 0, col: siteCol(loc) })).filter(l => l.count > 0);
+                    const locTotal = locEntries.reduce((sum, l) => sum + l.count, 0) || 1;
+                    return (
+                      <div key={i} className="sl-r" style={{ gap: 8 }}>
+                        <div className="sl-d truncate" style={{ width: 150, textAlign: 'right', flexShrink: 0 }} title={s.name}>{s.name}</div>
+                        <div style={{ flex: 1, height: 10, borderRadius: 3, overflow: 'hidden', background: 'var(--sl-track)', display: 'flex' }}>
+                          {locEntries.map((l, j) => <div key={j} style={{ width: (l.count / locTotal) * 100 + '%', height: 10, background: l.col, minWidth: 2 }} title={`${l.loc}: ${l.count}`} />)}
                         </div>
-                        <div className="text-xs text-slate-300 leading-relaxed break-words">{msg.text}</div>
+                        <b style={{ minWidth: 24, textAlign: 'right' }}>{slotTotal}</b>
                       </div>
-                      {canEdit && (
-                        <button onClick={() => removeMessage(i)} className="text-slate-400 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0 text-xs leading-none mt-1" title="Delete notice">✕</button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              )}
-              {canEdit && (
-                <div className={`p-3 flex gap-2 ${hasNotices ? '' : 'sm:flex-1 sm:ml-auto sm:max-w-md'}`} style={{borderTop: hasNotices ? '1px solid rgba(255,255,255,0.04)' : 'none'}}>
-                  <input
-                    type="text"
-                    value={newMsg}
-                    onChange={e => setNewMsg(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') addMessage(); }}
-                    placeholder="Add a notice…"
-                    className="flex-1 min-w-0 px-3 py-1.5 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-slate-500"
-                    style={{background:'var(--surface-2)',border:'1px solid var(--border)',color:'var(--text-1)'}}
-                  />
-                  <button
-                    onClick={addMessage}
-                    disabled={!newMsg.trim()}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-                    style={{background:'rgba(34,211,238,0.15)',border:'1px solid rgba(34,211,238,0.3)',color:'var(--c-cyan)'}}
-                  >
-                    Post
-                  </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
+          </>
+        )}
+      </section>
+    );
+  };
+
+  // ── Routine capacity: the next 28 days in four windows ────────────
+  const routinePanel = () => {
+    const routineDays = getNDayAvailability(huddleData, hs, 28, effectiveRoutineOverrides);
+    const open28 = routineDays.filter(d => d.available !== null && !d.isWeekend);
+    const routineAvail = open28.reduce((s, d) => s + (d.available || 0), 0);
+    const routineEmb = open28.reduce((s, d) => s + (d.embargoed || 0), 0);
+    const rings = [
+      { label: '0 to 7 days', start: 0, end: 7 },
+      { label: '8 to 14', start: 7, end: 14 },
+      { label: '15 to 21', start: 14, end: 21 },
+      { label: '22 to 28', start: 21, end: 28 },
+    ].map(({ label, start, end }) => {
+      const slice = routineDays.slice(start, end).filter(d => d.available !== null && !d.isWeekend);
+      const avail = slice.reduce((s, d) => s + (d.available || 0) + (d.embargoed || 0), 0);
+      const booked = slice.reduce((s, d) => s + (d.booked || 0), 0);
+      const total = avail + booked;
+      const pct = total > 0 ? (avail / total) * 100 : 0;
+      return { label, avail, booked, pct, state: pct > 50 ? 'ok' : pct >= 20 ? 'tight' : 'short' };
+    });
+    // The rings only look forward. This is the backwards half: what each
+    // of the last few weeks offered and how full it ended.
+    const pastWeeks = getPastWeeksRoutine(huddleData, hs, 4, effectiveRoutineOverrides).filter(w => w.daysWithData > 0);
+    const noneSelected = routineOverrides && Object.values(routineOverrides).every(v => !v);
+    return (
+      <section className="sl-panel" style={{ display: 'flex', flexDirection: 'column' }}>
+        <div className="sl-head">
+          <span style={{ lineHeight: 1.25 }}>
+            <h2 className="sl-title">Routine capacity</h2>
+            <span className="sl-d" style={{ fontSize: 13 }}>Next 28 days · {(routineAvail + routineEmb).toLocaleString()} free{routineEmb > 0 ? ` (${routineEmb} embargoed)` : ''}</span>
+          </span>
+          <span className="sl-r">
+            <button type="button" className="sl-link" onClick={() => setActiveSection('huddle-forward')}>Clinician detail</button>
+            <SlotFilter overrides={routineOverrides} setOverrides={setRoutineOverrides} knownSlotTypes={knownSlotTypes} activeSlotTypes={activeSlotTypes} title="Routine Slot Filter" readOnly={!canEdit} />
+          </span>
+        </div>
+        {noneSelected ? (
+          <div style={{ padding: '36px 24px', textAlign: 'center' }}>
+            <h3 className="sl-title" style={{ marginBottom: 4 }}>No slots selected</h3>
+            <p className="sl-d" style={{ margin: '0 auto', maxWidth: 380 }}>Open the filter above to choose which slot types to include as routine capacity.</p>
           </div>
-        );
-      })()}
-
-      {/* WHO'S IN / OUT */}
-      <WhosInOut data={data} saveData={saveData} huddleData={huddleData} onNavigate={setActiveSection} viewingDate={viewingDate} />
-
-          {/* ─── ROUTINE WAIT TIMES ─── */}
-          <RoutineWaitTime data={data} huddleData={huddleData} routineOverrides={effectiveRoutineOverrides} />
-
-          {/* ─── ROUTINE CAPACITY (30 days) ─── */}
-          {(() => {
-            const routineDays = getNDayAvailability(huddleData, hs, 30, effectiveRoutineOverrides);
-            const ranges = [
-              { label: '0–7 days', start: 0, end: 7 },
-              { label: '8–14 days', start: 7, end: 14 },
-              { label: '15–21 days', start: 14, end: 21 },
-              { label: '22–28 days', start: 21, end: 28 },
-            ];
-            const periodGauges = ranges.map(({ label, start, end }) => {
-              const slice = routineDays.slice(start, end).filter(d => d.available !== null && !d.isWeekend);
-              const avail = slice.reduce((s, d) => s + (d.available || 0) + (d.embargoed || 0), 0);
-              const booked = slice.reduce((s, d) => s + (d.booked || 0), 0);
-              const total = avail + booked;
-              const pct = total > 0 ? (avail / total) * 100 : 0;
-              const colour = pct > 50 ? 'var(--state-ok)' : pct >= 20 ? 'var(--state-tight)' : 'var(--state-short)';
-              return { label, avail, booked, total, pct, colour };
-            });
-
-            return (
-              <div className="rounded-xl overflow-hidden glass-dark">
-                <div className="glass-header hdr-green px-4 py-2.5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="font-heading text-base font-medium text-slate-200">Routine Capacity</h2>
-                      <div className="text-[13px] text-slate-400">30-day availability overview</div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button onClick={() => setActiveSection('huddle-forward')} className="text-xs text-purple-400 hover:text-purple-300 transition-colors">Clinician detail →</button>
-                      <SlotFilter overrides={routineOverrides} setOverrides={setRoutineOverrides} knownSlotTypes={knownSlotTypes} activeSlotTypes={activeSlotTypes} title="Routine Slot Filter" readOnly={!canEdit} />
-                    </div>
-                  </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-4" style={{ padding: '16px 14px', gap: '14px 8px' }}>
+              {rings.map(g => (
+                <div key={g.label} title={`${g.avail} available, ${g.booked} booked`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, textAlign: 'center' }}>
+                  <Ring pct={g.pct} state={g.state} size={92} />
+                  <span style={{ fontWeight: 600 }}>{g.label}</span>
+                  <span className="sl-d" style={{ fontSize: 12 }}>{g.avail} free</span>
                 </div>
-
-                {routineOverrides && Object.values(routineOverrides).every(v => !v) ? (
-                  <div className="py-12 px-6 text-center glass-inner">
-                    <div className="text-slate-400 mb-2" style={{fontSize:32}}>↑</div>
-                    <h3 className="text-base font-semibold text-slate-300 mb-1">No slots selected</h3>
-                    <p className="text-sm text-slate-400 max-w-sm mx-auto">Open the filter above to choose which slot types to include as routine capacity.</p>
-                  </div>
-                ) : (<>
-                {/* Booking gauges — non-overlapping weekly ranges */}
-                <div className="grid grid-cols-2 md:grid-cols-4 divide-x divide-white/10 border-b border-white/10">
-                  {periodGauges.map(g => (
-                    <div key={g.label} className="flex flex-col items-center py-4 px-2">
-                      <MiniGauge value={g.avail} max={g.total} size={100} strokeWidth={8} colour={g.colour}>
-                        <text x="50" y="44" textAnchor="middle" fill="var(--text-1)" style={{ fontSize: '22px', fontWeight: 700 }}>{Math.round(g.pct)}%</text>
-                        <text x="50" y="58" textAnchor="middle" fill="#64748b" style={{ fontSize: '10px' }}>available</text>
-                      </MiniGauge>
-                      <div className="text-[13px] font-semibold text-slate-300 mt-1">{g.label}</div>
-                      <div className="text-[13px] text-slate-400">{g.avail} available · {g.booked} booked</div>
+              ))}
+            </div>
+            <RoutineWaitTime waits={waits} />
+            {pastWeeks.length > 0 && (
+              <div style={{ padding: '12px 14px 14px', borderTop: '1px solid var(--sl-line)' }}>
+                <div className="sl-k" style={{ padding: '0 6px 8px' }}>Previous weeks · offered / booked</div>
+                <div className="sl-grid" style={{ gridTemplateColumns: `repeat(${pastWeeks.length}, minmax(0, 1fr))`, gap: 8 }}>
+                  {pastWeeks.map((w) => (
+                    <div key={w.weekStart} className="sl-in" style={{ padding: '8px 10px', textAlign: 'center', lineHeight: 1.3 }} title={`Week beginning ${w.label}: ${w.offered} routine slots offered across ${w.daysWithData} day${w.daysWithData === 1 ? '' : 's'}, ${w.booked} booked${w.fillPct != null ? ` (${w.fillPct}%)` : ''}`}>
+                      <div className="sl-d" style={{ fontSize: 12 }}>wc {w.label}</div>
+                      <div className="sl-h" style={{ fontSize: 18, fontWeight: 500, color: 'var(--g-text-max)' }}>{w.offered}</div>
+                      <div className="sl-d" style={{ fontSize: 12 }}>{w.fillPct != null ? `${w.fillPct}% booked` : 'no data'}</div>
                     </div>
                   ))}
                 </div>
-
-                {/* The donuts only look forward. This row is the backwards
-                    half: what each of the last few weeks offered and how
-                    full it ended, from history the blob already keeps. */}
-                {(() => {
-                  // Computed here, in the card's own scope - the summary
-                  // block above is a separate closure. (First attempt
-                  // defined it there; the new error boundary caught it.)
-                  const pastWeeks = getPastWeeksRoutine(huddleData, hs, 4, effectiveRoutineOverrides).filter(w => w.daysWithData > 0);
-                  return pastWeeks.length > 0 && (
-                  <div className="px-4 py-3 border-t border-white/10">
-                    <div className="text-[11px] uppercase tracking-wider mb-2" style={{ color: 'var(--meta)' }}>Previous weeks &middot; offered / booked</div>
-                    <div className="flex gap-2">
-                      {pastWeeks.map((w) => (
-                        <div key={w.weekStart} className="flex-1 rounded-lg px-2.5 py-2 text-center" style={{ background: 'var(--g-tile)', border: '1px solid var(--g-border)' }} title={`Week beginning ${w.label}: ${w.offered} routine slots offered across ${w.daysWithData} day${w.daysWithData === 1 ? '' : 's'}, ${w.booked} booked${w.fillPct != null ? ` (${w.fillPct}%)` : ''}`}>
-                          <div className="text-[11px]" style={{ color: 'var(--meta)' }}>wc {w.label}</div>
-                          <div className="font-mono-data text-sm font-bold" style={{ color: 'var(--g-text-hi)' }}>{w.offered}</div>
-                          <div className="text-[11px]" style={{ color: 'var(--meta)' }}>{w.fillPct != null ? `${w.fillPct}% booked` : 'no data'}</div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-                })()}
-
-                <details className="border-t border-white/10 group">
-                  <summary
-                    className="px-4 py-3 text-sm text-slate-300 cursor-pointer flex items-center justify-center gap-2 transition-colors hover:bg-white/5"
-                    style={{ listStyle: 'none' }}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-emerald-400 transition-transform group-open:rotate-180"><path d="M6 9l6 6 6-6"/></svg>
-                    <span className="font-medium">View next 28 days</span>
-                    <span className="text-[11px] text-slate-400 uppercase tracking-wider">expand</span>
-                  </summary>
-                  <TwentyEightDayChart huddleData={huddleData} huddleSettings={hs} overrides={effectiveRoutineOverrides} teamClinicians={teamClinicians} />
-                </details>
-                </>)}
               </div>
-            );
-          })()}
+            )}
+            <details style={{ borderTop: '1px solid var(--sl-line)' }}>
+              <summary className="sl-d" style={{ padding: '12px 20px', cursor: 'pointer', fontSize: 13 }}>View next 28 days, day by day</summary>
+              <TwentyEightDayChart huddleData={huddleData} huddleSettings={hs} overrides={effectiveRoutineOverrides} teamClinicians={teamClinicians} />
+            </details>
+          </>
+        )}
+      </section>
+    );
+  };
 
-          {/* ─── CUSTOM CAPACITY CARDS ─── */}
-          {capacityCards.length === 0 ? (
-            // Empty-state how-to. Shows when a practice hasn't created any
-            // capacity cards yet — typical for new sign-ups. Explains what
-            // the cards are for and how to add one, rather than just an
-            // orphan "+" button.
-            <div className="glass rounded-xl p-6">
-              <div className="flex items-start gap-4">
-                <div className="flex-shrink-0 w-10 h-10 rounded-lg flex items-center justify-center" style={{background:'rgba(139,92,246,0.15)',border:'1px solid rgba(139,92,246,0.25)'}}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--c-violet)" strokeWidth="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <h3 className="font-heading text-base font-medium text-slate-200 mb-1">Capacity cards</h3>
-                  <p className="text-sm text-slate-400 mb-3 leading-relaxed">
-                    Build cards to track availability for specific clinic types — for example "Diabetes review", "Travel clinic", or "First trimester antenatal". Each card filters the routine slot types you assign to it and shows availability across the next 7, 14, 21, or 28 days.
-                  </p>
-                  {canEdit ? (
-                    !showAddCard ? (
-                      <button onClick={() => setShowAddCard(true)} className="text-sm font-medium px-3 py-1.5 rounded-lg transition-colors" style={{background:'rgba(139,92,246,0.15)',border:'1px solid rgba(139,92,246,0.3)',color:'var(--c-purple)'}}>+ Create your first card</button>
-                    ) : (
-                      <div className="flex gap-2 mb-2">
-                        <input type="text" value={newCardTitle} onChange={e => setNewCardTitle(e.target.value)}
-                          onKeyDown={e => { if (e.key === 'Enter') addCapacityCard(); }}
-                          placeholder="e.g. Diabetes review"
-                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-100 text-sm text-slate-900 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-purple-500" autoFocus />
-                        <Button onClick={addCapacityCard} size="sm" disabled={!newCardTitle.trim()}>Add</Button>
-                        <button onClick={() => { setShowAddCard(false); setNewCardTitle(''); }} className="text-xs text-slate-400 hover:text-slate-300">✕</button>
-                      </div>
-                    )
-                  ) : (
-                    <p className="text-xs text-slate-400 italic">Ask an admin to set these up.</p>
-                  )}
-                </div>
+  const addCardForm = (placeholder) => (
+    <div className="sl-r" style={{ gap: 8, flexWrap: 'wrap' }}>
+      <input type="text" value={newCardTitle} onChange={e => setNewCardTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addCapacityCard(); }}
+        placeholder={placeholder} aria-label="Card title" autoFocus className="focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        style={{ flex: '1 1 160px', minWidth: 0, minHeight: 44, padding: '0 12px', borderRadius: 10, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }} />
+      <button type="button" className="sl-btn sl-btn-primary" onClick={addCapacityCard} disabled={!newCardTitle.trim()}>Add</button>
+      <button type="button" className="sl-btn" onClick={() => { setShowAddCard(false); setNewCardTitle(''); }} aria-label="Cancel">✕</button>
+    </div>
+  );
+
+  return (
+    <div className="animate-in" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+      onDragOver={canEdit ? e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setIsDragging(true); } } : undefined}
+      onDragLeave={canEdit ? e => { e.preventDefault(); setIsDragging(false); } : undefined}
+      onDrop={canEdit ? e => { if (e.dataTransfer.types.includes('Files')) { onDrop(e); } } : undefined}>
+      {isFullscreen && <HuddleFullscreen data={data} huddleData={huddleData} viewingDate={viewingDate} onExit={() => { setIsFullscreen(false); setHuddleScreen(null); if (huddleScreen === 2) window.close(); }} onNavigateDay={navigateDay} screen={huddleScreen} />}
+      {isDragging && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center pointer-events-none" style={{ background: 'rgba(15,23,42,0.7)' }}>
+          <div className="sl-panel" style={{ padding: 32, textAlign: 'center', border: '2px dashed var(--sl-ok)' }}>
+            <div style={{ color: 'var(--sl-ok-fg)', display: 'flex', justifyContent: 'center', marginBottom: 8 }}><Icon d={ICONS.upload} size={36} /></div>
+            <div className="sl-title">Drop CSV here</div>
+          </div>
+        </div>
+      )}
+
+      {/* Morning briefing and Huddle board are this place's other two views,
+          so the buttons stand where the tab strip would repeat them. */}
+      <PageTop tabs={false} className="!mb-0" headline={headline} sub={sub} actions={actions}
+        lead={<DateStepper date={viewingDate} onPrev={() => navigateDay(-1)} onNext={() => navigateDay(1)} open={showCalendar} setOpen={setShowCalendar}
+          value={toLocalIso(viewingDate)} min={toLocalIso(minDate)} max={toLocalIso(maxDate)} onPick={goToDate} />} />
+
+      {error && <div role="alert" className="sl-panel" style={{ padding: '12px 18px', borderColor: 'var(--sl-short)', color: 'var(--sl-short-fg)' }}>{error}</div>}
+
+      <div style={{ opacity: contentOpacity, transition: 'opacity 0.15s ease-in-out', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {!huddleData ? (
+          <section className="sl-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
+            <div className="sl-d" style={{ display: 'flex', justifyContent: 'center', marginBottom: 10 }}><Icon d={ICONS.upload} size={32} /></div>
+            <h2 className="sl-title" style={{ marginBottom: 4 }}>No appointment data yet</h2>
+            {canEdit ? (
+              <>
+                <p className="sl-d" style={{ margin: '0 0 16px' }}>Upload or drag-and-drop your EMIS CSV to see urgent capacity.</p>
+                <button type="button" className="sl-btn sl-btn-primary" onClick={() => fileRef.current?.click()}>Select CSV File</button>
+              </>
+            ) : <p className="sl-d" style={{ margin: 0 }}>Ask an admin to upload today&apos;s EMIS appointment report.</p>}
+          </section>
+        ) : !isOpenDay ? (
+          <section className="sl-panel" style={{ padding: '56px 24px', textAlign: 'center' }}>
+            <div className="mx-auto" style={{ width: 72, height: 72, borderRadius: '50%', background: 'var(--sl-mute-soft)', border: '1px solid var(--sl-line)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 16, color: 'var(--g-text-mid)' }}>
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" /><path d="M9 22V12h6v10" /></svg>
+            </div>
+            <h2 className="sl-title" style={{ fontSize: 20, marginBottom: 6 }}>Practice closed</h2>
+            <p className="sl-d" style={{ margin: 0 }}>{longDate}</p>
+            {/* Only said when it is the reason: a past or future weekday the
+                upload does not reach. */}
+            {!isViewingToday && !hasDataForDate && <p className="sl-d" style={{ margin: '4px 0 0', fontSize: 13 }}>No CSV data available for this date</p>}
+            {viewingPrediction?.isBankHoliday && <div style={{ marginTop: 12 }}><Chip tone="tight">Bank Holiday</Chip></div>}
+            {/* A closed day used to be a dead end. Anyone landing here on a
+                Sunday wants the next day the practice is actually open. */}
+            <div style={{ marginTop: 20 }}>
+              <button type="button" className="sl-btn" onClick={jumpToNextOpenDay}>Go to the next open day &rarr;</button>
+            </div>
+          </section>
+        ) : (
+          <>
+            {urgentPanel()}
+
+            <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 1.45fr) minmax(0, 1fr)', gap: 16, alignItems: 'stretch' }}>
+              <WhosInOut data={data} saveData={saveData} huddleData={huddleData} onNavigate={go} viewingDate={viewingDate} urgent={capacity} urgentOverrides={urgentOverrides} />
+              <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {routinePanel()}
+                <Noticeboard messages={huddleMessages} canEdit={canEdit} value={newMsg} setValue={setNewMsg} onAdd={addMessage} onRemove={removeMessage} />
               </div>
             </div>
-          ) : (
-          <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
-            {capacityCards.map((card, idx) => {
-              const overrides = cardOverrides[card.id] || null;
-              const effective = overrides || allSlotsOverrides;
-              const cardDays = card.days || 14;
-              const accentBar = ACCENT_BAR_COLOURS[card.colour] || '#8b5cf6';
-              const isDragging = draggingCardIdx === idx;
-              const isDragOver = dragOverCardIdx === idx && draggingCardIdx !== null && draggingCardIdx !== idx;
-              return (
-                <div
-                  key={card.id}
-                  draggable={canEdit}
-                  onDragStart={(e) => {
-                    if (!canEdit) return;
-                    setDraggingCardIdx(idx);
-                    // Required so Firefox actually fires the drag.
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', String(idx));
-                  }}
-                  onDragOver={(e) => {
-                    if (!canEdit || draggingCardIdx == null) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = 'move';
-                    if (dragOverCardIdx !== idx) setDragOverCardIdx(idx);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverCardIdx === idx) setDragOverCardIdx(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    reorderCapacityCards(draggingCardIdx, idx);
-                    setDraggingCardIdx(null);
-                    setDragOverCardIdx(null);
-                  }}
-                  onDragEnd={() => {
-                    setDraggingCardIdx(null);
-                    setDragOverCardIdx(null);
-                  }}
-                  className="rounded-xl overflow-visible group relative glass-dark transition-all"
-                  style={{
-                    gridColumn: card.fullWidth ? 'span 2' : 'span 1',
-                    opacity: isDragging ? 0.4 : 1,
-                    cursor: canEdit ? 'grab' : 'default',
-                    boxShadow: isDragOver ? `0 0 0 2px ${accentBar}, 0 8px 24px rgba(0,0,0,0.3)` : undefined,
-                  }}
-                >
-                  {/* Coloured top stripe — quick visual anchor that matches the
-                      card's accent colour without making the whole header
-                      garish. */}
-                  <div style={{height:3,background:accentBar,borderTopLeftRadius:12,borderTopRightRadius:12}} />
-                  <div className="glass-header hdr-pink px-4 py-2.5">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {/* Drag handle — only visible on hover, only for editors */}
-                        {canEdit && (
-                          <div className="flex-shrink-0 opacity-0 group-hover:opacity-50 transition-opacity text-slate-400" title="Drag to reorder">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg>
-                          </div>
-                        )}
-                        <div className="w-2 h-2 rounded-full flex-shrink-0" style={{background:accentBar,boxShadow:`0 0 8px ${accentBar}88`}} />
-                        <div className="min-w-0">
-                          <h3 className="font-heading text-base font-medium text-slate-200 truncate">{card.title}</h3>
-                          <div className="text-xs text-slate-400">Next {cardDays} days</div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        {/* Single cog now hosts: slot filter + title/colour/period/full-width editing + delete */}
+
+            {/* ─── Custom capacity cards ─── */}
+            {capacityCards.length === 0 ? (
+              // Shows when a practice has not created any capacity cards yet.
+              // Explains what the cards are for and how to add one.
+              <section className="sl-panel" style={{ padding: '18px 20px' }}>
+                <h2 className="sl-title" style={{ marginBottom: 4 }}>Capacity cards</h2>
+                <p className="sl-d" style={{ margin: '0 0 12px', lineHeight: 1.5, maxWidth: 760 }}>
+                  Build cards to track availability for specific clinic types, for example &quot;Diabetes review&quot;, &quot;Travel clinic&quot;, or &quot;First trimester antenatal&quot;. Each card filters the routine slot types you assign to it and shows availability across the next 7, 14, 21, or 28 days.
+                </p>
+                {canEdit
+                  ? (!showAddCard
+                    ? <button type="button" className="sl-btn" onClick={() => setShowAddCard(true)}>+ Create your first card</button>
+                    : <div style={{ maxWidth: 520 }}>{addCardForm('e.g. Diabetes review')}</div>)
+                  : <p className="sl-d" style={{ margin: 0, fontStyle: 'italic' }}>Ask an admin to set these up.</p>}
+              </section>
+            ) : (
+              <div className="sl-grid sl-stack-md" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16 }}>
+                {capacityCards.map((card, idx) => {
+                  const overrides = cardOverrides[card.id] || null;
+                  const effective = overrides || allSlotsOverrides;
+                  const cardDays = card.days || 14;
+                  const accentBar = ACCENT_BAR_COLOURS[card.colour] || '#8b5cf6';
+                  const isCardDragging = draggingCardIdx === idx;
+                  const isDragOver = dragOverCardIdx === idx && draggingCardIdx !== null && draggingCardIdx !== idx;
+                  return (
+                    <section
+                      key={card.id}
+                      draggable={canEdit}
+                      onDragStart={(e) => {
+                        if (!canEdit) return;
+                        setDraggingCardIdx(idx);
+                        // Required so Firefox actually fires the drag.
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', String(idx));
+                      }}
+                      onDragOver={(e) => {
+                        if (!canEdit || draggingCardIdx == null) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragOverCardIdx !== idx) setDragOverCardIdx(idx);
+                      }}
+                      onDragLeave={() => { if (dragOverCardIdx === idx) setDragOverCardIdx(null); }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        reorderCapacityCards(draggingCardIdx, idx);
+                        setDraggingCardIdx(null);
+                        setDragOverCardIdx(null);
+                      }}
+                      onDragEnd={() => { setDraggingCardIdx(null); setDragOverCardIdx(null); }}
+                      className="sl-panel group relative transition-all"
+                      style={{
+                        gridColumn: card.fullWidth ? '1 / -1' : undefined,
+                        overflow: 'visible',
+                        opacity: isCardDragging ? 0.4 : 1,
+                        cursor: canEdit ? 'grab' : 'default',
+                        boxShadow: isDragOver ? `0 0 0 2px ${accentBar}, 0 8px 24px rgba(0,0,0,0.3)` : undefined,
+                      }}
+                    >
+                      <div className="sl-head" style={{ boxShadow: `inset 0 3px 0 ${accentBar}`, borderRadius: '16px 16px 0 0' }}>
+                        <span className="sl-r" style={{ minWidth: 0 }}>
+                          {/* Drag handle: shown on hover, only for editors */}
+                          {canEdit && (
+                            <span className="sl-d opacity-0 group-hover:opacity-60 transition-opacity" title="Drag to reorder" style={{ flex: 'none', display: 'flex' }}>
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg>
+                            </span>
+                          )}
+                          <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', flex: 'none', background: accentBar }} />
+                          <span style={{ minWidth: 0, lineHeight: 1.25 }}>
+                            <h3 className="sl-title truncate">{card.title}</h3>
+                            <span className="sl-d" style={{ fontSize: 13 }}>Next {cardDays} days</span>
+                          </span>
+                        </span>
+                        {/* One cog hosts the slot filter, title, colour, period, full width and delete */}
                         <SlotFilter
                           overrides={overrides}
                           setOverrides={(v) => setCardOverride(card.id, v)}
@@ -1460,73 +1034,54 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                           } : null}
                         />
                       </div>
+                      <SevenDayStrip huddleData={huddleData} huddleSettings={hs} overrides={effective} accent={card.colour} teamClinicians={teamClinicians} hasFilter={!!overrides} days={cardDays} />
+                    </section>
+                  );
+                })}
+
+                {/* Add card */}
+                {canEdit && (!showAddCard ? (
+                  <button type="button" onClick={() => setShowAddCard(true)} className="sl-d transition-colors"
+                    style={{ minHeight: 80, borderRadius: 16, border: '2px dashed var(--sl-btn-bd)', background: 'transparent', cursor: 'pointer', fontSize: 14 }}>
+                    + Add card
+                  </button>
+                ) : (
+                  <section className="sl-panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {addCardForm('Card title...')}
+                    <div className="sl-r" style={{ flexWrap: 'wrap', gap: 6 }}>
+                      {CARD_COLOURS.map(c => (
+                        <button key={c.key} type="button" onClick={() => setNewCardColour(c.key)} title={c.label} aria-label={`${c.label} card`} aria-pressed={newCardColour === c.key}
+                          className={`rounded bg-gradient-to-r ${c.gradient} transition-all ${newCardColour === c.key ? 'scale-110' : 'opacity-50 hover:opacity-100'}`}
+                          style={{ width: 24, height: 24, outline: newCardColour === c.key ? '2px solid var(--g-text-max)' : 'none', outlineOffset: 2 }} />
+                      ))}
                     </div>
-                  </div>
-                  <SevenDayStrip huddleData={huddleData} huddleSettings={hs} overrides={effective} accent={card.colour} teamClinicians={teamClinicians} hasFilter={!!overrides} days={cardDays} />
-                </div>
-              );
-            })}
-
-            {/* Add card button */}
-            {canEdit && (!showAddCard ? (
-              <button onClick={() => setShowAddCard(true)}
-                className="glass-inner rounded-xl flex items-center justify-center border-2 border-dashed transition-colors hover:border-slate-500"
-                style={{borderColor:'rgba(255,255,255,0.08)', minHeight:80}}>
-                <div className="text-center">
-                  <div className="text-lg text-slate-400 leading-none">+</div>
-                  <div className="text-xs text-slate-400 mt-1">Add card</div>
-                </div>
-              </button>
-            ) : (
-              <div className="glass rounded-xl p-3">
-                <div className="flex gap-2 mb-2">
-                  <input type="text" value={newCardTitle} onChange={e => setNewCardTitle(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') addCapacityCard(); }}
-                    placeholder="Card title..."
-                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-100 text-sm text-slate-900 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500" autoFocus />
-                  <Button onClick={addCapacityCard} size="sm" disabled={!newCardTitle.trim()}>Add</Button>
-                  <button onClick={() => { setShowAddCard(false); setNewCardTitle(''); }} className="text-xs text-slate-400 hover:text-slate-300">✕</button>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {CARD_COLOURS.map(c => (
-                    <button key={c.key} onClick={() => setNewCardColour(c.key)} title={c.label}
-                      className={`w-5 h-5 rounded bg-gradient-to-r ${c.gradient} transition-all ${newCardColour === c.key ? 'ring-2 ring-white/40 ring-offset-1 ring-offset-slate-900 scale-110' : 'opacity-50 hover:opacity-100'}`} />
-                  ))}
-                </div>
+                  </section>
+                ))}
               </div>
-            ))}
-          </div>
-          )}
+            )}
 
-      {/* NHS demand benchmarks ribbon — a monthly strategic read, not a morning
-          one, so it closes the page rather than opening it. Stays quiet if
-          the practice ODS is not in the latest NHS data. */}
-      <NhsBenchmarkRibbon
-        odsCode={data?._v4?.practiceOds}
-        listSize={data?._v4?.practiceListSize}
-        practiceSlug={data?._v4?.practiceSlug}
-      />
-
-        </div>
-      )}
+            {/* NHS demand benchmarks: a monthly strategic read, not a morning
+                one, so it closes the page. Stays quiet if the practice ODS is
+                not in the latest NHS data. */}
+            <NhsBenchmarkRibbon odsCode={data?._v4?.practiceOds} listSize={data?._v4?.practiceListSize} practiceSlug={slug} />
+          </>
+        )}
       </div>
-    </div>
 
-    {/* Clinician slot breakdown — opens when a row in the urgent on the
-        day list (or the duty doctor card) is clicked. Uses the urgent
-        overrides so what's shown matches what the user just clicked on. */}
-    {selectedUrgentClinician && (
-      <ClinicianDayPanel
-        clinicianName={selectedUrgentClinician.name}
-        dateStr={displayDate}
-        huddleData={huddleData}
-        huddleSettings={hs}
-        overrides={urgentOverrides}
-        teamClinicians={teamClinicians}
-        onClose={() => setSelectedUrgentClinician(null)}
-        accent={selectedUrgentClinician.accent}
-      />
-    )}
+      {/* Clinician slot breakdown: opens from the duty doctor row. Uses the
+          urgent overrides so what is shown matches what was clicked. */}
+      {selectedUrgentClinician && (
+        <ClinicianDayPanel
+          clinicianName={selectedUrgentClinician.name}
+          dateStr={displayDate}
+          huddleData={huddleData}
+          huddleSettings={hs}
+          overrides={urgentOverrides}
+          teamClinicians={teamClinicians}
+          onClose={() => setSelectedUrgentClinician(null)}
+          accent={selectedUrgentClinician.accent}
+        />
+      )}
     </div>
   );
 }

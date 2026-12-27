@@ -1,106 +1,127 @@
 'use client';
-// Design check for the weekly template — capacity vs demand per day, plus
-// the rule findings from lib/rota-design. Renders below the planner grid so
-// the draft and its verdict sit on one screen.
-import { useMemo, useState } from 'react';
+// Design check for the weekly template: the rule findings from
+// lib/rota-design as a list of cards (Short / Tight / Note), with capacity
+// against demand per weekday above them. The planner computes `result` once
+// (it also feeds the page's own figures) and hands it in.
+import { useState } from 'react';
+import { Panel, Chip } from '@/components/ui/slate';
 import { WF_DAYS, WF_DAY_NAMES } from '@/lib/workforce';
-import { designFindings, templateScore, DEFAULT_APPTS_PER_SESSION } from '@/lib/rota-design';
+import { templateScore, DEFAULT_APPTS_PER_SESSION } from '@/lib/rota-design';
 
+// Tailwind only keeps a class it can read whole in a source file, and the
+// kit builds these names from a tone: sl-chip-short sl-chip-tight sl-chip-mute sl-chip-ok
 const SEV = {
-  critical: { fg: 'var(--c-red)', bg: 'rgba(239,68,68,0.10)', bd: 'rgba(239,68,68,0.4)', label: 'Critical' },
-  warn:     { fg: 'var(--c-amber)', bg: 'rgba(245,158,11,0.08)', bd: 'rgba(245,158,11,0.35)', label: 'Warning' },
-  info:     { fg: 'var(--meta)', bg: 'var(--g-tile-2)', bd: 'var(--g-border-2)', label: 'Note' },
+  critical: { tone: 'short', label: 'Short' },
+  warn:     { tone: 'tight', label: 'Tight' },
+  info:     { tone: 'mute', label: 'Note' },
 };
+// What each rule is called on its card. The line under it is the rule's own message.
+const RULE_TITLE = {
+  'duty-missing': 'No duty or triage cover',
+  'duty-unassigned': 'Duty has no one assigned',
+  'duty-not-capable': 'Duty holder is not marked duty-capable',
+  'capacity-short': 'Capacity below demand',
+  'peak-misaligned': 'The busiest day is not the best staffed',
+  'no-admin-time': 'No admin time in the week',
+  'duty-surgery-clash': 'Duty and a surgery at once',
+};
+// Rules that fire once per session read as one card listing the sessions.
+const PER_SESSION = { 'duty-missing': 'No duty or triage cover planned for', 'duty-unassigned': 'Duty has no one assigned on' };
 
-export default function RotaDesignPanel({ allocation, activities, viewWeek, includedIds, clinicians, demandSettings, listSize, dutyCapableIds, apptsPerSession, onApptsChange }) {
+function toCards(findings) {
+  const cards = []; const grouped = {};
+  for (const f of findings) {
+    if (PER_SESSION[f.rule]) {
+      if (!grouped[f.rule]) { grouped[f.rule] = { rule: f.rule, severity: f.severity, slots: [] }; cards.push(grouped[f.rule]); }
+      grouped[f.rule].slots.push(`${WF_DAY_NAMES[f.day].slice(0, 3)} ${String(f.session).toUpperCase()}`);
+    } else cards.push({ rule: f.rule, severity: f.severity, line: f.message, where: f.rule === 'capacity-short' && f.day ? WF_DAY_NAMES[f.day] : null });
+  }
+  return cards.map((c) => c.slots
+    ? { ...c, title: `${RULE_TITLE[c.rule]}, ${c.slots.length} session${c.slots.length === 1 ? '' : 's'}`, line: `${PER_SESSION[c.rule]} ${c.slots.join(', ')}.` }
+    : { ...c, title: `${RULE_TITLE[c.rule] || 'Design finding'}${c.where ? `, ${c.where}` : ''}` });
+}
+
+export default function RotaDesignPanel({ result, viewWeek, apptsPerSession, onApptsChange }) {
   const [showAll, setShowAll] = useState(false);
   const aps = apptsPerSession || DEFAULT_APPTS_PER_SESSION;
-  const result = useMemo(() => designFindings({
-    allocation, activities, week: viewWeek, includedIds, clinicians,
-    demandSettings, listSize, apptsPerSession: aps,
-    dutyCapableIds: dutyCapableIds instanceof Set ? dutyCapableIds : new Set(dutyCapableIds || []),
-  }), [allocation, activities, viewWeek, includedIds, clinicians, demandSettings, listSize, aps, dutyCapableIds]);
-
   const score = templateScore(result);
-  // Two values per band: an ink that flips with the theme, and the concrete
-  // hex the border and tint are mixed from (a var() cannot take an alpha suffix).
-  const scoreInk = score >= 85 ? 'var(--c-green-2)' : score >= 60 ? 'var(--c-amber-2)' : 'var(--c-red)';
-  const scoreCol = score >= 85 ? '#34d399' : score >= 60 ? '#fbbf24' : '#fca5a5';
+  const scoreTone = score >= 85 ? 'ok' : score >= 60 ? 'tight' : 'short';
   const maxVal = Math.max(...WF_DAYS.map(d => Math.max(result.capacity.perDay[d].capacity, result.capacity.perDay[d].demand)), 1);
-  const shown = showAll ? result.findings : result.findings.slice(0, 6);
+  const cards = toCards(result.findings);
+  const shown = showAll ? cards : cards.slice(0, 6);
+  const n = result.findings.length;
 
   return (
-    <div className="rounded-xl overflow-hidden" style={{ background: 'var(--g-panel-2)', border: '1px solid var(--g-border)' }}>
-      <div className="px-4 py-3 flex items-center gap-3 flex-wrap" style={{ borderBottom: '1px solid var(--g-tile)' }}>
-        <span className="text-sm font-semibold" style={{ fontFamily: 'var(--font-heading)', color: 'var(--g-text-hi)' }}>Design check</span>
-        <span className="text-xs" style={{ color: 'var(--meta)' }}>week {String(viewWeek).toUpperCase()} template vs typical demand</span>
-        <span className="ml-auto flex items-center gap-2">
-          <span className="text-xs" style={{ color: 'var(--meta)' }}>appts / clinical session</span>
-          <input type="number" min={4} max={30} value={aps}
-            onChange={(e) => onApptsChange && onApptsChange(Math.max(4, Math.min(30, parseInt(e.target.value) || DEFAULT_APPTS_PER_SESSION)))}
-            className="w-14 text-center rounded-md text-sm py-0.5"
-            style={{ background: 'var(--g-field)', border: '1px solid var(--g-border-2)', color: 'var(--g-text-hi)' }} />
-          <span className="text-sm font-bold font-mono-data px-2 py-0.5 rounded-md" style={{ color: scoreInk, border: `1px solid ${scoreCol}55`, background: `${scoreCol}18` }}
-            title="100 = duty covered every session, capacity meets demand every day, no design findings">
-            {score}/100
-          </span>
-        </span>
-      </div>
-
-      {/* Capacity vs demand, per weekday, in appointments */}
-      <div className="px-4 py-3 grid grid-cols-5 gap-2">
-        {WF_DAYS.map((d) => {
-          const day = result.capacity.perDay[d];
-          const ok = day.capacity >= day.demand;
-          const capPct = (day.capacity / maxVal) * 100;
-          const demPct = (day.demand / maxVal) * 100;
-          return (
-            <div key={d} title={`${WF_DAY_NAMES[d]}: ~${day.capacity} appointments from ${day.effectiveSessions} effective clinical sessions (${day.heads} clinician-sessions before activities) vs ~${day.demand} expected requests`}>
-              <div className="text-xs font-semibold mb-1" style={{ color: 'var(--g-text-hi)' }}>{WF_DAY_NAMES[d].slice(0, 3)}</div>
-              <div className="relative rounded-md overflow-hidden" style={{ height: 42, background: 'var(--g-tile-2)' }}>
-                <div className="absolute bottom-0 left-0 right-1/2 mr-px" style={{ height: `${capPct}%`, background: ok ? 'rgba(52,211,153,0.55)' : 'rgba(239,68,68,0.55)' }} />
-                <div className="absolute bottom-0 left-1/2 right-0 ml-px" style={{ height: `${demPct}%`, background: 'rgba(148,163,184,0.35)' }} />
-              </div>
-              <div className="flex items-baseline justify-between mt-1">
-                <span className="text-xs font-bold font-mono-data" style={{ color: ok ? 'var(--c-green-2)' : 'var(--c-red)' }}>{day.capacity}</span>
-                <span className="text-[11px] font-mono-data" style={{ color: 'var(--meta)' }}>vs {day.demand}</span>
-              </div>
-              <div className="text-[11px]" style={{ color: ok ? 'var(--meta)' : 'var(--c-red)' }}>{day.surplus >= 0 ? `+${day.surplus}` : day.surplus}</div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="px-4 pb-2 flex items-center gap-4 text-[11px]" style={{ color: 'var(--meta)' }}>
-        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: 'rgba(52,211,153,0.55)' }} />planned capacity</span>
-        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: 'rgba(148,163,184,0.35)' }} />typical demand</span>
-        <span className="ml-auto font-mono-data">week: {result.capacity.weekCapacity} planned vs {result.capacity.weekDemand} expected ({result.capacity.weekSurplus >= 0 ? '+' : ''}{result.capacity.weekSurplus})</span>
-      </div>
-
-      {/* Findings */}
-      <div className="px-4 pb-4">
-        {result.findings.length === 0 ? (
-          <div className="rounded-lg px-3 py-2 text-sm flex items-center gap-2" style={{ border: '1px solid rgba(52,211,153,0.3)', background: 'rgba(52,211,153,0.05)', color: 'var(--g-text-hi)' }}>
-            <span style={{ color: 'var(--c-green-2)' }}>&#10003;</span> No design findings — duty covered, capacity meets demand.
+    <Panel title="Design check" style={{ display: 'flex', flexDirection: 'column' }}
+      right={<>
+        <span>{n} finding{n === 1 ? '' : 's'}</span>
+        <Chip tone={scoreTone} title="100 = duty covered every session, capacity meets demand every day, no design findings">{score}/100</Chip>
+      </>}>
+      <div style={{ padding: '12px 16px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {/* Capacity vs demand, per weekday, in appointments */}
+        <div className="sl-in" style={{ padding: '12px 14px' }}>
+          <div className="sl-sb" style={{ flexWrap: 'wrap', marginBottom: 10 }}>
+            <span style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>Capacity against demand</span>
+            <span className="sl-d" style={{ fontSize: 12 }}>week {String(viewWeek).toUpperCase()}, appointments a day</span>
           </div>
-        ) : (
-          <div className="flex flex-col gap-1.5">
-            {shown.map((f, i) => {
-              const c = SEV[f.severity];
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 8 }}>
+            {WF_DAYS.map((d) => {
+              const day = result.capacity.perDay[d];
+              const ok = day.capacity >= day.demand;
               return (
-                <div key={i} className="rounded-lg px-3 py-1.5 text-sm flex items-center gap-2" style={{ background: c.bg, border: `1px solid ${c.bd}` }}>
-                  <span className="text-[11px] font-bold uppercase flex-shrink-0" style={{ color: c.fg, fontFamily: 'var(--font-mono)', letterSpacing: '0.05em' }}>{c.label}</span>
-                  <span style={{ color: 'var(--g-text-hi)' }}>{f.message}</span>
+                <div key={d} title={`${WF_DAY_NAMES[d]}: ~${day.capacity} appointments from ${day.effectiveSessions} effective clinical sessions (${day.heads} clinician-sessions before activities) vs ~${day.demand} expected requests`}>
+                  <div className="sl-k" style={{ fontSize: 11, marginBottom: 4 }}>{WF_DAY_NAMES[d].slice(0, 3)}</div>
+                  <div style={{ position: 'relative', height: 44, borderRadius: 6, overflow: 'hidden', background: 'var(--sl-track)' }}>
+                    <div style={{ position: 'absolute', bottom: 0, left: 0, right: '50%', marginRight: 1, height: `${(day.capacity / maxVal) * 100}%`, background: ok ? 'var(--sl-ok)' : 'var(--sl-short)' }} />
+                    <div style={{ position: 'absolute', bottom: 0, left: '50%', right: 0, marginLeft: 1, height: `${(day.demand / maxVal) * 100}%`, background: 'var(--g-text-faint)', opacity: 0.55 }} />
+                  </div>
+                  <div className="sl-h" style={{ marginTop: 4, fontSize: 15, fontWeight: 600, lineHeight: 1.2, color: ok ? 'var(--sl-ok-fg)' : 'var(--sl-short-fg)' }}>{day.capacity}</div>
+                  <div className="sl-d" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>vs {day.demand}</div>
+                  <div style={{ fontSize: 11, color: ok ? 'var(--g-text-mid)' : 'var(--sl-short-fg)' }}>{day.surplus >= 0 ? `+${day.surplus}` : day.surplus}</div>
                 </div>
               );
             })}
-            {result.findings.length > 6 && (
-              <button onClick={() => setShowAll(v => !v)} className="text-xs text-left mt-0.5" style={{ color: 'var(--link)' }}>
-                {showAll ? 'Show fewer' : `Show all ${result.findings.length} findings`}
+          </div>
+          <div className="flex items-center gap-x-4 gap-y-1 flex-wrap sl-d" style={{ fontSize: 12, marginTop: 10 }}>
+            <span className="sl-r" style={{ gap: 5 }}><span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 2, background: 'var(--sl-ok)' }} />planned capacity</span>
+            <span className="sl-r" style={{ gap: 5 }}><span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 2, background: 'var(--g-text-faint)', opacity: 0.55 }} />typical demand</span>
+          </div>
+          <div className="sl-d" style={{ fontSize: 12, marginTop: 6 }}>
+            Week: {result.capacity.weekCapacity} planned vs {result.capacity.weekDemand} expected ({result.capacity.weekSurplus >= 0 ? '+' : ''}{result.capacity.weekSurplus})
+          </div>
+          <label className="sl-sb" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--sl-line)', fontSize: 13 }}>
+            <span className="sl-d">Appointments in a clinical session</span>
+            <input type="number" min={4} max={30} value={aps}
+              onChange={(e) => onApptsChange && onApptsChange(Math.max(4, Math.min(30, parseInt(e.target.value) || DEFAULT_APPTS_PER_SESSION)))}
+              style={{ width: 64, minHeight: 36, textAlign: 'center', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', background: 'var(--g-panel)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-hi)' }} />
+          </label>
+        </div>
+
+        {/* Findings */}
+        {n === 0 ? (
+          <div className="sl-in" style={{ padding: '10px 12px', lineHeight: 1.4 }}>
+            <span className="sl-r" style={{ gap: 8 }}><Chip tone="ok">Fine</Chip><span style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>No design findings</span></span>
+            <span className="sl-d" style={{ fontSize: 13, display: 'block', marginTop: 2 }}>Duty covered, capacity meets demand.</span>
+          </div>
+        ) : (
+          <>
+            {shown.map((c, i) => (
+              <div key={i} className="sl-in" style={{ padding: '10px 12px', lineHeight: 1.4 }}>
+                <span className="sl-r" style={{ gap: 8, alignItems: 'flex-start' }}>
+                  <Chip tone={SEV[c.severity].tone}>{SEV[c.severity].label}</Chip>
+                  <span style={{ fontWeight: 600, color: 'var(--g-text-max)', paddingTop: 2 }}>{c.title}</span>
+                </span>
+                <span className="sl-d" style={{ fontSize: 13, display: 'block', marginTop: 3 }}>{c.line}</span>
+              </div>
+            ))}
+            {cards.length > 6 && (
+              <button type="button" onClick={() => setShowAll(v => !v)} className="sl-link" style={{ alignSelf: 'flex-start', minHeight: 32 }}>
+                {showAll ? 'Show fewer' : `Show all ${cards.length}`}
               </button>
             )}
-          </div>
+          </>
         )}
       </div>
-    </div>
+    </Panel>
   );
 }

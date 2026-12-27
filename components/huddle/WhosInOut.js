@@ -1,135 +1,97 @@
 'use client';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { EmptyState } from '@/components/ui';
+import { Sq } from '@/components/ui/slate';
 import { DAYS, STAFF_GROUPS, matchesStaffMember, toLocalIso, toHuddleDateStr, manualStateFor } from '@/lib/data';
 import { getCliniciansForDate, getClinicianLocationsForDate, getClinicianSessionLocations, getSiteColour } from '@/lib/huddle';
+import { labelReason } from '@/lib/briefing';
 import { canEditPracticeData } from '@/lib/permissions';
 import { createClient } from '@/utils/supabase/client';
 import { ClinicianDayPanel } from './HuddleShared';
 import SidePanel from './SidePanel';
-import { onKeyActivate, badgeColors } from '@/lib/a11y';
+import { Icon, ICONS } from './today/pieces';
 
-const ROLE_COLOURS = {
-  'GP Partner': 'bg-blue-50 border-blue-200 text-blue-800',
-  'Associate Partner': 'bg-blue-50 border-blue-200 text-blue-800',
-  'Salaried GP': 'bg-indigo-50 border-indigo-200 text-indigo-800',
-  'Locum': 'bg-purple-50 border-purple-200 text-purple-800',
-  'ANP': 'bg-emerald-50 border-emerald-200 text-emerald-800',
-  'Paramedic Practitioner': 'bg-amber-50 border-amber-200 text-amber-800',
-  'GP Registrar': 'bg-rose-50 border-rose-200 text-rose-800',
-  'Pharmacist': 'bg-cyan-50 border-cyan-200 text-cyan-800',
-  'Practice Nurse': 'bg-teal-50 border-teal-200 text-teal-800',
-  'Nurse Associate': 'bg-teal-50 border-teal-200 text-teal-800',
-  'HCA': 'bg-lime-50 border-lime-200 text-lime-800',
-  'Medical Student': 'bg-rose-50 border-rose-200 text-rose-800',
-};
-
-function PersonCard({ person, status, reason, onClick, onHide, onMarkOffToday, location, sessionLoc, getSiteCol }) {
-  const isAbsent = status === 'absent';
-  const isDayOff = status === 'dayoff';
-  const displayName = person.title ? `${person.title} ${person.name}` : person.name;
-  const roleColMap = { gp: '#3b82f6', nursing: '#10b981', allied: '#a855f7' };
-  const roleCol = roleColMap[person.group] || '#64748b';
-  const badgeCol = isAbsent ? '#ef4444' : isDayOff ? '#f59e0b' : roleCol;
-  // Initials on a role colour, and the site letters below, were both white on
-  // whatever hue the palette handed over: 1.98:1 on Banwell lime, 2.15:1 on
-  // amber. badgeColors keeps the hue and picks the ink that reads on it.
-  const avatar = badgeColors(badgeCol);
-
-  // Location
-  const amLoc = sessionLoc?.am;
-  const pmLoc = sessionLoc?.pm;
-  const fallbackLoc = location;
-  const aLoc = amLoc || fallbackLoc;
-  const pLoc = pmLoc || fallbackLoc;
-  const aC = getSiteCol ? getSiteCol(aLoc) : '#64748b';
-  const pC = getSiteCol ? getSiteCol(pLoc) : '#64748b';
-  const hasLoc = !isAbsent && !isDayOff && (aLoc || pLoc);
-  const isSplit = hasLoc && aLoc && pLoc && aLoc !== pLoc;
-
-  // Only "present" people have CSV slot data — clicking absent or day-off
-  // shouldn't open the panel because there's nothing to show.
-  const isClickable = !!onClick && !isAbsent && !isDayOff;
-  // "Off today" only makes sense for someone currently considered
-  // present — you can't mark them off if they're already absent.
-  const canMarkOff = !!onMarkOffToday && !isAbsent;
-  const hasActions = canMarkOff || !!onHide;
-
+// Slot counts for the two sessions, tinted by the site each is worked at.
+function SlotChips({ am, pm, amColour, pmColour, amSite, pmSite }) {
+  const chip = (n, colour, when, site) => (
+    <span title={`${when}: ${n || 0} urgent slot${n === 1 ? '' : 's'}${site ? ` at ${site}` : ''}`}
+      style={{ width: 30, height: 19, borderRadius: 5, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: 'var(--g-text-max)', background: `color-mix(in srgb, ${colour} ${n > 0 ? 55 : 22}%, transparent)` }}>
+      {n > 0 ? n : '·'}
+    </span>
+  );
   return (
-    <div className="relative group">
-    {hasActions && (
-      /* Focus-within as well as hover: these were hover-only, so on a phone
-         they did not exist at all and by keyboard they could not be reached.
-         Minimum 24x24 per WCAG 2.2 AA target size; the X was 11x20. */
-      <div className="absolute top-1 right-1 z-10 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
-        {canMarkOff && (
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onMarkOffToday(); }}
-            title={`Mark ${displayName} off today`}
-            aria-label={`Mark ${displayName} off today`}
-            className="text-sm px-2 rounded text-amber-300 hover:text-amber-200 hover:bg-amber-500/10 transition-colors"
-            style={{ fontWeight: 500, minHeight: 24 }}
-          >
-            Off today
-          </button>
-        )}
-        {onHide && (
-          <button type="button" onClick={(e) => { e.stopPropagation(); onHide(); }}
-            title={`Hide ${displayName} from Who's In`}
-            aria-label={`Hide ${displayName} from Who's In`}
-            className="text-sm text-slate-400 hover:text-red-400 hover:bg-white/5 rounded transition-colors flex items-center justify-center"
-            style={{ minWidth: 24, minHeight: 24 }}>✕</button>
-        )}
-      </div>
-    )}
-    <button
-      type="button"
-      onClick={isClickable ? onClick : undefined}
-      disabled={!isClickable}
-      className={`glass-inner rounded-lg transition-all px-3 py-2 flex items-center justify-between text-left w-full ${isClickable ? 'cursor-pointer hover:bg-white/5' : 'cursor-default'}`}
-    >
-      <div className="flex items-center gap-2.5 min-w-0">
-        <div className="w-8 h-8 rounded-md flex items-center justify-center text-sm font-bold flex-shrink-0"
-          style={{ fontFamily: "var(--font-heading)", background: avatar.background, color: avatar.color, boxShadow: `0 0 6px ${badgeCol}30` }}>
-          {person.initials || '?'}
-        </div>
-        <div className="min-w-0">
-          <div className={`text-base font-medium leading-tight truncate ${isAbsent ? 'text-slate-400' : 'text-slate-200'}`}>{displayName}</div>
-          <div className="text-sm leading-tight mt-0.5" style={{ color: isAbsent ? 'var(--c-red-2)' : isDayOff ? 'var(--c-amber-2)' : 'var(--meta)' }}>
-            {reason || person.role || 'Staff'}
-          </div>
-        </div>
-      </div>
-      {hasLoc && (
-        <div className={`flex flex-col gap-px flex-shrink-0 ${hasActions ? 'transition-opacity group-hover:opacity-0 group-focus-within:opacity-0' : ''}`}>
-          {/* Dark ink on the site hue, not white. White on Banwell lime was
-              1.98:1 and on amber 2.15:1 at 12px/700 - the badge is how the
-              board says which building a colleague is in. The hue is the
-              brand and does not move; only the ink does. */}
-          <div className="rounded-t-sm flex items-center justify-center text-xs font-bold" style={{ width: 22, height: 13, ...badgeColors(aC) }}>{aLoc?.charAt(0) || '?'}</div>
-          <div className="rounded-b-sm flex items-center justify-center text-xs font-bold" style={{ width: 22, height: 13, ...badgeColors(isSplit ? pC : aC) }}>{pLoc?.charAt(0) || aLoc?.charAt(0) || '?'}</div>
+    <>
+      <span className="hidden sm:flex" style={{ flexDirection: 'column', gap: 3 }}>
+        {chip(am, amColour, 'Morning', amSite)}
+        {chip(pm, pmColour, 'Afternoon', pmSite)}
+      </span>
+      <span className="sl-d sm:hidden" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
+        <b style={{ color: 'var(--g-text-hi)' }}>{am || 0}</b> am · <b style={{ color: 'var(--g-text-hi)' }}>{pm || 0}</b> pm
+      </span>
+    </>
+  );
+}
+
+// One person who is in: who they are (opens all their slots for the day)
+// and their urgent slots morning and afternoon (opens the urgent ones).
+function PersonCard({ name, sub, initials, colour, chips, onOpen, onOpenUrgent, onHide, onMarkOffToday }) {
+  const hasActions = !!onMarkOffToday || !!onHide;
+  const fade = hasActions ? 'transition-opacity group-hover:opacity-0 group-focus-within:opacity-0' : '';
+  return (
+    <div className="sl-in sl-r relative group" style={{ padding: '7px 12px', gap: 12 }}>
+      <button type="button" onClick={onOpen} disabled={!onOpen} title={onOpen ? `Open ${name}'s slots for the day` : undefined}
+        className="sl-r text-left" style={{ flex: 1, minWidth: 0, gap: 12, background: 'none', border: 0, padding: 0, color: 'inherit', cursor: onOpen ? 'pointer' : 'default' }}>
+        <Sq colour={colour}>{initials || '?'}</Sq>
+        <span style={{ flex: 1, minWidth: 0, lineHeight: 1.25 }}>
+          <span className="truncate" style={{ display: 'block', fontWeight: 600, fontSize: 15, color: 'var(--g-text-max)' }}>{name}</span>
+          <span className="sl-d truncate" style={{ display: 'block', fontSize: 13 }}>{sub}</span>
+        </span>
+      </button>
+      {chips && (
+        <button type="button" onClick={onOpenUrgent} disabled={!onOpenUrgent} aria-label={`${name}: ${chips.am || 0} urgent slots in the morning, ${chips.pm || 0} in the afternoon. Open the breakdown.`}
+          className={fade} style={{ background: 'none', border: 0, padding: 0, flex: 'none', cursor: onOpenUrgent ? 'pointer' : 'default' }}>
+          <SlotChips {...chips} />
+        </button>
+      )}
+      {hasActions && (
+        /* Focus-within as well as hover: hover alone does not exist on a
+           phone and cannot be reached by keyboard. */
+        <div className="absolute z-10 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity" style={{ top: '50%', right: 8, transform: 'translateY(-50%)' }}>
+          {onMarkOffToday && (
+            <button type="button" onClick={onMarkOffToday} title={`Mark ${name} off today`} aria-label={`Mark ${name} off today`}
+              className="sl-btn sl-btn-sm" style={{ color: 'var(--sl-tight-fg)' }}>Off today</button>
+          )}
+          {onHide && (
+            <button type="button" onClick={onHide} title={`Hide ${name} from Who's In`} aria-label={`Hide ${name} from Who's In`}
+              className="sl-btn sl-btn-sm" style={{ padding: 0, width: 34 }}>✕</button>
+          )}
         </div>
       )}
-    </button>
     </div>
   );
 }
 
-// PeopleGrid — replaces the old DropZone. We no longer support drag-drop
-// to manually move people between Present / Absent / Day Off columns —
-// users now rely on the rota and CSV to drive that classification, and
-// click any present person to open their slot breakdown.
-function PeopleGrid({ children, isEmpty }) {
+// Someone who is away: why, and who is covering them if cover is worked out.
+function AwayCard({ name, dot, detail, onHide }) {
   return (
-    <div className="min-h-[40px] p-1.5">
-      {isEmpty && <div className="flex items-center justify-center py-2 text-sm text-slate-400">None</div>}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">{children}</div>
+    <div className="sl-in relative group" style={{ flex: '1 1 150px', padding: '8px 12px', lineHeight: 1.3, minWidth: 0 }}>
+      <span className="sl-r" style={{ gap: 7 }}>
+        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: dot, flex: 'none' }} />
+        <span className="truncate" style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{name}</span>
+      </span>
+      <span className="sl-d" style={{ fontSize: 13 }}>{detail}</span>
+      {onHide && (
+        <button type="button" onClick={onHide} title={`Hide ${name} from Who's In`} aria-label={`Hide ${name} from Who's In`}
+          className="sl-btn sl-btn-sm absolute opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity" style={{ top: 6, right: 6, padding: 0, width: 28, minHeight: 28 }}>✕</button>
+      )}
     </div>
   );
 }
 
-export default function WhosInOut({ data, saveData, huddleData, onNavigate, viewingDate: viewingDateProp }) {
+// `urgent` is the day's urgent capacity (getHuddleCapacity with the urgent
+// filter) and `urgentOverrides` that filter; with them each person carries
+// their urgent slots for the morning and the afternoon.
+export default function WhosInOut({ data, saveData, huddleData, onNavigate, viewingDate: viewingDateProp, urgent = null, urgentOverrides = null }) {
   const canEdit = canEditPracticeData(data);
   const sites = useMemo(() => data?.roomAllocation?.sites || [], [data?.roomAllocation?.sites]);
   const siteCol = (name) => getSiteColour(name, sites);
@@ -319,27 +281,61 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
     });
     return map;
   }, [allClinicians, csvSessionLocMap]);
-
-  // Group in-practice by staff group, sorted by location. Site order
-  // comes from data.roomAllocation.sites (the order admins set in Room
-  // Settings). CSV-only locations sort to the end alphabetically so
-  // unfamiliar names group together rather than appearing scattered.
+  // ── How the people who are in are laid out: by site ────────────────
+  // Site order comes from data.roomAllocation.sites (the order admins set
+  // in Room Settings). Sites only the CSV knows sort after those, by name;
+  // people with no site recorded come last. A clinician split across two
+  // sites is listed under their morning site.
   const siteOrder = useMemo(() => {
     const map = {};
     sites.forEach((s, i) => { map[s.name] = i; });
     return map;
   }, [sites]);
-  const sortByLocation = (arr) => arr.sort((a, b) => {
-    const locA = personLocationMap[a.person.id];
-    const locB = personLocationMap[b.person.id];
-    const la = siteOrder[locA] ?? (locA ? 100 : 999); // unknown but present, then absent
-    const lb = siteOrder[locB] ?? (locB ? 100 : 999);
-    if (la !== lb) return la - lb;
-    return (locA || '').localeCompare(locB || '');
+  const GROUP_RANK = { gp: 0, nursing: 1 };
+  const fullName = (p) => (p.title ? `${p.title} ${p.name}` : p.name);
+  const slotsOf = (row) => (row ? (row.available || 0) + (row.embargoed || 0) + (row.booked || 0) : 0);
+  const urgentRow = (session, person) => (urgent?.[session]?.byClinician || []).find((r) => matchesStaffMember(r.name, person));
+
+  const inCards = categories.inPractice.map(({ person }) => {
+    const locs = personSessionLocMap[person.id] || {};
+    const fallback = personLocationMap[person.id] || null;
+    const amSite = locs.am || fallback, pmSite = locs.pm || fallback;
+    const amRow = urgentRow('am', person), pmRow = urgentRow('pm', person);
+    return { person, amSite, pmSite, site: amSite || pmSite || null, am: slotsOf(amRow), pm: slotsOf(pmRow), csvUrgent: amRow?.name || pmRow?.name || null };
   });
-  const gpTeam = sortByLocation(categories.inPractice.filter(e => e.person.group === 'gp'));
-  const nursingTeam = sortByLocation(categories.inPractice.filter(e => e.person.group === 'nursing'));
-  const othersTeam = sortByLocation(categories.inPractice.filter(e => e.person.group !== 'gp' && e.person.group !== 'nursing'));
+  const siteRank = (name) => (name ? (siteOrder[name] ?? 100) : 999);
+  const siteNames = [...new Set(inCards.map((c) => c.site))].sort((a, b) => siteRank(a) - siteRank(b) || (a || '').localeCompare(b || ''));
+  // Urgent slots by the site they are offered at, session by session, so a
+  // split day counts its morning at one site and its afternoon at the other.
+  const urgentBySite = {};
+  ['am', 'pm'].forEach((s) => (urgent?.[s]?.byClinician || []).forEach((r) => { const k = r.location || ''; urgentBySite[k] = (urgentBySite[k] || 0) + slotsOf(r); }));
+  const siteGroups = siteNames.map((site) => ({
+    site,
+    colour: site ? siteCol(site) : null,
+    urgent: urgentBySite[site || ''] || 0,
+    members: inCards.filter((c) => c.site === site).sort((a, b) =>
+      (GROUP_RANK[a.person.group] ?? 2) - (GROUP_RANK[b.person.group] ?? 2) || (b.am + b.pm) - (a.am + a.pm) || (a.person.name || '').localeCompare(b.person.name || '')),
+  }));
+  // Urgent slots held by a name that is not on the list above: someone
+  // hidden from this card, or an EMIS name no clinician record matches.
+  const strays = {};
+  ['am', 'pm'].forEach((s) => (urgent?.[s]?.byClinician || []).forEach((r) => {
+    if (slotsOf(r) === 0 || categories.inPractice.some(({ person }) => matchesStaffMember(r.name, person))) return;
+    const known = allClinicians.find((c) => matchesStaffMember(r.name, c));
+    const e = strays[r.name] || (strays[r.name] = { csvName: r.name, known, am: 0, pm: 0, amSite: null, pmSite: null });
+    e[s] = slotsOf(r); e[`${s}Site`] = r.location || null;
+  }));
+  const strayList = Object.values(strays).sort((a, b) => (b.am + b.pm) - (a.am + a.pm));
+
+  // Who covers someone who is away, once cover has been worked out for the day.
+  const coverEntry = data?.allocationHistory?.[dateKey] || null;
+  const awayDetail = (person, reason) => {
+    const coverId = coverEntry?.allocations?.[person.id] ?? coverEntry?.dayOffAllocations?.[person.id];
+    const coverer = coverId != null ? allClinicians.find((c) => String(c.id) === String(coverId)) : null;
+    const cover = coverer ? `${fullName(coverer)} covers` : !person.buddyCover ? 'no cover needed' : coverEntry ? 'no cover set' : null;
+    return [reason, cover].filter(Boolean).join(' · ');
+  };
+  const awayCount = categories.leaveAbsent.length + categories.dayOff.length;
 
   // ── NOW safe to early return ───────────────────────────────────────
   if (!DAYS.includes(dayName) || allClinicians.length === 0) return null;
@@ -419,94 +415,110 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
     }
     return { ok: true };
   };
+  const cog = (
+    <button type="button" onClick={() => setShowSettings(true)} title="Who's in settings" aria-label="Who's in settings"
+      className="sl-btn sl-btn-sm" style={{ padding: 0, width: 34 }}><Icon d={ICONS.cog} size={16} /></button>
+  );
 
   return (
-    <div className="rounded-xl overflow-hidden glass">
-      <div className="glass-header hdr-violet px-4 py-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <h2 className="font-heading text-base font-medium text-slate-200">{isViewingToday ? "Who's in today" : `Who's in — ${vd.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`}</h2>
-            <span className="text-sm text-slate-400">{categories.inPractice.length} in · {categories.leaveAbsent.length + categories.dayOff.length} off</span>
-            {/* The rule for reading every badge below. It lived at the very
-                bottom of the card, after the entire staff list — you had to
-                scroll past the thing you could not read to learn how to
-                read it. Site colours stay in the footer. */}
-            <span className="text-xs hidden sm:inline" style={{ color: 'var(--meta)', fontFamily: "var(--font-mono)" }}>left = AM · right = PM</span>
-          </div>
-          <button onClick={() => setShowSettings(true)}
-            className="glass-cog w-8 h-8 rounded-lg flex items-center justify-center"
-            title="Who's in settings">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1112 8.4a3.6 3.6 0 010 7.2z"/></svg>
-          </button>
-        </div>
+    <section className="sl-panel" style={{ display: 'flex', flexDirection: 'column' }}>
+      <div className="sl-head">
+        <span className="sl-r" style={{ alignItems: 'baseline', flexWrap: 'wrap', gap: '0 10px' }}>
+          <h2 className="sl-title">{isViewingToday ? "Who's in today" : `Who's in, ${vd.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`}</h2>
+          <span className="sl-d">{categories.inPractice.length} in · {awayCount} away</span>
+        </span>
+        <span className="sl-r">
+          {urgent && <span className="sl-d hidden sm:inline" style={{ fontSize: 12 }}>top chip am, bottom chip pm</span>}
+          {cog}
+        </span>
       </div>
 
-      <div className="p-3 space-y-3">
-        {/* Unconfirmed staff banner. Link goes to Team → People
-            (which replaced the old in-dashboard "Clinicians" page in
-            v4.14.0). The link is rendered as a real anchor — full page
-            navigation rather than in-dashboard section change, since
-            the destination is a different route. */}
+      <div style={{ padding: '12px 18px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {/* Unconfirmed staff from an upload. A real link: Team, People is
+            a different route. */}
         {unconfirmedCount > 0 && (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg" style={{background:'rgba(245,158,11,0.1)',border:'1px solid rgba(245,158,11,0.15)'}}>
-            <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse flex-shrink-0" />
-            <span className="text-sm text-amber-400">{unconfirmedCount} unconfirmed from CSV</span>
-            {data?._v4?.practiceSlug && (
-              <a
-                href={`/p/${data._v4.practiceSlug}?section=team-people`}
-                className="ml-auto text-sm font-medium text-amber-300 hover:text-amber-100 underline"
-              >Review</a>
-            )}
+          <div className="sl-r" style={{ padding: '8px 12px', borderRadius: 10, background: 'var(--sl-tight-soft)', color: 'var(--sl-tight-fg)' }}>
+            <span aria-hidden="true" className="animate-pulse" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--sl-tight)', flex: 'none' }} />
+            <span style={{ flex: 1 }}>{unconfirmedCount} unconfirmed from CSV</span>
+            {data?._v4?.practiceSlug && <a href={`/p/${data._v4.practiceSlug}?section=team-people`} className="sl-link" style={{ color: 'inherit', fontWeight: 600 }}>Review</a>}
           </div>
         )}
 
-        {/* ROLE SECTIONS */}
-        {[
-          { label: 'GPs', team: gpTeam, colour: 'var(--state-over)' },
-          { label: 'Nurses & HCAs', team: nursingTeam, colour: 'var(--state-ok)' },
-          { label: 'Other practitioners', team: othersTeam, colour: '#a855f7' },
-        ].filter(s => s.team.length > 0).map(section => (
-          <div key={section.label}>
-            <div className="flex items-center gap-2 mb-2 px-1">
-              <div className="w-1 h-3.5 rounded-full" style={{background:section.colour}} />
-              <span className="text-sm font-medium text-slate-400 uppercase tracking-wider">{section.label} ({section.team.length})</span>
+        {categories.inPractice.length === 0 && <p className="sl-d" style={{ margin: 0 }}>Nobody is recorded as in{hasCSV ? '' : ': there is no EMIS data for this date and nobody is on the rota'}.</p>}
+
+        {siteGroups.map((g) => (
+          <div key={g.site || 'none'} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="sl-sb">
+              <span className="sl-r" style={{ gap: 8 }}>
+                <span aria-hidden="true" style={{ width: 4, height: 16, borderRadius: 2, background: g.colour || 'var(--g-text-mid)' }} />
+                <span className="sl-k" style={g.colour ? { color: `color-mix(in srgb, ${g.colour} 70%, var(--g-text-max))` } : undefined}>{g.site || (hasCSV ? 'Site not recorded' : 'On the rota')}</span>
+                <span className="sl-d" style={{ fontSize: 12 }}>{g.members.length}</span>
+              </span>
+              {urgent && g.site && <span className="sl-d" style={{ fontSize: 12 }}>{g.urgent} urgent slot{g.urgent === 1 ? '' : 's'}</span>}
             </div>
-            <PeopleGrid isEmpty={section.team.length === 0}>
-              {section.team.map(e => <PersonCard key={e.person.id} person={e.person} status="present" onClick={() => setSelectedPerson({ person: e.person, accent: section.colour })} onHide={() => hidePerson(e.person.id)} onMarkOffToday={canEdit ? () => setOffTodayCandidate(e.person) : null} location={personLocationMap[e.person.id]} sessionLoc={personSessionLocMap[e.person.id]} getSiteCol={siteCol} />)}
-            </PeopleGrid>
+            <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))', gap: 8 }}>
+              {g.members.map((m) => (
+                <PersonCard key={m.person.id} name={fullName(m.person)} sub={m.person.role || 'Staff'} initials={m.person.initials} colour={g.colour}
+                  chips={urgent ? { am: m.am, pm: m.pm, amSite: m.amSite, pmSite: m.pmSite, amColour: siteCol(m.amSite), pmColour: siteCol(m.pmSite) } : null}
+                  onOpen={() => setSelectedPerson({ person: m.person, accent: g.colour || '#64748b' })}
+                  onOpenUrgent={m.csvUrgent ? () => setSelectedPerson({ person: m.person, accent: g.colour || '#64748b', csvName: m.csvUrgent, urgentOnly: true }) : null}
+                  onHide={canEdit ? () => hidePerson(m.person.id) : null}
+                  onMarkOffToday={canEdit ? () => setOffTodayCandidate(m.person) : null} />
+              ))}
+            </div>
           </div>
         ))}
 
-        {/* LEAVE / ABSENT + DAY OFF — collapsible */}
-        {(categories.leaveAbsent.length > 0 || categories.dayOff.length > 0) && (
-          <div>
-            <button onClick={() => setShowAbsent(!showAbsent)}
-              className="flex items-center gap-2 w-full text-left py-1 group">
-              <span className={`text-sm text-slate-400 transition-transform ${showAbsent ? 'rotate-90' : ''}`}>▶</span>
-              <div className="flex items-center gap-3 text-sm text-slate-400">
-                {categories.leaveAbsent.length > 0 && <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-red-400" />{categories.leaveAbsent.length} absent</span>}
-                {categories.dayOff.length > 0 && <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full" style={{background:'#f59e0b'}} />{categories.dayOff.length} day off</span>}
-              </div>
-            </button>
-            {showAbsent && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
-                {categories.leaveAbsent.map(e => <PersonCard key={e.person.id} person={e.person} status="absent" reason={e.reason} onHide={() => hidePerson(e.person.id)} location={personLocationMap[e.person.id]} sessionLoc={personSessionLocMap[e.person.id]} getSiteCol={siteCol} />)}
-                {categories.dayOff.map(e => <PersonCard key={e.person.id} person={e.person} status="dayoff" onHide={() => hidePerson(e.person.id)} location={personLocationMap[e.person.id]} sessionLoc={personSessionLocMap[e.person.id]} getSiteCol={siteCol} />)}
-              </div>
-            )}
+        {strayList.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="sl-sb">
+              <span className="sl-r" style={{ gap: 8 }}>
+                <span aria-hidden="true" style={{ width: 4, height: 16, borderRadius: 2, background: 'var(--g-text-mid)' }} />
+                <span className="sl-k">Urgent slots, not on this list</span>
+              </span>
+            </div>
+            <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))', gap: 8 }}>
+              {strayList.map((s) => (
+                <PersonCard key={s.csvName} name={s.known ? fullName(s.known) : s.csvName} sub={s.known ? (s.known.role || 'Hidden from this card') : 'EMIS name, no clinician record'}
+                  initials={s.known?.initials || (s.csvName || '').split(' ').map((w) => w[0]).join('').toUpperCase().slice(0, 2)}
+                  chips={{ am: s.am, pm: s.pm, amSite: s.amSite, pmSite: s.pmSite, amColour: siteCol(s.amSite), pmColour: siteCol(s.pmSite) }}
+                  onOpen={() => setSelectedPerson({ person: s.known || { name: s.csvName }, accent: '#64748b', csvName: s.csvName, urgentOnly: true })}
+                  onOpenUrgent={() => setSelectedPerson({ person: s.known || { name: s.csvName }, accent: '#64748b', csvName: s.csvName, urgentOnly: true })} />
+              ))}
+            </div>
           </div>
         )}
 
-        {/* Location legend — built from configured sites */}
-        {sites.length > 0 && (
-          <div className="flex items-center justify-center flex-wrap gap-x-3 gap-y-1 pt-2 text-sm">
-            {sites.map(s => (
-              <span key={s.name} className="flex items-center gap-1">
-                <span className="rounded-sm flex items-center justify-center text-[11px] font-bold" style={{width:14,height:14,...badgeColors(s.colour||'#64748b')}}>{(s.name || '?').charAt(0).toUpperCase()}</span>
-                <span className="text-slate-400">{s.name}</span>
-              </span>
-            ))}
-
+        {/* Away: absences always, days off behind their count. */}
+        {awayCount > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 10, borderTop: '1px solid var(--sl-line)' }}>
+            <div className="sl-sb">
+              <span className="sl-k">Away, with buddy cover</span>
+              {onNavigate && <button type="button" className="sl-link" onClick={() => onNavigate('buddy-cover')}>Buddy cover</button>}
+            </div>
+            {categories.leaveAbsent.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {categories.leaveAbsent.map((e) => (
+                  <AwayCard key={e.person.id} name={fullName(e.person)} dot="var(--sl-short)" detail={awayDetail(e.person, labelReason(e.reason))} onHide={canEdit ? () => hidePerson(e.person.id) : null} />
+                ))}
+              </div>
+            )}
+            {categories.dayOff.length > 0 && (
+              <>
+                <button type="button" onClick={() => setShowAbsent(!showAbsent)} aria-expanded={showAbsent} className="sl-r sl-d text-left" style={{ gap: 7, background: 'none', border: 0, padding: 0, minHeight: 28, cursor: 'pointer', fontSize: 13 }}>
+                  <span aria-hidden="true" className={`transition-transform ${showAbsent ? 'rotate-90' : ''}`} style={{ fontSize: 10 }}>▶</span>
+                  <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--sl-tight)' }} />
+                  {categories.dayOff.length} on a day off
+                </button>
+                {showAbsent && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {categories.dayOff.map((e) => (
+                      <AwayCard key={e.person.id} name={fullName(e.person)} dot="var(--sl-tight)" detail={awayDetail(e.person, 'Day off')} onHide={canEdit ? () => hidePerson(e.person.id) : null} />
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
           </div>
         )}
       </div>
@@ -552,11 +564,11 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
         })}
       </SidePanel>
 
-      {/* Slot breakdown — opens when a present person is clicked. CSV
-          name lookup uses matchesStaffMember to find the matching CSV row
-          for the clicked team-register person. */}
+      {/* Slot breakdown. From a person's name it is everything they have
+          that day; from their chips it is the urgent slots only, matching
+          the counts just clicked. */}
       {selectedPerson && (() => {
-        const csvName = todayCsvClinicians.find(n => matchesStaffMember(n, selectedPerson.person));
+        const csvName = selectedPerson.csvName || todayCsvClinicians.find(n => matchesStaffMember(n, selectedPerson.person));
         if (!csvName) return (
           <SidePanel open={true} onClose={() => setSelectedPerson(null)} title={selectedPerson.person.name} accent={selectedPerson.accent}>
             <EmptyState compact title="No slot data" description="No CSV slot data found for this person on this date." />
@@ -568,7 +580,7 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
             dateStr={viewingDateStr}
             huddleData={huddleData}
             huddleSettings={data?.huddleSettings}
-            overrides={null}
+            overrides={selectedPerson.urgentOnly ? (urgentOverrides || null) : null}
             teamClinicians={allClinicians}
             onClose={() => setSelectedPerson(null)}
             accent={selectedPerson.accent}
@@ -583,9 +595,10 @@ export default function WhosInOut({ data, saveData, huddleData, onNavigate, view
           onConfirm={(reason, notes) => markOffToday(offTodayCandidate.id, reason, notes)}
         />
       )}
-    </div>
+    </section>
   );
 }
+
 
 // Quick "off today" modal — single-day absence for a clinician the
 // user just learned isn't coming in. Reason is a controlled enum

@@ -4,12 +4,38 @@
 // in print it deliberately flips to ink-on-paper.
 import { useMemo } from 'react';
 import { assembleBriefing } from '@/lib/briefing';
+import { todayHeadline } from '@/lib/headline';
 import { ClosedDayCard } from '@/components/ui/ClosedDay';
+import { PageTop, Panel, Chip, Sq, Tile } from '@/components/ui/slate';
 
-const S = {
-  h2: { fontFamily: 'var(--font-heading)', fontSize: 14, fontWeight: 600, color: 'var(--g-text-hi)', textTransform: 'uppercase', letterSpacing: '0.06em' },
-  card: { background: 'var(--g-tile-2)', border: '1px solid var(--g-border)', borderRadius: 'var(--r-lg)', padding: '14px 16px' },
-};
+const STATE = { Short: 'short', Tight: 'tight', Good: 'ok', Over: 'over' };
+const WORD = { Short: 'short', Tight: 'tight', Good: 'on target', Over: 'over target' };
+const initialsOf = (c) => c.initials || String(c.name || '').replace(/^(Dr|Mr|Mrs|Ms|Miss)\.?\s+/i, '').split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 2);
+
+// A session against its target, as a chip: the gap when there is one,
+// otherwise the band in a word.
+function gapChip(u) {
+  if (!u || !(u.target > 0)) return null;
+  const tone = STATE[u.band.label] || 'mute';
+  const gap = u.target - u.slots;
+  if (gap > 0) return <Chip tone={tone}>{gap} short</Chip>;
+  return <Chip tone={tone}>{u.band.label === 'Over' ? `${u.slots - u.target} over` : 'On target'}</Chip>;
+}
+
+// One line of a panel: a bold lead, a quiet line under it, something at the end.
+function Row({ lead, sub, right, first }) {
+  return (
+    <div className="sl-sb print-rule" style={{ minHeight: 44, padding: '4px 0', borderTop: first ? undefined : '1px solid var(--sl-line)' }}>
+      <span style={{ flex: 1, minWidth: 0, lineHeight: 1.3 }}>
+        <b style={{ color: 'var(--g-text-max)', fontWeight: 600 }}>{lead}</b>
+        {sub && <><br /><span className="sl-d" style={{ fontSize: 12 }}>{sub}</span></>}
+      </span>
+      {right}
+    </div>
+  );
+}
+const Rows = ({ children, pad = '6px 16px' }) => <div style={{ flex: 1, padding: pad, display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 }}>{children}</div>;
+const Star = () => <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="var(--sl-tight)" style={{ flex: 'none' }}><path d="M12 2l3 6.5 7 .9-5 4.9 1.3 7L12 17.8 5.7 21.3 7 14.3 2 9.4l7-.9z" /></svg>;
 
 export default function MorningBriefing({ data, huddleData, huddleMessages }) {
   // On a closed day the useful briefing is the NEXT open day — a bank
@@ -27,20 +53,63 @@ export default function MorningBriefing({ data, huddleData, huddleMessages }) {
     return { b: first, skippedFrom: null };
   }, [data, huddleData, huddleMessages]);
 
+  const dateLine = b.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+
   if (b.closed) {
     return (
-      <div className="max-w-3xl mx-auto">
-        <ClosedDayCard reason={b.closedReason || undefined} />
+      <div>
+        <PageTop headline="Morning briefing. Closed." sub={dateLine} />
+        <div className="max-w-3xl mx-auto">
+          <ClosedDayCard reason={b.closedReason || undefined} />
+        </div>
       </div>
     );
   }
 
-  const person = (c) => c ? `${c.title ? c.title + ' ' : ''}${c.name}` : '—';
+  // The sentence: the same one Today opens with, from the same four numbers.
+  const h = b.hasCsv
+    ? todayHeadline({ urgentAm: b.urgent.am.slots, urgentPm: b.urgent.pm.slots, expectedAm: b.urgent.am.target, expectedPm: b.urgent.pm.target })
+    : { state: 'none', title: 'No appointment report loaded.', detail: null };
+  const headline = { state: h.state, title: `Morning briefing. ${h.title.replace(/\. (\d)/, ', $1')}`, detail: h.detail };
+  const sub = skippedFrom
+    ? `${dateLine} · today is closed${skippedFrom.closedReason ? ` (${skippedFrom.closedReason.toLowerCase()})` : ''}, so this is the next open day`
+    : dateLine;
+
+  // Urgent capacity, whole day, for the chip in the panel's header.
+  const dayTarget = b.urgent.am.target + b.urgent.pm.target;
+  const dayGap = Math.max(0, b.urgent.am.target - b.urgent.am.slots) + Math.max(0, b.urgent.pm.target - b.urgent.pm.slots);
+
+  // Buddy cover, one line per person away: who they are, why, and who
+  // picks up their results. The cover pairs are keyed by coverer; turn
+  // them round so the sheet reads by the person who is missing.
+  const covererOf = (id, kind) => b.coverPairs.find((p) => p[kind].some((c) => c.id === id))?.coverer || null;
+  const listed = new Set();
+  const coverRows = [];
+  b.absent.forEach((c) => { listed.add(c.id); coverRows.push({ c, why: c.reason, coverer: covererOf(c.id, 'absent'), kind: 'absent' }); });
+  const uncoveredDayOff = [];
+  b.dayOff.forEach((c) => {
+    const coverer = covererOf(c.id, 'dayOff');
+    listed.add(c.id);
+    if (coverer) coverRows.push({ c, why: 'Day off', coverer, kind: 'dayOff' });
+    else uncoveredDayOff.push(c);
+  });
+  // Anyone the cover record names who the attendance rule no longer lists.
+  b.coverPairs.forEach((p) => {
+    p.absent.forEach((c) => { if (!listed.has(c.id)) { listed.add(c.id); coverRows.push({ c, why: 'Absent', coverer: p.coverer, kind: 'absent' }); } });
+    p.dayOff.forEach((c) => { if (!listed.has(c.id)) { listed.add(c.id); coverRows.push({ c, why: 'Day off', coverer: p.coverer, kind: 'dayOff' }); } });
+  });
+
+  // The week ahead: the first day that is not comfortable.
+  const nextBad = b.outlook.find((o) => !o.isBankHoliday && o.band && (o.band.label === 'Short' || o.band.label === 'Tight'));
+  const judged = b.outlook.some((o) => o.band);
+  const away = b.absent.length + b.dayOff.length;
 
   return (
-    <div className="max-w-3xl mx-auto briefing-sheet">
+    <div className="briefing-sheet">
       {/* print isolation + paper styles */}
       <style>{`
+        .briefing-sheet .print-only { display: none; }
+        @media (min-width: 1024px) { .briefing-cols { min-height: calc(100vh - 128px); } }
         @media print {
           body * { visibility: hidden !important; }
           .briefing-sheet, .briefing-sheet * { visibility: visible !important; }
@@ -48,200 +117,169 @@ export default function MorningBriefing({ data, huddleData, huddleMessages }) {
             background: #fff !important; color: #111 !important; padding: 10mm !important; }
           .briefing-sheet * { background: transparent !important; color: #111 !important;
             border-color: #bbb !important; box-shadow: none !important; }
-          .briefing-sheet .no-print { display: none !important; }
-          .briefing-sheet .print-rule { border-bottom: 1px solid #999 !important; }
+          .briefing-sheet .no-print, .briefing-sheet [role="tablist"] { display: none !important; }
+          .briefing-sheet .print-only { display: inline !important; }
+          .briefing-sheet .print-rule { border-color: #999 !important; }
+          .briefing-sheet .briefing-cols { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 4mm !important; min-height: 0 !important; }
+          .briefing-sheet .briefing-col { gap: 4mm !important; }
+          .briefing-sheet .briefing-col > * { flex: none !important; break-inside: avoid; }
+          .briefing-sheet .briefing-col:last-child { grid-column: 1 / -1; }
+          .briefing-sheet .sl-tile { border: 1px solid #777 !important; }
+          .briefing-sheet .sl-sq { border: 1px solid #999 !important; }
+          .briefing-sheet svg { fill: #111 !important; }
           @page { size: A4; margin: 8mm; }
         }
       `}</style>
 
-      {skippedFrom && (
-        <div className="no-print mb-3 rounded-lg px-3 py-2 text-sm flex items-center gap-2" style={{ border: '1px solid var(--g-border-2)', background: 'var(--g-tile-2)', color: 'var(--meta)' }}>
-          Today is closed{skippedFrom.closedReason ? ` (${skippedFrom.closedReason.toLowerCase()})` : ''} — briefing the next open day.
-        </div>
-      )}
-      <div className="flex items-baseline gap-3 mb-4 flex-wrap">
-        <h1 style={{ fontFamily: 'var(--font-heading)', fontSize: 24, fontWeight: 600, color: 'var(--g-text-hi)', margin: 0 }}>Morning briefing</h1>
-        <span className="text-sm" style={{ color: 'var(--meta)' }}>{b.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
-        <button onClick={() => window.print()} className="no-print ml-auto px-3 py-1.5 rounded-lg text-sm font-medium" style={{ background: 'var(--accent-soft)', border: '1px solid rgba(99,102,241,0.45)', color: 'var(--accent-text)' }}>
-          Print for the huddle
-        </button>
-      </div>
+      <PageTop
+        headline={headline}
+        sub={sub}
+        actions={<button type="button" onClick={() => window.print()} className="sl-btn sl-btn-primary no-print" title="Print for the huddle">Print</button>}
+      />
 
       {!b.hasCsv && (
-        <div className="mb-3 rounded-lg px-3 py-2 text-sm" style={{ border: '1px solid rgba(245,158,11,0.35)', background: 'rgba(245,158,11,0.07)', color: 'var(--c-amber)' }}>
+        <div className="sl-panel mb-3.5" style={{ padding: '12px 16px', borderColor: 'var(--sl-tight)', color: 'var(--sl-tight-fg)' }}>
           No appointment CSV loaded — duty, capacity and wait figures will fill in once today&rsquo;s report is uploaded.
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-        {/* Duty */}
-        <div style={S.card}>
-          <div style={S.h2} className="mb-2">Duty doctor</div>
-          {['am', 'pm'].map(s => (
-            <div key={s} className="flex items-baseline gap-2 py-0.5">
-              <span className="label-caps w-8" style={{ color: 'var(--meta)' }}>{s}</span>
-              <span className="text-sm font-semibold" style={{ color: 'var(--g-text-hi)' }}>{person(b.duty[s] ? { name: b.duty[s].name } : null)}</span>
-              {b.duty[s]?.location && <span className="text-xs" style={{ color: 'var(--meta)' }}>· {b.duty[s].location}</span>}
-            </div>
-          ))}
-        </div>
-        {/* Urgent capacity */}
-        <div style={S.card}>
-          <div style={S.h2} className="mb-2">Urgent capacity</div>
-          {['am', 'pm'].map(s => {
-            const u = b.urgent[s];
-            return (
-              <div key={s} className="flex items-baseline gap-2 py-0.5">
-                <span className="label-caps w-8" style={{ color: 'var(--meta)' }}>{s}</span>
-                <span className="text-sm font-bold font-mono-data" style={{ color: 'var(--g-text-hi)' }}>{u.slots}</span>
-                {u.target > 0 && <span className="text-xs" style={{ color: 'var(--meta)' }}>/ {u.target} target</span>}
-                {u.target > 0 && u.band.label && <span className="text-xs font-semibold" style={{ color: u.band.ink }}>{u.band.label}</span>}
-              </div>
-            );
-          })}
-          {b.predicted != null && <div className="text-xs mt-1.5" style={{ color: 'var(--meta)' }}>~{b.predicted} requests expected today</div>}
-        </div>
-      </div>
+      <div className="sl-grid sl-stack-lg briefing-cols" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', alignItems: 'stretch' }}>
+        {/* ── Column 1: duty, urgent, routine ── */}
+        <div className="briefing-col" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <Panel title="Duty doctor" style={{ display: 'flex', flexDirection: 'column' }}>
+            <Rows>
+              {[['am', 'Morning'], ['pm', 'Afternoon']].map(([s, label], i) => {
+                const d = b.duty[s];
+                return <Row key={s} first={i === 0} lead={label} sub={d ? [d.name, d.location].filter(Boolean).join(', ') : 'No duty doctor found'} right={d ? <Star /> : null} />;
+              })}
+            </Rows>
+          </Panel>
 
-      {/* Who's in, and where */}
-      <div style={S.card} className="mb-3">
-        <div style={S.h2} className="mb-2">Today&rsquo;s team <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, color: 'var(--meta)' }}>— {b.present.length} in · {b.absent.length} absent · {b.dayOff.length} day off</span></div>
-        {b.teamBySite.length === 0 && <div className="text-sm" style={{ color: 'var(--meta)' }}>—</div>}
-        {b.teamBySite.map((grp, gi) => (
-          <div key={gi} className="flex items-baseline gap-2.5 py-1" style={gi ? { borderTop: '1px solid var(--g-border)' } : undefined}>
-            <span className="flex items-center gap-1.5 shrink-0" style={{ minWidth: 108 }}>
-              <span style={{ width: 8, height: 8, borderRadius: 999, background: grp.colour, display: 'inline-block' }} />
-              <span className="text-xs font-semibold" style={{ color: 'var(--g-text-hi)' }}>{grp.site || 'Site not set'}</span>
-              <span className="text-[11px]" style={{ color: 'var(--meta)', fontFamily: 'var(--font-mono)' }}>{grp.members.length}</span>
-            </span>
-            <span className="text-sm leading-relaxed" style={{ color: 'var(--g-text-hi)' }}>
-              {grp.members.map((c, i) => (
-                <span key={c.id || i}>
-                  {i > 0 && <span style={{ color: 'var(--meta)' }}> · </span>}
-                  {c.name}
-                  {c.split && <span className="text-[11px]" style={{ color: 'var(--meta)' }}> (am {c.siteAm} / pm {c.sitePm})</span>}
-                </span>
-              ))}
-            </span>
-          </div>
-        ))}
-        {(b.absent.length > 0 || b.dayOff.length > 0) && (
-          <div className="mt-2 pt-2 print-rule" style={{ borderTop: '1px solid var(--g-border)' }}>
-            <div className="flex flex-wrap gap-x-4 gap-y-1">
-              {b.absent.map((c, i) => (
-                <span key={`a${i}`} className="text-xs" style={{ color: 'var(--g-text-hi)' }}>
-                  {c.name} <span style={{ color: 'var(--c-red)' }}>· {c.reason}</span>
-                </span>
-              ))}
-              {b.dayOff.map((c, i) => (
-                <span key={`d${i}`} className="text-xs" style={{ color: 'var(--g-text-hi)' }}>
-                  {c.name} <span style={{ color: 'var(--meta)' }}>· Day off</span>
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
+          <Panel
+            title="Urgent capacity"
+            right={dayTarget > 0 ? (dayGap > 0 ? <Chip tone={h.state === 'short' ? 'short' : 'tight'}>{dayGap} short</Chip> : <Chip tone={h.state === 'over' ? 'over' : 'ok'}>{h.state === 'over' ? 'Over target' : 'On target'}</Chip>) : null}
+            style={{ display: 'flex', flexDirection: 'column' }}
+          >
+            <Rows>
+              {[['am', 'Morning'], ['pm', 'Afternoon']].map(([s, label], i) => {
+                const u = b.urgent[s];
+                return <Row key={s} first={i === 0} lead={label} sub={u.target > 0 ? `${u.slots} slots against a target of ${u.target}` : `${u.slots} slots · no target set`} right={gapChip(u)} />;
+              })}
+              {b.predicted != null && <Row lead="Requests expected today" sub="Predicted demand for the whole day" right={<span className="sl-h" style={{ fontSize: 20, color: 'var(--g-text-max)' }}>~{b.predicted}</span>} />}
+            </Rows>
+          </Panel>
 
-      {/* Cover */}
-      {b.coverPairs.length > 0 && (
-        <div style={S.card} className="mb-3">
-          <div style={S.h2} className="mb-2">Buddy cover</div>
-          {/* Same row grammar as the buddy board: initials, the word covers,
-              then a chip per person. The board separates absent from day off
-              by fill against outline, which this sheet cannot borrow — print
-              strips every background and border colour — so a day-off chip
-              says so in words as well. */}
-          {b.coverPairs.map((p, i) => (
-            <div key={i} className="flex items-baseline py-0.5" style={{ gap: 7 }}>
-              <span className="font-bold text-right shrink-0" style={{ fontFamily: 'var(--font-heading)', fontSize: 13, color: 'var(--g-text-hi)', width: 30 }}>
-                {p.coverer.initials || p.coverer.name?.slice(0, 2)}
-              </span>
-              <span className="shrink-0" style={{ fontSize: 9, color: 'var(--meta)', fontFamily: 'var(--font-mono)', letterSpacing: '0.02em' }}>covers</span>
-              <span className="flex flex-wrap items-baseline" style={{ gap: 4 }}>
-                {p.absent.map((c, j) => (
-                  <span key={`a${j}`} className="rounded font-semibold" title={`${c.name} — absent`}
-                    style={{ background: '#b91c1c', border: '1px solid #ef4444', color: '#fff', fontSize: 12, padding: '1px 6px' }}>
-                    {c.name}
-                  </span>
-                ))}
-                {p.dayOff.map((c, j) => (
-                  <span key={`d${j}`} className="rounded font-semibold" title={`${c.name} — day off`}
-                    style={{ background: 'transparent', border: '1px solid #f59e0b', color: 'var(--c-amber)', fontSize: 12, padding: '1px 6px' }}>
-                    {c.name} <span style={{ fontWeight: 400, fontSize: 10 }}>day off</span>
-                  </span>
-                ))}
-              </span>
-            </div>
-          ))}
-          <div className="mt-2 pt-2 print-rule flex flex-wrap items-center" style={{ borderTop: '1px solid var(--g-border)', gap: 10 }}>
-            <span className="rounded" style={{ background: '#b91c1c', border: '1px solid #ef4444', color: '#fff', fontSize: 10, padding: '0 5px' }}>absent</span>
-            <span style={{ fontSize: 11, color: 'var(--meta)' }}>file their results</span>
-            <span className="rounded" style={{ border: '1px solid #f59e0b', color: 'var(--c-amber)', fontSize: 10, padding: '0 5px' }}>day off</span>
-            <span style={{ fontSize: 11, color: 'var(--meta)' }}>view only</span>
-          </div>
+          <Panel title="Routine wait" style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
+            <Rows>
+              {b.routineWait ? (
+                <Row
+                  first
+                  lead="Next routine GP appointment"
+                  sub={`${b.routineWait.available} available that day`}
+                  right={<span className="sl-h" style={{ fontSize: 20, color: 'var(--g-text-max)', whiteSpace: 'nowrap' }}>{b.routineWait.days === 0 ? 'today' : `${b.routineWait.days} day${b.routineWait.days === 1 ? '' : 's'}`}</span>}
+                />
+              ) : <Row first lead="No routine availability in the next 28 days." />}
+            </Rows>
+          </Panel>
         </div>
-      )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-        {/* Routine wait */}
-        <div style={S.card}>
-          <div style={S.h2} className="mb-2">Routine wait</div>
-          {b.routineWait ? (
-            <div className="text-sm" style={{ color: 'var(--g-text-hi)' }}>
-              Next routine GP appointment: <span className="font-bold font-mono-data">{b.routineWait.days === 0 ? 'today' : `${b.routineWait.days} day${b.routineWait.days === 1 ? '' : 's'}`}</span>
-              <span style={{ color: 'var(--meta)' }}> · {b.routineWait.available} available that day</span>
-            </div>
-          ) : <div className="text-sm" style={{ color: 'var(--meta)' }}>No routine availability in the next 28 days.</div>}
-        </div>
-        {/* Notices */}
-        <div style={S.card}>
-          <div style={S.h2} className="mb-2">Notices</div>
-          {b.notices.length === 0
-            ? <div className="text-sm" style={{ color: 'var(--meta)' }}>No notices today.</div>
-            : b.notices.slice(0, 4).map((n, i) => (
-                <div key={i} className="text-sm py-0.5" style={{ color: 'var(--g-text-hi)' }}>&bull; {n.text}{n.author && <span style={{ color: 'var(--meta)' }}> — {n.author}</span>}</div>
-              ))}
-        </div>
-      </div>
-
-      {/* Outlook */}
-      <div style={S.card}>
-        <div style={S.h2} className="mb-2">The week ahead</div>
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-          {b.outlook.map((o, i) => (
-            <div key={i} className="rounded-md" style={{ background: 'var(--g-tile)', padding: '8px 10px' }}>
-              {/* One mark, the same one Today and the week view draw: urgent
-                  slots offered against requests expected, as a bar, in the
-                  state colour. The gap is the empty part of the bar; nobody
-                  subtracts a chip from a tile. */}
-              <div className="flex items-baseline justify-between">
-                <span className="text-xs font-semibold" style={{ color: 'var(--g-text-hi)' }}>{o.dayName.slice(0, 3)} {o.date.getDate()}</span>
-                {!o.isBankHoliday && <span className="text-[11px] font-mono-data" style={{ color: 'var(--meta)' }} title="Requests expected">{o.predicted ?? '—'}</span>}
-              </div>
-              {o.isBankHoliday ? (
-                <div className="text-[11px] mt-1.5" style={{ color: 'var(--meta)' }}>closed</div>
-              ) : (
-                <>
-                  <div className="mt-1.5" style={{ height: 6, borderRadius: 999, background: 'var(--surface-3)', overflow: 'hidden' }} title={`${o.urgentSlots ?? '—'} urgent slots against ${o.predicted ?? '—'} expected`}>
-                    <div style={{ width: `${o.urgentSlots != null && o.predicted ? Math.max(4, Math.min(100, Math.round(o.urgentSlots / o.predicted * 100))) : 0}%`, height: '100%', background: o.band ? o.band.colour : 'var(--g-text-faint)' }} />
+        {/* ── Column 2: who is in, who is covered ── */}
+        <div className="briefing-col" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <Panel title="Today&rsquo;s team" right={<span>{b.present.length} in, {away} away</span>} style={{ display: 'flex', flexDirection: 'column' }}>
+            <Rows pad="12px 16px">
+              {b.teamBySite.length === 0 && <span className="sl-d">Nobody is recorded as in.</span>}
+              {b.teamBySite.map((grp, gi) => (
+                <div key={gi}>
+                  <span className="sl-k" style={{ color: grp.site ? `color-mix(in srgb, ${grp.colour} 75%, var(--g-text-max))` : undefined }}>{grp.site || 'Site not set'} <span style={{ opacity: 0.75 }}>{grp.members.length}</span></span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingTop: 6 }}>
+                    {grp.members.map((c, i) => (
+                      <span key={c.id || i} className="sl-in sl-r" style={{ gap: 8, padding: '4px 10px 4px 4px' }}>
+                        <Sq colour={grp.site ? grp.colour : null} size={28}>{initialsOf(c)}</Sq>
+                        <span style={{ minWidth: 0 }}>
+                          {c.name}
+                          {c.split && <span className="sl-d" style={{ fontSize: 12 }}> (am {c.siteAm} / pm {c.sitePm})</span>}
+                        </span>
+                      </span>
+                    ))}
                   </div>
-                  <div className="mt-1 flex justify-between text-[11px] font-mono-data" style={{ color: 'var(--meta)' }}>
-                    <span title="Urgent slots on EMIS" style={{ color: o.band ? o.band.ink : 'var(--g-text-hi)' }}>{o.urgentSlots != null ? o.urgentSlots : '—'}u</span>
-                    <span title="Routine slots on EMIS">{o.routineSlots != null ? o.routineSlots : '—'}r</span>
-                  </div>
-                </>
+                </div>
+              ))}
+            </Rows>
+          </Panel>
+
+          <Panel title="Buddy cover" right={away > 0 ? <span>{b.absent.length} absent, {b.dayOff.length} day off</span> : null} style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
+            <Rows>
+              {coverRows.length === 0 && uncoveredDayOff.length === 0 && <Row first lead="Nobody is away." sub="No cover is needed" />}
+              {coverRows.map((r, i) => (
+                <Row
+                  key={`${r.kind}${r.c.id || i}`}
+                  first={i === 0}
+                  lead={`${r.c.name}, ${String(r.why).toLowerCase()}`}
+                  sub={r.coverer
+                    ? `${r.coverer.name} ${r.kind === 'absent' ? 'files and actions their results' : 'has view only'}`
+                    : 'No cover allocated'}
+                  right={r.kind === 'absent' && !r.coverer ? <Chip tone="short">No cover</Chip> : null}
+                />
+              ))}
+              {uncoveredDayOff.length > 0 && (
+                <Row first={coverRows.length === 0} lead={`Day off: ${uncoveredDayOff.map((c) => c.name).join(', ')}`} sub="No cover allocated" />
               )}
-            </div>
-          ))}
+            </Rows>
+          </Panel>
         </div>
-        <div className="text-[11px] mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1" style={{ color: 'var(--meta)' }}>
-          <span>Expected requests · <strong style={{ color: 'var(--g-text-hi)' }}>u</strong> urgent and <strong style={{ color: 'var(--g-text-hi)' }}>r</strong> routine slots on EMIS</span>
-          <span className="flex items-center gap-2">
-            {[['Short', '#ef4444'], ['Tight', '#f59e0b'], ['Good', '#10b981'], ['Over', '#3b82f6']].map(([l, c]) => (
-              <span key={l} className="flex items-center gap-1"><span style={{ width: 12, height: 3, background: c, display: 'inline-block', borderRadius: 2 }} />{l}</span>
-            ))}
-          </span>
+
+        {/* ── Column 3: notices, the week ahead ── */}
+        <div className="briefing-col" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <Panel title="Notices" style={{ display: 'flex', flexDirection: 'column' }}>
+            <Rows>
+              {b.notices.length === 0
+                ? <Row first lead="No notices today." />
+                : b.notices.slice(0, 4).map((n, i) => <Row key={i} first={i === 0} lead={n.text} sub={n.author || null} />)}
+              {b.notices.length > 4 && <span className="sl-d" style={{ fontSize: 12, paddingBottom: 6 }}>and {b.notices.length - 4} more on Today</span>}
+            </Rows>
+          </Panel>
+
+          <Panel title="The week ahead" right={<span>Urgent slots</span>} style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
+            <Rows pad="12px 16px">
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {b.outlook.map((o, i) => (
+                  <div key={i} className="sl-in" style={{ flex: '1 1 104px', padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+                    <b style={{ color: 'var(--g-text-max)', fontWeight: 600 }}>{o.dayName.slice(0, 3)} {o.date.getDate()}</b>
+                    {o.isBankHoliday ? (
+                      <span className="sl-d" style={{ fontSize: 12, minHeight: 34, display: 'flex', alignItems: 'center' }}>Closed</span>
+                    ) : (
+                      <>
+                        <span className="sl-r" style={{ gap: 4 }}>
+                          {[['am', 'AM'], ['pm', 'PM']].map(([s, label]) => {
+                            const x = o[s];
+                            const state = x && x.target > 0 ? (STATE[x.band.label] || 'none') : 'none';
+                            return <Tile key={s} n={x ? x.slots : '—'} label={label} state={state} w={40} h={34} size={16}
+                              title={x ? (x.target > 0 ? `${label}: ${x.slots} urgent slots against a target of ${x.target}` : `${label}: ${x.slots} urgent slots, no target set`) : 'No appointment report covers this day'} />;
+                          })}
+                        </span>
+                        <span className="sl-d" style={{ fontSize: 12, lineHeight: 1.35 }}>
+                          <span title="Requests expected">{o.predicted ?? '—'} expected</span>
+                          <br />
+                          <span title="Routine slots on EMIS">{o.routineSlots != null ? o.routineSlots : '—'} routine</span>
+                          {o.band?.label && <span className="print-only"> · {WORD[o.band.label]}</span>}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <span className="sl-d" style={{ fontSize: 13, lineHeight: 1.45 }}>
+                {nextBad
+                  ? `${nextBad.dayName} ${nextBad.date.getDate()} is the next ${nextBad.band.label.toLowerCase()} day: ${nextBad.urgentSlots} urgent slots against a target of ${nextBad.target}${nextBad.predicted != null ? `, ${nextBad.predicted} requests predicted` : ''}.`
+                  : judged ? 'No short or tight days in the next five working days.' : 'No urgent target or appointment report covers the days ahead yet.'}
+              </span>
+              <span className="sl-d no-print" style={{ fontSize: 12, display: 'flex', flexWrap: 'wrap', gap: '4px 12px', marginTop: 'auto', paddingTop: 6 }}>
+                {[['sl-short', 'Short'], ['sl-tight', 'Tight'], ['sl-ok', 'Good'], ['sl-over', 'Over']].map(([cls, l]) => (
+                  <span key={cls} className="sl-r" style={{ gap: 5 }}><span aria-hidden="true" className={cls} style={{ width: 10, height: 10, borderRadius: 3, display: 'inline-block' }} />{l}</span>
+                ))}
+              </span>
+            </Rows>
+          </Panel>
         </div>
       </div>
     </div>

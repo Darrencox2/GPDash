@@ -22,9 +22,11 @@ export default function BuddyOverrideModal({
   onClose,
   dateKey,
   allocationEntry,            // { allocations, dayOffAllocations, presentIds, manualOverrides? }
-  absentClinicianId,          // who's currently being covered
-  coverType,                  // 'absent' or 'dayOff'
-  currentCovererId,           // who's currently covering them
+  absentClinicianId: presetAbsentId,   // who's currently being covered
+  coverType: presetCoverType,          // 'absent' or 'dayOff'
+  currentCovererId: presetCovererId,   // who's currently covering them
+  targets,                    // optional [{ absentId, coverType, currentCovererId }]: opened from the
+                              // panel's Reassign button, so the person is picked here
   cliniciansList,             // full list for name lookup
   onSave,                     // (newEntry, override) => Promise
 }) {
@@ -32,6 +34,11 @@ export default function BuddyOverrideModal({
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [pick, setPick] = useState(0);
+  const picked = targets?.length ? (targets[pick] || targets[0]) : null;
+  const absentClinicianId = picked ? picked.absentId : presetAbsentId;
+  const coverType = picked ? picked.coverType : presetCoverType;
+  const currentCovererId = picked ? picked.currentCovererId : presetCovererId;
 
   const getById = (id) => (cliniciansList || []).find(c => c.id === id);
   const absent = getById(absentClinicianId);
@@ -128,13 +135,35 @@ export default function BuddyOverrideModal({
           {' '}({coverType === 'dayOff' ? 'view-only — day off' : 'absent — file & action'}).
         </div>
 
-        <label style={{ display: 'block', fontSize: 11, color: 'var(--text-3)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Reassign to</label>
+        {targets?.length > 0 && (
+          <>
+            <label htmlFor="buddy-reassign-whose" style={{ display: 'block', fontSize: 12, color: 'var(--text-3)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Whose results</label>
+            <select
+              id="buddy-reassign-whose"
+              value={pick}
+              onChange={(e) => { setPick(Number(e.target.value)); setNewCovererId(''); setErr(''); }}
+              disabled={busy}
+              style={{
+                width: '100%', minHeight: 44, padding: '8px 10px', marginBottom: 14,
+                background: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--r-sm)', color: 'var(--text-1)', fontSize: 14,
+              }}
+            >
+              {targets.map((t, i) => (
+                <option key={t.absentId} value={i}>{getById(t.absentId)?.name || 'Unknown'} ({t.coverType === 'dayOff' ? 'view only' : 'file and action'})</option>
+              ))}
+            </select>
+          </>
+        )}
+
+        <label style={{ display: 'block', fontSize: 12, color: 'var(--text-3)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Reassign to</label>
         <select
           value={newCovererId}
           onChange={(e) => setNewCovererId(e.target.value)}
           disabled={busy}
           style={{
-            width: '100%', padding: '8px 10px', marginBottom: 14,
+            width: '100%', minHeight: 44, padding: '8px 10px', marginBottom: 14,
             background: 'var(--surface-2)',
             border: '1px solid var(--border)',
             borderRadius: 'var(--r-sm)', color: 'var(--text-1)', fontSize: 14,
@@ -146,12 +175,12 @@ export default function BuddyOverrideModal({
           ))}
         </select>
         {eligibleCoverers.length === 0 && (
-          <div style={{ fontSize: 11, color: 'var(--c-amber-2)', marginBottom: 14, marginTop: -8 }}>
+          <div style={{ fontSize: 12, color: 'var(--c-amber-2)', marginBottom: 14, marginTop: -8 }}>
             No other eligible coverers available today.
           </div>
         )}
 
-        <label style={{ display: 'block', fontSize: 11, color: 'var(--text-3)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Reason</label>
+        <label style={{ display: 'block', fontSize: 12, color: 'var(--text-3)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Reason</label>
         <textarea
           value={reason}
           onChange={(e) => setReason(e.target.value)}
@@ -177,7 +206,7 @@ export default function BuddyOverrideModal({
             onClick={onClose}
             disabled={busy}
             style={{
-              padding: '8px 14px',
+              minHeight: 44, padding: '8px 14px',
               background: 'transparent',
               border: '1px solid var(--border)',
               borderRadius: 'var(--r-sm)', color: 'var(--text-3)', fontSize: 13,
@@ -191,12 +220,12 @@ export default function BuddyOverrideModal({
             onClick={handleSave}
             disabled={busy || eligibleCoverers.length === 0}
             style={{
-              padding: '8px 14px',
-              background: busy ? 'rgba(167, 139, 250, 0.3)' : '#a78bfa',
-              border: 'none', borderRadius: 'var(--r-sm)', color: 'var(--g-text-max)',
+              minHeight: 44, padding: '8px 14px',
+              background: '#6366f1',
+              border: 'none', borderRadius: 'var(--r-sm)', color: '#ffffff',
               fontSize: 13, fontWeight: 500,
               cursor: busy ? 'wait' : (eligibleCoverers.length === 0 ? 'not-allowed' : 'pointer'),
-              opacity: eligibleCoverers.length === 0 ? 0.5 : 1,
+              opacity: busy || eligibleCoverers.length === 0 ? 0.5 : 1,
             }}
           >
             {busy ? 'Saving…' : 'Reassign'}

@@ -29,6 +29,12 @@ import { APP_VERSION } from '@/lib/version';
 import { CHANGELOG } from '@/lib/changelog';
 import TeamPeople from '@/components/team/TeamPeople';
 import SectionTabs from '@/components/SectionTabs';
+import BottomNav from '@/components/BottomNav';
+import { ShellContext } from '@/components/ui/slate';
+
+// Places whose own top row draws the tabs (PageTop). Anything else still
+// gets the plain tab strip above it.
+const OWN_TOP = new Set(['huddle-today', 'briefing', 'buddy-cover', 'huddle-forward', 'huddle-forward-week', 'week-review', 'room-dashboard', 'team-people', 'staff-changes', 'workforce-planner', 'reporting', 'spend', 'meetings', 'huddle-rota']);
 import Sidebar from '@/components/Sidebar';
 import LinkClinicianSuggest from '@/components/LinkClinicianSuggest';
 import { canEditPracticeData, isPlatformAdmin } from '@/lib/permissions';
@@ -294,6 +300,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
     if (id === 'team-people' && !canEditPracticeData(data)) { setActiveSection('staff-changes'); return; }
     setActiveSection(id);
   };
+  const shell = useMemo(() => ({ activeSection, navigate, data }), [activeSection, data]); // eslint-disable-line react-hooks/exhaustive-deps
   const paletteDate = (isoDate) => { setActiveSection('huddle-today'); setReqDate({ iso: isoDate, n: Date.now() }); };
   const paletteWeek = (n) => { setActiveSection('huddle-forward-week'); setReqWeek({ n, nonce: Date.now() }); };
   const paletteClinician = (c) => { setActiveSection('huddle-rota'); setReqRota({ initials: c.initials, n: Date.now() }); };
@@ -1167,7 +1174,8 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
             share a boundary key so switching between them does not remount
             the page and lose which week you were looking at. */}
         <SectionErrorBoundary key={isCapacity ? 'huddle-forward' : activeSection} section={activeSection} practice={data?._v4?.practiceName}>
-        <div className={`${(isCapacity || activeSection === 'workforce-planner') ? '' : 'max-w-6xl mx-auto '}px-4 pb-4 pt-14 lg:p-6 animate-in`}>
+        <ShellContext.Provider value={shell}>
+        <div className="sl-page mx-auto px-3 pb-24 pt-4 sm:px-4 lg:px-6 lg:pt-5 lg:pb-6 animate-in" style={{ maxWidth: 1640 }}>
           {/* "Is this you?" — auto-suggest matching clinician records when
               the signed-in user has a surname but isn't yet linked. */}
           <LinkClinicianSuggest data={data} />
@@ -1230,7 +1238,7 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
               </div>
             );
           })()}
-          <SectionTabs activeSection={activeSection} onSelect={navigate} data={data} />
+          {!OWN_TOP.has(activeSection) && <SectionTabs activeSection={activeSection} onSelect={navigate} data={data} />}
           <Suspense fallback={<div className="text-sm text-slate-400 py-12 text-center">Loading…</div>}>
           {activeSection === 'buddy-cover' && <BuddyDaily data={data} saveData={saveData} password={password} toast={toast} selectedWeek={selectedWeek} setSelectedWeek={setSelectedWeek} selectedDay={selectedDay} setSelectedDay={setSelectedDay} syncStatus={syncStatus} setSyncStatus={setSyncStatus} isGenerating={isGenerating} setIsGenerating={setIsGenerating} helpers={helpers} huddleData={huddleData} setActiveSection={setActiveSection} onRevertChange={revertChange} />}
           {huddleLoading && ['huddle-today','huddle-rota','huddle-forward','huddle-forward-week','week-review','reporting'].includes(activeSection) && <PageSkeleton />}
@@ -1305,8 +1313,10 @@ function DashboardContent({ initialData, initialPracticeId, serverTimings, secti
             >Sign out</button>
           </div>
         </footer>
+        </ShellContext.Provider>
       </SectionErrorBoundary>
       </main>
+      <BottomNav activeSection={activeSection} onNavigate={navigate} onMore={() => setSidebarOpen(true)} />
       {searchParams.get('debug') === 'perf' && (
         <Suspense fallback={null}>
           <PerfOverlay serverTimings={serverTimings} />

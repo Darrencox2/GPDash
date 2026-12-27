@@ -14,6 +14,10 @@
 //     overlay that never touches the live records, with a divergence note).
 //   • Editable ratio thresholds + role filter in Settings.
 //   • Totals strip under the grid. Everything auto-saves.
+//
+// Page layout (Slate): the top row with Scenarios and Planner settings; four
+// figures; "Normal week" (a tile per session, coloured against demand) beside
+// the design check; then the board itself, "Who works when".
 
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { SaveStatus } from '@/components/ui';
@@ -26,19 +30,22 @@ import {
 } from '@/lib/workforce';
 import { onKeyActivate } from '@/lib/a11y';
 import RotaDesignPanel from '@/components/workforce/RotaDesignPanel';
-import { ACTIVITY_KINDS } from '@/lib/rota-design';
+import NormalWeek from '@/components/workforce/planner/NormalWeek';
+import { PageTop, Panel, Stat, StatRow, Chip as SlChip } from '@/components/ui/slate';
+import { ACTIVITY_KINDS, designFindings, DEFAULT_APPTS_PER_SESSION } from '@/lib/rota-design';
 
 const SESSION_LABEL = { am: 'AM', pm: 'PM' };
 const DEFAULT_THRESHOLDS = { over: 12, tight: 20, short: 28, apptsPerSession: 14 };
 const ANOM_LABEL = { off_contract: 'Off contract', missing: 'Contracted but not allocated', unassigned_activity: 'Activity unassigned', total: 'Sessions ≠ contract' };
 
-// `text` is drawn as type on the tint, so it takes the theme token; `solid`
-// and `tint` are fills and stay concrete.
+// One entry per band. `state` names the Slate tile; the fill, tint and ink
+// are that state's tokens, so both themes follow.
+const band = (state, label) => ({ state, label, solid: `var(--sl-${state})`, tint: `var(--sl-${state}-soft)`, text: `var(--sl-${state}-fg)` });
 const RC = {
-  blue:  { solid: '#0ea5e9', tint: 'rgba(14,165,233,0.16)', text: 'var(--c-sky)', label: 'Overstaffed' },
-  green: { solid: '#10b981', tint: 'rgba(16,185,129,0.16)', text: 'var(--c-mint)', label: 'Good' },
-  amber: { solid: '#f59e0b', tint: 'rgba(245,158,11,0.16)', text: 'var(--c-amber)', label: 'Tight' },
-  red:   { solid: '#ef4444', tint: 'rgba(239,68,68,0.18)', text: 'var(--c-red)', label: 'Short' },
+  blue:  band('over', 'Overstaffed'),
+  green: band('ok', 'Good'),
+  amber: band('tight', 'Tight'),
+  red:   band('short', 'Short'),
 };
 function ratioColour(general, demandHalf, th) {
   if (general <= 0) return RC.red;
@@ -50,7 +57,7 @@ function ratioColour(general, demandHalf, th) {
 }
 // Relative shade across the week: t=0 → red, 0.5 → amber, 1 → green.
 function scaleTint(t) {
-  if (t == null || Number.isNaN(t)) return 'var(--surface)';
+  if (t == null || Number.isNaN(t)) return 'var(--sl-mute-soft)';
   const stops = [[239, 68, 68], [245, 158, 11], [16, 185, 129]];
   const seg = t <= 0.5 ? 0 : 1; const lt = t <= 0.5 ? t / 0.5 : (t - 0.5) / 0.5;
   const a = stops[seg], b = stops[seg + 1];
@@ -474,8 +481,26 @@ export default function WorkforcePlanner({ data, toast }) {
     return detectAnomalies({ allocation, patternById: effPattern, activities, clinicians: effClinicians, includedRoles, additiveIds });
   }, [allocation, patternById, effPattern, activities, effClinicians, includedRoles, additiveIds]);
 
+  // The design check, computed here because the page's own figures read it too.
+  const design = useMemo(() => designFindings({
+    allocation, activities, week: viewWeek, includedIds: includedEffIds, clinicians: effClinicians,
+    demandSettings, listSize, apptsPerSession: thresholds.apptsPerSession || DEFAULT_APPTS_PER_SESSION, dutyCapableIds: dutySet,
+  }), [allocation, activities, viewWeek, includedEffIds, effClinicians, demandSettings, listSize, thresholds.apptsPerSession, dutySet]);
+
   // ─── Render ────────────────────────────────────────────────────────
-  if (loading || !allocation) return <div style={S.card}><p style={S.muted}>{error || 'Loading roster…'}</p></div>;
+  if (loading || !allocation) {
+    const noTeam = !loading && !error && patternById && realClinicians.length === 0;
+    return (
+      <div>
+        <PageTop headline={error ? 'Team. The planner could not load.' : 'Team. Loading the planner.'} sub="How the normal week is built, before anyone is away" />
+        <Panel pad>
+          <p role={error ? 'alert' : 'status'} style={{ ...S.muted, color: error ? 'var(--sl-short-fg)' : undefined }}>
+            {error ? `Could not load working patterns: ${error}` : noTeam ? 'No clinicians to plan yet. Add people under Team, People and they will appear here.' : 'Loading roster…'}
+          </p>
+        </Panel>
+      </div>
+    );
+  }
 
   const included = effClinicians.filter(c => isIncluded(c, includedRoles));
   const tracker = included.map(c => ({ c, allocated: allocatedCount(allocation, c.id), contracted: contractedCount(effPattern, c.id) }))
@@ -489,9 +514,36 @@ export default function WorkforcePlanner({ data, toast }) {
   const onCurrent = pinnedScenario ? activeScenarioId === pinnedScenario.id : true;
   const currentTotal = onCurrent ? totalCount : (pinnedScenario ? totalSessions(pinnedScenario.data, realClinicians) : totalCount);
   const totalDelta = totalCount - currentTotal;
-  const tabBtn = (on) => ({ ...S.btnGhost, background: on ? 'rgba(99,102,241,0.2)' : 'var(--surface-2)', border: `1px solid ${on ? 'var(--accent-2)' : 'var(--border-2)'}`, color: on ? 'var(--accent-text)' : 'var(--text-1)' });
+  const tabBtn = (on) => (on ? { borderColor: 'var(--accent-2)', background: 'var(--accent-soft)', color: 'var(--accent-text)' } : undefined);
 
-  const Chip = ({ clinId, day, session, activityId }) => {
+  // The page's own figures, all read off the grid and the design check above.
+  const cellRc = (d, s) => ratioColour(grid[d][s].general, grid[d][s].demandHalf, thresholds);
+  let shortN = 0, tightN = 0;
+  for (const d of WF_DAYS) for (const s of WF_SESSIONS) { const rc = cellRc(d, s); if (rc === RC.red) shortN++; else if (rc === RC.amber) tightN++; }
+  const thin = shortN + tightN;
+  const weeksDiffer = activities.some(a => (a.week || 'all') !== 'all');
+  const cap = design.capacity;
+  const coverPct = cap.weekDemand > 0 ? Math.round((cap.weekCapacity / cap.weekDemand) * 100) : null;
+  const savedCount = scenarios.filter(s => !s.pinned).length;
+  const deltaText = `${totalDelta > 0 ? '+' : ''}${totalDelta} session${Math.abs(totalDelta) === 1 ? '' : 's'} against Current (${currentTotal})`;
+
+  const rolesShown = rolesInTeam(included);
+  const summaryRows = [{
+    key: '__all', lead: true, label: 'Whole practice', note: 'free for general surgery',
+    cells: Object.fromEntries(WF_DAYS.map(d => [d, Object.fromEntries(WF_SESSIONS.map(s => {
+      const c = grid[d][s]; const rc = cellRc(d, s);
+      return [s, { n: fmt(c.general), state: rc.state, title: `${WF_DAY_NAMES[d]} ${SESSION_LABEL[s]}: ${rc.label}. ${c.working} working, ${fmt(c.general)} free for general surgery, about ${c.demandHalf} requests${c.ratio != null ? ` (${c.ratio.toFixed(1)} per clinician)` : ''}. Select to see who.` }];
+    }))])),
+  }, ...(rolesShown.length > 1 ? rolesShown.map(role => ({
+    key: role, label: role,
+    cells: Object.fromEntries(WF_DAYS.map(d => [d, Object.fromEntries(WF_SESSIONS.map(s => {
+      const n = grid[d][s].allIds.filter(id => (byId[id]?.role || 'No role') === role).length;
+      return [s, { n, state: 'none', dim: n === 0, title: `${WF_DAY_NAMES[d]} ${SESSION_LABEL[s]}: ${n} ${role} working. Select to see who.` }];
+    }))])),
+  })) : [])];
+  const goToCell = (d, s) => { const el = typeof document !== 'undefined' && document.getElementById(`wf-cell-${d}-${s}`); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus({ preventScroll: true }); } };
+
+  const PersonChip = ({ clinId, day, session, activityId }) => {
     const c = byId[clinId]; if (!c) return null;
     const off = !additiveIds.has(clinId) && effPattern[clinId]?.[day]?.[session] !== 'in';
     const lit = expandedClin === clinId;
@@ -501,177 +553,159 @@ export default function WorkforcePlanner({ data, toast }) {
         title={`${c.name}${c.role ? ' · ' + c.role : ''}${c._added ? ' · added' : ''}${off ? ' · off contract' : ''}`}
         style={{ touchAction: 'none', display: 'flex', alignItems: 'center', gap: 7, padding: '4px 11px 4px 4px', borderRadius: 'var(--r-pill)', cursor: 'grab', width: '100%', boxSizing: 'border-box',
           opacity: dimmed ? 0.3 : 1, boxShadow: lit ? '0 0 0 2px var(--accent-2)' : 'none', transition: 'opacity 0.12s',
-          background: off ? 'rgba(239,68,68,0.18)' : 'var(--accent-soft)', border: `1px ${c._added ? 'dashed' : 'solid'} ${off ? '#ef4444' : 'rgba(129,140,248,0.5)'}` }}>
-        <span style={{ width: 26, height: 26, borderRadius: 'var(--r-pill)', background: off ? '#ef4444' : 'var(--accent)', color: '#fff', fontSize: 11, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, boxShadow: dutySet.has(clinId) ? '0 0 0 2px rgba(248,113,113,0.6)' : 'none' }}>{initials(c.name)}</span>
-        <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: off ? '#fecaca' : 'var(--accent-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+          background: off ? 'var(--sl-short-soft)' : 'var(--accent-soft)', border: `1px ${c._added ? 'dashed' : 'solid'} ${off ? 'var(--sl-short)' : 'rgba(129,140,248,0.5)'}` }}>
+        <span style={{ width: 26, height: 26, borderRadius: 'var(--r-pill)', background: off ? 'var(--sl-short)' : 'var(--accent)', color: off ? 'var(--sl-tile-ink)' : '#fff', fontSize: 11, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, boxShadow: dutySet.has(clinId) ? '0 0 0 2px rgba(248,113,113,0.6)' : 'none' }}>{initials(c.name)}</span>
+        <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: off ? 'var(--sl-short-fg)' : 'var(--accent-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
       </div>
     );
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, position: 'relative', maxWidth: 1360, margin: '0 auto' }}>
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div>
-          <h2 style={{ margin: 0, fontSize: 23, fontWeight: 600, color: 'var(--g-text-hi)', fontFamily: "var(--font-heading)", lineHeight: 1.2 }}>Workforce planner</h2>
-          <p style={{ margin: '5px 0 0', fontSize: 14, color: 'var(--g-text-mid)', maxWidth: 720, lineHeight: 1.5 }}>
-            Drag clinicians across the week, allocate activities, and see where each session sits against demand. Use it to plan recruitment: spot the gaps against demand and work out how many sessions, and which role, to hire.
-          </p>
-          <p style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--meta)', maxWidth: 680, lineHeight: 1.5 }}>
-            The base contract comes from your live working patterns (set in Buddy Cover / staff settings). Changes here are a planning overlay and never affect them — to change the underlying contract, edit it under{' '}
-            <a href={`/p/${data?._v4?.practiceSlug || practiceId}?section=team-people`} style={{ color: 'var(--accent-2)', textDecoration: 'underline' }}>Team → People</a>.
-          </p>
-        </div>
-        <div className="flex gap-2 flex-wrap items-center">
+    <div style={{ position: 'relative' }}>
+      <PageTop
+        headline={`Team. ${totalCount} session${totalCount === 1 ? '' : 's'} planned, ${thin === 0 ? 'no thin spots' : `${thin} thin spot${thin === 1 ? '' : 's'}`}.`}
+        sub="How the normal week is built, before anyone is away"
+        actions={<>
           <SaveStatus state={saveState} />
-          <button onClick={() => togglePanel('clinicians')} style={tabBtn(panel.clinicians)}>Clinicians</button>
-          <button onClick={() => togglePanel('anomalies')} style={tabBtn(panel.anomalies)}>Anomalies{anomCount ? ` (${anomCount})` : ''}</button>
-          <button onClick={() => togglePanel('audit')} style={tabBtn(panel.audit)}>Audit</button>
-          <button onClick={() => togglePanel('settings')} style={tabBtn(panel.settings)}>Settings</button>
-          <button onClick={() => togglePanel('scenarios')} style={tabBtn(panel.scenarios)}>Scenarios · {activeName}</button>
-          <button onClick={resetToContract} style={S.btnGhost}>Reset to working patterns</button>
-        </div>
-      </div>
+          <button type="button" className="sl-btn" aria-pressed={panel.scenarios} onClick={() => togglePanel('scenarios')} style={tabBtn(panel.scenarios)}>Scenarios</button>
+          <button type="button" className="sl-btn" aria-pressed={panel.settings} onClick={() => togglePanel('settings')} style={tabBtn(panel.settings)}>Planner settings</button>
+        </>}
+      />
 
-      {/* Headline: total sessions + comparison to Current */}
-      <div style={{ ...S.card, padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 24, flexWrap: 'wrap' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-            <span style={{ fontSize: 34, fontWeight: 700, color: 'var(--text-1)', fontFamily: "var(--font-mono)", lineHeight: 1 }}>{totalCount}</span>
-            <span style={{ fontSize: 14, color: 'var(--text-3)' }}>total sessions / week</span>
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--meta)', marginTop: 4 }}>Every clinician-session on the grid, including those on activities · editing {activeName}</div>
-        </div>
-        {!onCurrent && (
-          <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
-            <div style={{ fontSize: 20, fontWeight: 700, fontFamily: "var(--font-mono)", color: totalDelta < 0 ? 'var(--c-red-2)' : totalDelta > 0 ? 'var(--c-sky-2)' : 'var(--text-3)' }}>
-              {totalDelta > 0 ? '+' : ''}{totalDelta} vs Current
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {/* The four figures */}
+        <StatRow min={170}>
+          <Stat label="Sessions" value={`${totalCount} a week`} sub={weeksDiffer ? 'Week A and Week B differ' : 'Week A and Week B match'}
+            title="Every clinician-session on the grid, including those on activities" />
+          <Stat label="Against demand" value={coverPct != null ? `${coverPct}%` : '–'} tone={coverPct == null ? null : coverPct >= 100 ? 'ok' : coverPct >= 85 ? 'tight' : 'short'}
+            sub={`of a typical week, week ${viewWeek.toUpperCase()}`} title={`About ${cap.weekCapacity} appointments planned against about ${cap.weekDemand} expected`} />
+          <Stat label="Thin spots" value={`${thin} session${thin === 1 ? '' : 's'}`} tone={shortN ? 'short' : tightN ? 'tight' : 'ok'}
+            sub={thin ? `${shortN} short, ${tightN} tight${holidayOn ? ', with holiday cover on' : ''}` : (holidayOn ? 'None, even with holiday cover on' : 'Every session is covered')} />
+          <Stat label="Scenario" value={onCurrent ? 'None applied' : activeName} onClick={() => togglePanel('scenarios')} title="Open scenarios"
+            sub={onCurrent ? (savedCount ? `${savedCount} saved to try` : 'Save a copy to try a what-if') : deltaText} />
+        </StatRow>
+
+        {/* Normal week and its verdict */}
+        <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)', alignItems: 'start' }}>
+          <NormalWeek rows={summaryRows} demand={demand} viewWeek={viewWeek} onWeek={setViewWeek} onCell={goToCell}
+            caption={`Clinicians free for general surgery in a normal week, coloured against typical demand for that session.${rolesShown.length > 1 ? ' The rows under it count everyone working, by role.' : ''}`}>
+            <div className="flex items-center gap-2 flex-wrap" style={{ marginTop: 12 }}>
+              <SlChip tone={anomCount ? 'tight' : 'ok'}>{anomCount ? `${anomCount} anomal${anomCount === 1 ? 'y' : 'ies'} vs contracted pattern` : 'Allocation matches the contracted pattern'}</SlChip>
+              {diverged > 0 && (
+                <SlChip tone="mute" style={{ whiteSpace: 'normal' }}>Planner differs from live records: {[addedStaff.length > 0 ? `+${addedStaff.length} added` : '', removedIds.length > 0 ? `−${removedIds.length} removed` : '', editedCount > 0 ? `${editedCount} contract${editedCount === 1 ? '' : 's'} edited` : ''].filter(Boolean).join(' · ')}</SlChip>
+              )}
+              <span className="sl-d" style={{ fontSize: 12 }}>Only activities alternate between weeks. Staff work the same each week.</span>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--meta)', marginTop: 2 }}>Current has {currentTotal} · this scenario has {totalCount}</div>
-          </div>
-        )}
-      </div>
+          </NormalWeek>
 
-      {/* Banners */}
-      <div className="flex gap-2.5 flex-wrap">
-        <div style={{ ...S.card, padding: '10px 14px', flex: '1 1 320px', borderColor: anomCount ? 'rgba(245,158,11,0.5)' : 'rgba(16,185,129,0.5)', background: anomCount ? 'rgba(245,158,11,0.08)' : 'rgba(16,185,129,0.08)' }}>
-          <span style={{ fontSize: 15, color: anomCount ? 'var(--c-amber-2)' : 'var(--c-green-2)', fontWeight: 500 }}>{anomCount ? `⚠ ${anomCount} anomal${anomCount === 1 ? 'y' : 'ies'} vs contracted pattern` : '✓ Allocation matches the contracted pattern'}</span>
+          {/* ═══ DESIGN CHECK — the template judged as a GP rota ═══ */}
+          <RotaDesignPanel
+            result={design}
+            viewWeek={viewWeek}
+            apptsPerSession={thresholds.apptsPerSession}
+            onApptsChange={(v) => { setThresholds(t => ({ ...t, apptsPerSession: v })); markDirty(); }}
+          />
         </div>
-        {diverged > 0 && (
-          <div style={{ ...S.card, padding: '10px 14px', flex: '1 1 240px', borderColor: 'rgba(129,140,248,0.5)', background: 'rgba(99,102,241,0.08)' }}>
-            <span style={{ fontSize: 14, color: 'var(--accent-text)' }}>Planner differs from live records: {[addedStaff.length > 0 ? `+${addedStaff.length} added` : '', removedIds.length > 0 ? `−${removedIds.length} removed` : '', editedCount > 0 ? `${editedCount} contract${editedCount === 1 ? '' : 's'} edited` : ''].filter(Boolean).join(' · ')}</span>
-          </div>
-        )}
-      </div>
 
-      {/* Week toggle */}
-      <div className="flex items-center gap-2.5">
-        <span style={{ fontSize: 13, color: 'var(--text-3)' }}>Showing</span>
-        <div style={{ display: 'flex', gap: 4, padding: 4, background: 'var(--g-field)', borderRadius: 'var(--r-md)' }}>
-          {['a', 'b'].map(w => <button key={w} onClick={() => setViewWeek(w)} style={{ ...S.toggle, background: viewWeek === w ? 'var(--accent)' : 'transparent', color: viewWeek === w ? '#fff' : 'var(--text-3)' }}>Week {w.toUpperCase()}</button>)}
-        </div>
-        <span style={{ fontSize: 12, color: 'var(--meta)' }}>only activities alternate — staff work the same each week</span>
-        <button onClick={() => setHolidayOn(v => !v)} title={`Reduce each session by ${holidayAllowance} to model maximum staff on holiday`}
-          style={{ ...S.btnGhost, marginLeft: 'auto', background: holidayOn ? 'rgba(245,158,11,0.2)' : 'var(--surface-2)', border: `1px solid ${holidayOn ? '#f59e0b' : 'var(--border-2)'}`, color: holidayOn ? 'var(--c-amber)' : 'var(--text-1)' }}>
-          {holidayOn ? `✓ Holiday cover (−${holidayAllowance}/session)` : 'Holiday cover'}
-        </button>
-        {expandedClin && byId[expandedClin] && (
-          <span style={{ fontSize: 13, color: 'var(--accent-text)', background: 'rgba(99,102,241,0.15)', border: '1px solid rgba(129,140,248,0.4)', borderRadius: 'var(--r-pill)', padding: '4px 10px', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
-            Highlighting {byId[expandedClin].name}
-            <button onClick={() => setExpandedClin(null)} style={{ ...S.linkBtn, color: 'var(--accent-text)' }}>clear</button>
-          </span>
-        )}
-      </div>
+        {/* The board: who works which session, and what they are doing */}
+        <Panel title="Who works when" sub={`Week ${viewWeek.toUpperCase()} · editing ${activeName}`}
+          right={<>
+            <button type="button" className="sl-btn sl-btn-sm" aria-pressed={panel.clinicians} onClick={() => togglePanel('clinicians')} style={tabBtn(panel.clinicians)}>Clinicians</button>
+            <button type="button" className="sl-btn sl-btn-sm" aria-pressed={panel.anomalies} onClick={() => togglePanel('anomalies')} style={tabBtn(panel.anomalies)}>Anomalies{anomCount ? ` (${anomCount})` : ''}</button>
+            <button type="button" className="sl-btn sl-btn-sm" aria-pressed={panel.audit} onClick={() => togglePanel('audit')} style={tabBtn(panel.audit)}>Audit</button>
+            <button type="button" className="sl-btn sl-btn-sm" aria-pressed={holidayOn} onClick={() => setHolidayOn(v => !v)} title={`Reduce each session by ${holidayAllowance} to model maximum staff on holiday`}
+              style={holidayOn ? { borderColor: 'var(--sl-tight)', background: 'var(--sl-tight-soft)', color: 'var(--sl-tight-fg)' } : undefined}>
+              {holidayOn ? `✓ Holiday cover (−${holidayAllowance}/session)` : 'Holiday cover'}
+            </button>
+            <button type="button" className="sl-btn sl-btn-sm" onClick={resetToContract}>Reset to working patterns</button>
+          </>}>
+          <div style={{ padding: '14px 20px 18px' }}>
+            <p className="sl-d" style={{ margin: '0 0 12px', fontSize: 13, lineHeight: 1.5, maxWidth: 980 }}>
+              Drag clinicians across the week, allocate activities, and see where each session sits against demand. Use it to plan recruitment: spot the gaps against demand and work out how many sessions, and which role, to hire.
+              The base contract comes from your live working patterns (set in Buddy Cover / staff settings). Changes here are a planning overlay and never affect them. To change the underlying contract, edit it under{' '}
+              <a href={`/p/${data?._v4?.practiceSlug || practiceId}?section=team-people`} className="sl-link">Team → People</a>.
+            </p>
+            {expandedClin && byId[expandedClin] && (
+              <div style={{ marginBottom: 12 }}>
+                <span style={{ fontSize: 13, color: 'var(--accent-text)', background: 'var(--accent-soft)', border: '1px solid rgba(129,140,248,0.4)', borderRadius: 'var(--r-pill)', padding: '4px 10px', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
+                  Highlighting {byId[expandedClin].name}
+                  <button onClick={() => setExpandedClin(null)} style={{ ...S.linkBtn, color: 'var(--accent-text)' }}>clear</button>
+                </span>
+              </div>
+            )}
+            <div style={{ overflowX: 'auto' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '48px repeat(5, minmax(180px, 1fr))', gap: 9 }}>
+                <div />
+                {WF_DAYS.map(day => (<div key={day} className="sl-k" style={{ textAlign: 'center', paddingBottom: 4 }}>{WF_DAY_NAMES[day].slice(0, 3)}<span style={{ letterSpacing: 0, textTransform: 'none', fontWeight: 400, marginLeft: 6 }}>~{demand[day] || 0}</span></div>))}
 
-      {/* Grid */}
-      <div style={{ ...S.card, overflowX: 'auto' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '64px repeat(5, minmax(180px, 1fr))', gap: 9 }}>
-          <div />
-          {WF_DAYS.map(day => (<div key={day} style={{ textAlign: 'center', fontSize: 15, fontWeight: 600, color: 'var(--text-2)', paddingBottom: 4 }}>{WF_DAY_NAMES[day].slice(0, 3)}<span style={{ fontSize: 11, fontWeight: 400, color: 'var(--meta)', marginLeft: 6 }}>~{demand[day] || 0}</span></div>))}
-
-          {WF_SESSIONS.map(session => (
-            <FragmentRow key={session}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 700, color: 'var(--text-3)' }}>{SESSION_LABEL[session]}</div>
-              {WF_DAYS.map(day => {
-                const cd = grid[day][session];
-                const anomN = anomalies.cellCount[cellKey(day, session)] || 0;
-                const over = overKey === `cell:${day}:${session}`;
-                const rc = ratioColour(cd.general, cd.demandHalf, thresholds);
-                return (
-                  <div key={day} data-drop={`cell:${day}:${session}`}
-                    style={{ minHeight: 168, borderRadius: 'var(--r-lg)', position: 'relative', overflow: 'hidden',
-                      background: over ? 'rgba(99,102,241,0.14)' : 'var(--surface)',
-                      border: `1px solid ${over ? 'var(--accent-2)' : anomN ? 'rgba(239,68,68,0.45)' : 'var(--border)'}`, display: 'flex', flexDirection: 'column' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 8px', background: rc.tint, borderBottom: `2px solid ${rc.solid}` }}>
-                      <span style={{ fontSize: 12, fontWeight: 600, color: rc.text }}>{rc.label}{anomN ? <span style={{ color: 'var(--state-short)', marginLeft: 5 }}>⚠{anomN}</span> : null}</span>
-                      <button onClick={() => addActivity(day, session)} title="Add activity" style={{ background: 'none', border: 'none', color: rc.text, cursor: 'pointer', fontSize: 20, lineHeight: 1, padding: '0 4px' }}>+</button>
-                    </div>
-                    <div className="p-2 flex flex-col gap-1.5 flex-1">
-                      {cd.acts.map(a => {
-                        const aover = overKey === `act:${a.id}`; const assigned = a.assignedClinicianId;
-                        const durLbl = a.duration === 'quarter' ? '¼ sess' : a.duration === 'half' ? '½ sess' : a.duration === 'fullday' ? 'full day' : '1 sess';
-                        return (
-                          <div key={a.id} data-drop={`act:${a.id}`} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => setEditingId(a.id)}
-                            style={{ borderRadius: 'var(--r-md)', padding: '6px 8px', cursor: 'pointer', border: aover ? '1px solid var(--accent-2)' : `1px solid ${assigned ? 'rgba(56,189,248,0.35)' : 'rgba(245,158,11,0.3)'}`,
-                              background: assigned ? 'rgba(56,189,248,0.16)' : 'rgba(245,158,11,0.14)' }}>
-                            <div className="flex justify-between items-center gap-1.5">
-                              <span style={{ fontSize: 13, color: assigned ? 'var(--c-sky)' : 'var(--c-amber)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.label || 'Activity'}</span>
-                              <span style={{ fontSize:11, color: assigned ? 'var(--c-sky)' : 'var(--c-amber)', flexShrink: 0 }}>{durLbl}{(a.week || 'all') !== 'all' ? ` · Wk ${(a.week || 'all').toUpperCase()}` : ''}</span>
-                            </div>
-                            <div style={{ marginTop: 5 }} onPointerDown={e => e.stopPropagation()}>
-                              {assigned ? <Chip clinId={assigned} day={day} session={session} activityId={a.id} /> : <span className="text-meta text-amber-400">Drop a clinician</span>}
+                {WF_SESSIONS.map(session => (
+                  <FragmentRow key={session}>
+                    <div className="sl-k" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}>{SESSION_LABEL[session]}</div>
+                    {WF_DAYS.map(day => {
+                      const cd = grid[day][session];
+                      const anomN = anomalies.cellCount[cellKey(day, session)] || 0;
+                      const over = overKey === `cell:${day}:${session}`;
+                      const rc = ratioColour(cd.general, cd.demandHalf, thresholds);
+                      return (
+                        <div key={day} id={`wf-cell-${day}-${session}`} tabIndex={-1} data-drop={`cell:${day}:${session}`} aria-label={`${WF_DAY_NAMES[day]} ${SESSION_LABEL[session]}`}
+                          style={{ minHeight: 168, borderRadius: 12, position: 'relative', overflow: 'hidden', outlineOffset: 2,
+                            background: over ? 'var(--accent-soft)' : 'var(--g-tile)',
+                            border: `1px solid ${over ? 'var(--accent-2)' : anomN ? 'var(--sl-short)' : 'var(--sl-line)'}`, display: 'flex', flexDirection: 'column' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 8px', background: rc.tint, borderBottom: `2px solid ${rc.solid}` }}>
+                            <span style={{ fontSize: 12, fontWeight: 600, color: rc.text }}>{rc.label}{anomN ? <span style={{ color: 'var(--sl-short-fg)', marginLeft: 5 }}>⚠{anomN}</span> : null}</span>
+                            <button onClick={() => addActivity(day, session)} title="Add activity" aria-label={`Add activity, ${WF_DAY_NAMES[day]} ${SESSION_LABEL[session]}`} style={{ background: 'none', border: 'none', color: rc.text, cursor: 'pointer', fontSize: 20, lineHeight: 1, padding: '0 4px' }}>+</button>
+                          </div>
+                          <div className="p-2 flex flex-col gap-1.5 flex-1">
+                            {cd.acts.map(a => {
+                              const aover = overKey === `act:${a.id}`; const assigned = a.assignedClinicianId;
+                              const durLbl = a.duration === 'quarter' ? '¼ sess' : a.duration === 'half' ? '½ sess' : a.duration === 'fullday' ? 'full day' : '1 sess';
+                              const ink = assigned ? 'var(--sl-over-fg)' : 'var(--sl-tight-fg)';
+                              return (
+                                <div key={a.id} data-drop={`act:${a.id}`} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => setEditingId(a.id)}
+                                  style={{ borderRadius: 'var(--r-md)', padding: '6px 8px', cursor: 'pointer', border: `1px solid ${aover ? 'var(--accent-2)' : assigned ? 'var(--sl-over)' : 'var(--sl-tight)'}`,
+                                    background: assigned ? 'var(--sl-over-soft)' : 'var(--sl-tight-soft)' }}>
+                                  <div className="flex justify-between items-center gap-1.5">
+                                    <span style={{ fontSize: 13, color: ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.label || 'Activity'}</span>
+                                    <span style={{ fontSize: 11, color: ink, flexShrink: 0 }}>{durLbl}{(a.week || 'all') !== 'all' ? ` · Wk ${(a.week || 'all').toUpperCase()}` : ''}</span>
+                                  </div>
+                                  <div style={{ marginTop: 5 }} onPointerDown={e => e.stopPropagation()}>
+                                    {assigned ? <PersonChip clinId={assigned} day={day} session={session} activityId={a.id} /> : <span style={{ fontSize: 12, color: 'var(--sl-tight-fg)' }}>Drop a clinician</span>}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>{cd.freeIds.map(id => <PersonChip key={id} clinId={id} day={day} session={session} />)}</div>
+                            {/* Option C summary */}
+                            <div style={{ marginTop: 'auto', paddingTop: 8 }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5, marginBottom: 6 }}>
+                                <Metric label="working" value={cd.working} bg="var(--sl-mute-soft)" />
+                                <Metric label="general" value={fmt(cd.general)} bg={scaleTint(genT(cd.general))} />
+                                <Metric label="demand" value={`~${cd.demandHalf}`} bg={scaleTint(demT(cd.demandHalf))} />
+                                <Metric label="duty" value={cd.duty} bg="var(--sl-short-soft)" />
+                              </div>
+                              <div style={{ background: rc.tint, color: rc.text, borderRadius: 'var(--r-sm)', padding: '4px 8px', fontSize: 12, fontWeight: 500, display: 'flex', justifyContent: 'space-between' }}>
+                                <span>{rc.label}</span><span>{cd.ratio != null ? `${cd.ratio.toFixed(1)} / clin` : '–'}</span>
+                              </div>
                             </div>
                           </div>
-                        );
-                      })}
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>{cd.freeIds.map(id => <Chip key={id} clinId={id} day={day} session={session} />)}</div>
-                      {/* Option C summary */}
-                      <div style={{ marginTop: 'auto', paddingTop: 8 }}>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5, marginBottom: 6 }}>
-                          <Metric label="working" value={cd.working} bg="var(--surface)" />
-                          <Metric label="general" value={fmt(cd.general)} bg={scaleTint(genT(cd.general))} />
-                          <Metric label="demand" value={`~${cd.demandHalf}`} bg={scaleTint(demT(cd.demandHalf))} />
-                          <Metric label="duty" value={cd.duty} bg="rgba(248,113,113,0.16)" />
                         </div>
-                        <div style={{ background: rc.tint, color: rc.text, borderRadius: 'var(--r-sm)', padding: '4px 8px', fontSize: 12, fontWeight: 500, display: 'flex', justifyContent: 'space-between' }}>
-                          <span>{rc.label}</span><span>{cd.ratio != null ? `${cd.ratio.toFixed(1)} / clin` : '–'}</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </FragmentRow>
-          ))}
+                      );
+                    })}
+                  </FragmentRow>
+                ))}
 
-          {/* Totals strip */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 600, color: 'var(--meta)', paddingTop: 6 }}>Total</div>
-          {WF_DAYS.map(day => {
-            const w = grid[day].am.working + grid[day].pm.working;
-            const g = grid[day].am.general + grid[day].pm.general;
-            return (<div key={day} style={{ textAlign: 'center', paddingTop: 6, fontFamily: "var(--font-mono)", fontSize: 12, color: 'var(--text-3)' }}>{w} working<br /><span style={{ color: 'var(--meta)' }}>{fmt(g)} general</span></div>);
-          })}
-        </div>
-        <div className="flex gap-4 flex-wrap mt-3.5">
-          {[['Overstaffed', RC.blue.solid], ['Good', RC.green.solid], ['Tight', RC.amber.solid], ['Short', RC.red.solid]].map(([l, col]) => (<div key={l} style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, color: 'var(--text-3)' }}><span style={{ width: 14, height: 14, borderRadius: 'var(--r-sm)', background: col }} />{l}</div>))}
-          <span style={{ fontSize: 13, color: 'var(--meta)', marginLeft: 'auto' }}>Cards shade red→green across the week · ratio header is absolute</span>
-        </div>
-      </div>
-
-      {/* ═══ DESIGN CHECK — the template judged as a GP rota ═══ */}
-      <div className="mt-4">
-        <RotaDesignPanel
-          allocation={allocation}
-          activities={activities}
-          viewWeek={viewWeek}
-          includedIds={includedEffIds}
-          clinicians={effClinicians}
-          demandSettings={demandSettings}
-          listSize={listSize}
-          dutyCapableIds={dutySet}
-          apptsPerSession={thresholds.apptsPerSession}
-          onApptsChange={(v) => { setThresholds(t => ({ ...t, apptsPerSession: v })); markDirty(); }}
-        />
+                {/* Totals strip */}
+                <div className="sl-k" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, paddingTop: 6 }}>Total</div>
+                {WF_DAYS.map(day => {
+                  const w = grid[day].am.working + grid[day].pm.working;
+                  const g = grid[day].am.general + grid[day].pm.general;
+                  return (<div key={day} style={{ textAlign: 'center', paddingTop: 6, fontSize: 13, color: 'var(--g-text-soft)' }}>{w} working<br /><span className="sl-d">{fmt(g)} general</span></div>);
+                })}
+              </div>
+            </div>
+            <p className="sl-d" style={{ fontSize: 12, margin: '12px 0 0' }}>The working, general and demand cards shade red to green across the week. The band at the top of each session is absolute, against the thresholds in Planner settings.</p>
+          </div>
+        </Panel>
       </div>
 
       {/* Floating popouts */}
@@ -679,26 +713,26 @@ export default function WorkforcePlanner({ data, toast }) {
         <div data-drop={panel.clinicians ? 'bench' : undefined} style={{ position: 'fixed', top: 90, right: 24, width: 320, maxHeight: 'calc(100vh - 120px)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12, zIndex: 60 }}>
           {panel.clinicians && (
             <Popout title="Clinicians" onClose={() => togglePanel('clinicians')} highlight={overKey === 'bench'}>
-              <button onClick={() => setAddOpen(true)} style={{ ...S.btnGhost, width: '100%', marginBottom: 10 }}>+ Add person</button>
-              <p style={{ fontSize: 12, color: 'var(--meta)', margin: '0 0 10px' }}>Drag a name onto the grid to roster them; drag a chip here to bench them. Tap D to mark someone duty-capable (red ring).</p>
+              <button type="button" className="sl-btn sl-btn-sm" onClick={() => setAddOpen(true)} style={{ width: '100%', marginBottom: 10 }}>+ Add person</button>
+              <p style={{ fontSize: 12, color: 'var(--g-text-mid)', margin: '0 0 10px' }}>Drag a name onto the grid to roster them; drag a chip here to bench them. Tap D to mark someone duty-capable (red ring).</p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                 {tracker.map(({ c, allocated, contracted }) => {
                   const mismatch = !additiveIds.has(c.id) && allocated !== contracted;
                   const open = expandedClin === c.id;
                   return (
-                    <div key={c.id} style={{ borderRadius: 'var(--r-md)', background: open ? 'var(--surface)' : 'transparent' }}>
+                    <div key={c.id} style={{ borderRadius: 'var(--r-md)', background: open ? 'var(--g-tile)' : 'transparent' }}>
                       <div className="flex items-center gap-2 px-1.5 py-1">
                         <span onPointerDown={startDrag({ clinId: c.id, fromDay: null, fromSession: null, fromActivityId: null })} title="Drag onto the grid" style={{ touchAction: 'none', cursor: 'grab', width: 24, height: 24, borderRadius: 'var(--r-pill)', background: c._added ? 'transparent' : 'var(--accent)', border: c._added ? '1px dashed var(--accent-2)' : 'none', color: c._added ? 'var(--accent-text)' : '#fff', fontSize:11, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, boxShadow: dutySet.has(c.id) ? '0 0 0 2px rgba(248,113,113,0.6)' : 'none' }}>{initials(c.name)}</span>
-                        <span role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => setExpandedClin(open ? null : c.id)} style={{ flex: 1, fontSize: 14, color: 'var(--text-1)', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}{c._added && <span style={{ color: 'var(--accent-2)', fontSize:11, marginLeft: 5 }}>new</span>}{contractEdited(c.id) && <span style={{ color: 'var(--c-amber-2)', fontSize:11, marginLeft: 5 }}>edited</span>}</span>
+                        <span role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => setExpandedClin(open ? null : c.id)} style={{ flex: 1, fontSize: 14, color: 'var(--g-text-hi)', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}{c._added && <span style={{ color: 'var(--accent-2)', fontSize:11, marginLeft: 5 }}>new</span>}{contractEdited(c.id) && <span style={{ color: 'var(--sl-tight-fg)', fontSize:11, marginLeft: 5 }}>edited</span>}</span>
                         <button onClick={() => toggleDuty(c.id)} title={dutySet.has(c.id) ? 'Duty-capable — click to unset' : 'Mark as duty-capable'}
                           style={{ width: 22, height: 22, borderRadius: 'var(--r-pill)', cursor: 'pointer', fontSize:11, fontWeight: 700, flexShrink: 0, fontFamily: 'inherit',
-                            background: dutySet.has(c.id) ? 'rgba(248,113,113,0.18)' : 'transparent', border: `1px solid ${dutySet.has(c.id) ? 'rgba(248,113,113,0.7)' : 'var(--border-2)'}`, color: dutySet.has(c.id) ? 'var(--c-red)' : 'var(--meta)' }}>D</button>
-                        <span style={{ fontFamily: "var(--font-mono)", fontSize: 13, color: mismatch ? 'var(--c-red-2)' : 'var(--text-3)' }}>{allocated}{!additiveIds.has(c.id) ? `/${contracted}` : ''}</span>
+                            background: dutySet.has(c.id) ? 'rgba(248,113,113,0.18)' : 'transparent', border: `1px solid ${dutySet.has(c.id) ? 'rgba(248,113,113,0.7)' : 'var(--sl-btn-bd)'}`, color: dutySet.has(c.id) ? 'var(--sl-short-fg)' : 'var(--g-text-mid)' }}>D</button>
+                        <span style={{ fontFamily: "var(--font-mono)", fontSize: 13, color: mismatch ? 'var(--sl-short-fg)' : 'var(--g-text-mid)' }}>{allocated}{!additiveIds.has(c.id) ? `/${contracted}` : ''}</span>
                         {c._added ? <button onClick={() => deleteAdded(c.id)} title="Delete" style={S.xBtn}>×</button> : <button onClick={() => removeReal(c.id)} title="Mark as leaving" style={S.xBtn}>×</button>}
                       </div>
                       {open && (
                         <div style={{ padding: '4px 6px 10px 38px' }}>
-                          <p style={{ fontSize: 11, color: 'var(--meta)', margin: '0 0 5px' }}>Tick a clinician's contracted sessions:</p>
+                          <p style={{ fontSize: 11, color: 'var(--g-text-mid)', margin: '0 0 5px' }}>Tick a clinician's contracted sessions:</p>
                           <MiniWeek pattern={effPattern[c.id]} onToggle={(d, s) => togglePattern(c.id, d, s)} />
                           <div className="flex gap-2.5 mt-2">
                             <button onClick={() => acceptAllocAsContract(c.id)} style={S.linkBtn} title="Set their contract to where they're currently allocated">Use allocation</button>
@@ -711,15 +745,15 @@ export default function WorkforcePlanner({ data, toast }) {
                 })}
               </div>
               {removedIds.length > 0 && (
-                <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
-                  <p style={{ fontSize: 11, color: 'var(--meta)', margin: '0 0 5px' }}>Removed (leaving)</p>
-                  {removedIds.map(id => { const c = realClinicians.find(x => x.id === id); if (!c) return null; return (<div key={id} className="flex justify-between items-center px-1.5 py-0.5"><span style={{ fontSize: 13, color: 'var(--meta)', textDecoration: 'line-through' }}>{c.name}</span><button role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => restoreReal(id)} style={S.linkBtn}>undo</button></div>); })}
+                <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--sl-line)' }}>
+                  <p style={{ fontSize: 11, color: 'var(--g-text-mid)', margin: '0 0 5px' }}>Removed (leaving)</p>
+                  {removedIds.map(id => { const c = realClinicians.find(x => x.id === id); if (!c) return null; return (<div key={id} className="flex justify-between items-center px-1.5 py-0.5"><span style={{ fontSize: 13, color: 'var(--g-text-mid)', textDecoration: 'line-through' }}>{c.name}</span><button role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => restoreReal(id)} style={S.linkBtn}>undo</button></div>); })}
                 </div>
               )}
-              <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <p style={{ fontSize: 11, color: 'var(--meta)', margin: 0 }}>Contracts (planner overlay — never changes EMIS)</p>
-                <button onClick={acceptAllAsContract} style={{ ...S.btnGhost, width: '100%', fontSize: 13 }}>Accept whole plan as contract</button>
-                {editedCount > 0 && <button onClick={resetAllContractsToEmis} style={{ ...S.btnGhost, width: '100%', fontSize: 13 }}>Reset all contracts to EMIS</button>}
+              <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--sl-line)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <p style={{ fontSize: 11, color: 'var(--g-text-mid)', margin: 0 }}>Contracts (planner overlay — never changes EMIS)</p>
+                <button type="button" className="sl-btn sl-btn-sm" onClick={acceptAllAsContract} style={{ width: '100%' }}>Accept whole plan as contract</button>
+                {editedCount > 0 && <button type="button" className="sl-btn sl-btn-sm" onClick={resetAllContractsToEmis} style={{ width: '100%' }}>Reset all contracts to EMIS</button>}
               </div>
             </Popout>
           )}
@@ -728,8 +762,8 @@ export default function WorkforcePlanner({ data, toast }) {
               {anomCount === 0 ? <span style={S.muted}>No anomalies — allocation matches the contract.</span> : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   {anomalies.items.map((it, i) => (
-                    <div key={i} style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.4 }}>
-                      <span style={{ color: it.type === 'unassigned_activity' ? 'var(--c-amber-2)' : 'var(--c-red-2)' }}>•</span>{' '}
+                    <div key={i} style={{ fontSize: 13, color: 'var(--g-text-soft)', lineHeight: 1.4 }}>
+                      <span style={{ color: it.type === 'unassigned_activity' ? 'var(--sl-tight-fg)' : 'var(--sl-short-fg)' }}>•</span>{' '}
                       {it.type === 'unassigned_activity' ? <>{ANOM_LABEL[it.type]}: {it.label || 'Activity'} ({WF_DAY_NAMES[it.day].slice(0, 3)} {SESSION_LABEL[it.session]}{it.week !== 'all' ? ` Wk ${it.week.toUpperCase()}` : ''})</>
                         : it.type === 'total' ? <>{byId[it.clinicianId]?.name}: {ANOM_LABEL[it.type]} ({it.allocated} vs {it.contracted})</>
                           : <>{byId[it.clinicianId]?.name}: {ANOM_LABEL[it.type]} ({WF_DAY_NAMES[it.day].slice(0, 3)} {SESSION_LABEL[it.session]})</>}
@@ -741,58 +775,58 @@ export default function WorkforcePlanner({ data, toast }) {
           )}
           {panel.settings && (
             <Popout title="Settings" onClose={() => togglePanel('settings')}>
-              <p style={{ fontSize: 12, color: 'var(--text-3)', margin: '0 0 6px', textTransform: 'uppercase', letterSpacing: 0.4 }}>Include roles</p>
+              <p style={{ fontSize: 12, color: 'var(--g-text-mid)', margin: '0 0 6px', textTransform: 'uppercase', letterSpacing: 0.4 }}>Include roles</p>
               <div className="flex flex-wrap gap-1.5 mb-3.5">
-                {allRoles.map(role => { const on = includedRoles == null || includedRoles.includes(role); return (<button key={role} onClick={() => toggleRole(role)} style={{ padding: '6px 12px', borderRadius: 'var(--r-pill)', fontSize: 13, cursor: 'pointer', border: `1px solid ${on ? 'var(--accent-2)' : 'var(--border-2)'}`, background: on ? 'var(--accent-soft)' : 'var(--surface)', color: on ? 'var(--accent-text)' : 'var(--meta)' }}>{on ? '✓ ' : ''}{role}</button>); })}
+                {allRoles.map(role => { const on = includedRoles == null || includedRoles.includes(role); return (<button key={role} onClick={() => toggleRole(role)} style={{ padding: '6px 12px', borderRadius: 'var(--r-pill)', fontSize: 13, cursor: 'pointer', border: `1px solid ${on ? 'var(--accent-2)' : 'var(--sl-btn-bd)'}`, background: on ? 'var(--accent-soft)' : 'var(--g-tile)', color: on ? 'var(--accent-text)' : 'var(--g-text-mid)' }}>{on ? '✓ ' : ''}{role}</button>); })}
               </div>
-              <p style={{ fontSize: 12, color: 'var(--text-3)', margin: '0 0 6px', textTransform: 'uppercase', letterSpacing: 0.4 }}>Ratio thresholds (requests / general clinician)</p>
+              <p style={{ fontSize: 12, color: 'var(--g-text-mid)', margin: '0 0 6px', textTransform: 'uppercase', letterSpacing: 0.4 }}>Ratio thresholds (requests / general clinician)</p>
               <div className="flex flex-col gap-2">
                 <ThRow label="Overstaffed below" value={thresholds.over} onChange={v => setThreshold('over', v)} colour={RC.blue.solid} />
                 <ThRow label="Tight above" value={thresholds.tight} onChange={v => setThreshold('tight', v)} colour={RC.amber.solid} />
                 <ThRow label="Short above" value={thresholds.short} onChange={v => setThreshold('short', v)} colour={RC.red.solid} />
               </div>
-              <p style={{ fontSize: 12, color: 'var(--text-3)', margin: '16px 0 6px', textTransform: 'uppercase', letterSpacing: 0.4 }}>Holiday cover</p>
+              <p style={{ fontSize: 12, color: 'var(--g-text-mid)', margin: '16px 0 6px', textTransform: 'uppercase', letterSpacing: 0.4 }}>Holiday cover</p>
               <div className="flex items-center gap-2">
-                <span style={{ width: 11, height: 11, borderRadius: 3, background: '#f59e0b', flexShrink: 0 }} />
-                <span style={{ flex: 1, fontSize: 13, color: 'var(--text-2)' }}>Staff allowed off per day</span>
+                <span style={{ width: 11, height: 11, borderRadius: 3, background: 'var(--sl-tight)', flexShrink: 0 }} />
+                <span style={{ flex: 1, fontSize: 13, color: 'var(--g-text-soft)' }}>Staff allowed off per day</span>
                 <input type="number" min={0} value={holidayAllowance} onChange={e => { setHolidayAllowance(Math.max(0, parseInt(e.target.value, 10) || 0)); markDirty(); }} style={{ width: 60, ...S.numInput }} />
               </div>
-              <p style={{ fontSize: 11, color: 'var(--meta)', margin: '6px 0 0' }}>The Holiday cover toggle on the grid reduces each session by this many to show capacity when the most staff are away.</p>
+              <p style={{ fontSize: 11, color: 'var(--g-text-mid)', margin: '6px 0 0' }}>The Holiday cover toggle on the grid reduces each session by this many to show capacity when the most staff are away.</p>
             </Popout>
           )}
           {panel.scenarios && (
             <Popout title="Scenarios" onClose={() => togglePanel('scenarios')}>
-              <p style={{ fontSize: 12, color: 'var(--meta)', margin: '0 0 10px' }}>Current is your live plan and loads by default. Save a copy to explore a what-if (for example losing a clinician), then switch back to Current any time.</p>
+              <p style={{ fontSize: 12, color: 'var(--g-text-mid)', margin: '0 0 10px' }}>Current is your live plan and loads by default. Save a copy to explore a what-if (for example losing a clinician), then switch back to Current any time.</p>
               <div className="flex flex-col gap-1 mb-3">
                 {scenarios.map(sc => {
                   const active = sc.id === activeScenarioId;
                   return (
-                    <div key={sc.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 9px', borderRadius: 'var(--r-md)', background: active ? 'var(--accent-soft)' : 'var(--surface)', border: `1px solid ${active ? 'var(--accent-2)' : 'transparent'}` }}>
-                      <span style={{ flex: 1, fontSize: 14, color: active ? 'var(--accent-text)' : 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sc.name}{sc.pinned && <span style={{ fontSize:11, color: 'var(--text-3)', marginLeft: 6 }}>live</span>}{active && <span style={{ fontSize:11, color: 'var(--accent-2)', marginLeft: 6 }}>editing</span>}</span>
+                    <div key={sc.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 9px', borderRadius: 'var(--r-md)', background: active ? 'var(--accent-soft)' : 'var(--g-tile)', border: `1px solid ${active ? 'var(--accent-2)' : 'transparent'}` }}>
+                      <span style={{ flex: 1, fontSize: 14, color: active ? 'var(--accent-text)' : 'var(--g-text-hi)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sc.name}{sc.pinned && <span style={{ fontSize:11, color: 'var(--g-text-mid)', marginLeft: 6 }}>live</span>}{active && <span style={{ fontSize:11, color: 'var(--accent-2)', marginLeft: 6 }}>editing</span>}</span>
                       {!active && <button onClick={() => switchScenario(sc.id)} style={S.linkBtn}>edit</button>}
                       {!sc.pinned && <button onClick={() => deleteScenario(sc.id)} title="Delete" style={S.xBtn}>×</button>}
                     </div>
                   );
                 })}
               </div>
-              <p style={{ fontSize: 11, color: 'var(--meta)', margin: '0 0 5px' }}>Save current plan as a new scenario</p>
+              <p style={{ fontSize: 11, color: 'var(--g-text-mid)', margin: '0 0 5px' }}>Save current plan as a new scenario</p>
               <div className="flex gap-1.5">
                 <input type="text" value={scenarioName} placeholder="e.g. If Dr X leaves" onChange={e => setScenarioName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') saveAsNewScenario(); }} style={{ ...S.input, flex: 1 }} />
-                <button disabled={!scenarioName.trim()} onClick={saveAsNewScenario} style={{ ...S.btnGhost, background: scenarioName.trim() ? 'var(--accent)' : 'rgba(99,102,241,0.4)', border: 'none', color: '#fff' }}>Save</button>
+                <button type="button" className="sl-btn sl-btn-sm sl-btn-primary" disabled={!scenarioName.trim()} onClick={saveAsNewScenario}>Save</button>
               </div>
             </Popout>
           )}
           {panel.audit && (
             <Popout title={`Audit · ${activeName}`} onClose={() => togglePanel('audit')}>
-              <p style={{ fontSize: 12, color: 'var(--meta)', margin: '0 0 10px' }}>Every change made to reach this scenario, starting from its origin. Newest at the top.</p>
+              <p style={{ fontSize: 12, color: 'var(--g-text-mid)', margin: '0 0 10px' }}>Every change made to reach this scenario, starting from its origin. Newest at the top.</p>
               {auditLog.length === 0 ? <span style={S.muted}>No changes recorded yet.</span> : (
                 <div className="flex flex-col gap-0">
                   {[...auditLog].reverse().map((e, i) => {
                     const start = i === auditLog.length - 1;
                     return (
-                      <div key={`${e.t}-${i}`} style={{ display: 'flex', gap: 10, padding: '6px 0', borderBottom: i === auditLog.length - 1 ? 'none' : '1px solid var(--surface-2)' }}>
-                        <span style={{ flexShrink: 0, width: 56, fontSize: 11, color: 'var(--meta)', fontFamily: "var(--font-mono)" }}>{e.t ? new Date(e.t).toLocaleDateString(undefined, { day: '2-digit', month: 'short' }) : ''}</span>
-                        <span style={{ fontSize: 13, color: start ? 'var(--text-3)' : 'var(--text-1)', fontStyle: start ? 'italic' : 'normal', lineHeight: 1.4 }}>{e.text}</span>
+                      <div key={`${e.t}-${i}`} style={{ display: 'flex', gap: 10, padding: '6px 0', borderBottom: i === auditLog.length - 1 ? 'none' : '1px solid var(--sl-line)' }}>
+                        <span style={{ flexShrink: 0, width: 56, fontSize: 11, color: 'var(--g-text-mid)', fontFamily: "var(--font-mono)" }}>{e.t ? new Date(e.t).toLocaleDateString(undefined, { day: '2-digit', month: 'short' }) : ''}</span>
+                        <span style={{ fontSize: 13, color: start ? 'var(--g-text-mid)' : 'var(--g-text-hi)', fontStyle: start ? 'italic' : 'normal', lineHeight: 1.4 }}>{e.text}</span>
                       </div>
                     );
                   })}
@@ -820,8 +854,8 @@ export default function WorkforcePlanner({ data, toast }) {
             <p style={S.modalLabel}>Repeats</p>
             <Segmented options={[['all', 'Every week'], ['a', 'Week A'], ['b', 'Week B']]} value={a.week} onChange={v => updateActivity(a.id, { week: v })} />
             <div className="flex justify-between mt-4">
-              <button onClick={() => deleteActivity(a.id)} style={{ ...S.btnGhost, color: 'var(--c-red-2)', borderColor: 'rgba(239,68,68,0.4)' }}>Delete</button>
-              <button onClick={() => setEditingId(null)} style={{ ...S.btnGhost, background: 'var(--accent)', border: 'none', color: '#fff' }}>Done</button>
+              <button type="button" className="sl-btn sl-btn-sm" onClick={() => deleteActivity(a.id)} style={{ color: 'var(--sl-short-fg)', borderColor: 'var(--sl-short)' }}>Delete</button>
+              <button type="button" className="sl-btn sl-btn-sm sl-btn-primary" onClick={() => setEditingId(null)}>Done</button>
             </div>
           </Modal>
         );
@@ -838,28 +872,28 @@ export default function WorkforcePlanner({ data, toast }) {
 
 function FragmentRow({ children }) { return <>{children}</>; }
 function Metric({ label, value, bg }) {
-  return (<div style={{ background: bg, borderRadius: 'var(--r-sm)', padding: '5px 4px', textAlign: 'center' }}><div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-1)', fontFamily: "var(--font-mono)" }}>{value}</div><div style={{ fontSize:11, color: 'var(--text-3)' }}>{label}</div></div>);
+  return (<div style={{ background: bg, borderRadius: 'var(--r-sm)', padding: '5px 4px', textAlign: 'center' }}><div style={{ fontSize: 15, fontWeight: 700, color: 'var(--g-text-hi)', fontFamily: "var(--font-mono)" }}>{value}</div><div style={{ fontSize:11, color: 'var(--g-text-mid)' }}>{label}</div></div>);
 }
 function MiniWeek({ pattern, onToggle }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'auto repeat(5, 18px)', gap: 3, alignItems: 'center' }}>
-      <span />{WF_DAYS.map(d => <span key={d} style={{ fontSize:11, color: 'var(--meta)', textAlign: 'center' }}>{WF_DAY_NAMES[d][0]}</span>)}
-      {WF_SESSIONS.map(s => (<FragmentRow key={s}><span style={{ fontSize:11, color: 'var(--meta)' }}>{SESSION_LABEL[s]}</span>{WF_DAYS.map(d => { const on = pattern?.[d]?.[s] === 'in'; return <span key={d} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={onToggle ? () => onToggle(d, s) : undefined} style={{ width: 16, height: 16, borderRadius: 3, background: on ? 'var(--accent)' : 'var(--border)', cursor: onToggle ? 'pointer' : 'default', border: onToggle ? '1px solid var(--border-2)' : 'none' }} />; })}</FragmentRow>))}
+      <span />{WF_DAYS.map(d => <span key={d} style={{ fontSize:11, color: 'var(--g-text-mid)', textAlign: 'center' }}>{WF_DAY_NAMES[d][0]}</span>)}
+      {WF_SESSIONS.map(s => (<FragmentRow key={s}><span style={{ fontSize:11, color: 'var(--g-text-mid)' }}>{SESSION_LABEL[s]}</span>{WF_DAYS.map(d => { const on = pattern?.[d]?.[s] === 'in'; return <span key={d} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={onToggle ? () => onToggle(d, s) : undefined} style={{ width: 16, height: 16, borderRadius: 3, background: on ? 'var(--accent)' : 'var(--sl-line)', cursor: onToggle ? 'pointer' : 'default', border: onToggle ? '1px solid var(--sl-btn-bd)' : 'none' }} />; })}</FragmentRow>))}
     </div>
   );
 }
 function Segmented({ options, value, onChange }) {
-  return (<div className="flex gap-1">{options.map(([v, l]) => <button key={v} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => onChange(v)} style={{ flex: 1, padding: '7px 4px', fontSize: 13, borderRadius: 'var(--r-sm)', cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${value === v ? 'var(--accent-2)' : 'var(--border-2)'}`, background: value === v ? 'rgba(99,102,241,0.2)' : 'var(--surface)', color: value === v ? 'var(--accent-text)' : 'var(--text-3)' }}>{l}</button>)}</div>);
+  return (<div className="flex gap-1">{options.map(([v, l]) => <button key={v} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => onChange(v)} style={{ flex: 1, padding: '7px 4px', fontSize: 13, borderRadius: 'var(--r-sm)', cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${value === v ? 'var(--accent-2)' : 'var(--sl-btn-bd)'}`, background: value === v ? 'rgba(99,102,241,0.2)' : 'var(--g-tile)', color: value === v ? 'var(--accent-text)' : 'var(--g-text-mid)' }}>{l}</button>)}</div>);
 }
 function ThRow({ label, value, onChange, colour }) {
-  return (<div className="flex items-center gap-2"><span style={{ width: 11, height: 11, borderRadius: 3, background: colour, flexShrink: 0 }} /><span style={{ flex: 1, fontSize: 13, color: 'var(--text-2)' }}>{label}</span><input type="number" min={0} value={value} onChange={e => onChange(e.target.value)} style={{ width: 60, ...S.numInput }} /></div>);
+  return (<div className="flex items-center gap-2"><span style={{ width: 11, height: 11, borderRadius: 3, background: colour, flexShrink: 0 }} /><span style={{ flex: 1, fontSize: 13, color: 'var(--g-text-soft)' }}>{label}</span><input type="number" min={0} value={value} onChange={e => onChange(e.target.value)} style={{ width: 60, ...S.numInput }} /></div>);
 }
 function Popout({ title, onClose, children, highlight }) {
   return (
-    <div style={{ ...S.card, boxShadow: '0 12px 40px rgba(0,0,0,0.5)', background: 'var(--panel)', border: `1px solid ${highlight ? 'var(--accent-2)' : 'var(--border-2)'}` }}>
+    <div className="sl-panel" style={{ padding: 16, overflow: 'visible', boxShadow: '0 12px 40px rgba(0,0,0,0.5)', borderColor: highlight ? 'var(--accent-2)' : 'var(--sl-btn-bd)' }}>
       <div className="flex justify-between items-center mb-2.5">
-        <span style={{ fontSize: 13, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: 0.4 }}>{title}</span>
-        <button onClick={onClose} style={S.xBtn}>×</button>
+        <h2 className="sl-title" style={{ fontSize: 16 }}>{title}</h2>
+        <button onClick={onClose} aria-label={`Close ${title}`} style={S.xBtn}>×</button>
       </div>
       {children}
     </div>
@@ -869,7 +903,7 @@ function Modal({ children, onClose }) {
   return (
     <div role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', zIndex: 120, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
       <h1 className="sr-only">Workforce planner</h1>
-      <div role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={e => e.stopPropagation()} style={{ ...S.card, width: 360, maxWidth: '94vw', background: 'var(--panel)', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}>{children}</div>
+      <div role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={e => e.stopPropagation()} className="sl-panel" style={{ padding: 16, width: 360, maxWidth: '94vw', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}>{children}</div>
     </div>
   );
 }
@@ -884,29 +918,26 @@ function AddStaffModal({ roles, onClose, onAdd }) {
       <input type="text" value={name} placeholder="e.g. Dr Locum" autoFocus onChange={e => setName(e.target.value)} style={S.input} />
       <p style={S.modalLabel}>Role</p>
       <select value={role} onChange={e => setRole(e.target.value)} style={{ ...S.input, appearance: 'auto' }}>
-        {roles.map(r => <option key={r} value={r} style={{ background: 'var(--surface-solid)' }}>{r}</option>)}
+        {roles.map(r => <option key={r} value={r} style={{ background: 'var(--g-panel)' }}>{r}</option>)}
       </select>
-      <p style={S.modalLabel}>Contracted sessions <span style={{ color: 'var(--meta)', textTransform: 'none', letterSpacing: 0 }}>(leave blank for ad-hoc / locum)</span></p>
+      <p style={S.modalLabel}>Contracted sessions <span style={{ color: 'var(--g-text-mid)', textTransform: 'none', letterSpacing: 0 }}>(leave blank for ad-hoc / locum)</span></p>
       <div style={{ display: 'grid', gridTemplateColumns: 'auto repeat(5, 1fr)', gap: 4, alignItems: 'center', marginBottom: 6 }}>
-        <span />{WF_DAYS.map(d => <span key={d} style={{ fontSize: 11, color: 'var(--text-3)', textAlign: 'center' }}>{WF_DAY_NAMES[d].slice(0, 3)}</span>)}
-        {WF_SESSIONS.map(s => (<FragmentRow key={s}><span style={{ fontSize: 12, color: 'var(--text-3)' }}>{SESSION_LABEL[s]}</span>{WF_DAYS.map(d => { const on = pattern[d][s] === 'in'; return <button key={d} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => toggle(d, s)} style={{ height: 26, borderRadius: 'var(--r-sm)', cursor: 'pointer', border: `1px solid ${on ? 'var(--accent-2)' : 'var(--border-2)'}`, background: on ? 'var(--accent)' : 'var(--surface)' }} />; })}</FragmentRow>))}
+        <span />{WF_DAYS.map(d => <span key={d} style={{ fontSize: 11, color: 'var(--g-text-mid)', textAlign: 'center' }}>{WF_DAY_NAMES[d].slice(0, 3)}</span>)}
+        {WF_SESSIONS.map(s => (<FragmentRow key={s}><span style={{ fontSize: 12, color: 'var(--g-text-mid)' }}>{SESSION_LABEL[s]}</span>{WF_DAYS.map(d => { const on = pattern[d][s] === 'in'; return <button key={d} role="button" tabIndex={0} onKeyDown={onKeyActivate} onClick={() => toggle(d, s)} style={{ height: 26, borderRadius: 'var(--r-sm)', cursor: 'pointer', border: `1px solid ${on ? 'var(--accent-2)' : 'var(--sl-btn-bd)'}`, background: on ? 'var(--accent)' : 'var(--g-tile)' }} />; })}</FragmentRow>))}
       </div>
       <div className="flex justify-end gap-2 mt-3.5">
-        <button onClick={onClose} style={S.btnGhost}>Cancel</button>
-        <button disabled={!name.trim()} onClick={() => onAdd(name.trim(), role.trim() || 'Other', pattern)} style={{ ...S.btnGhost, background: name.trim() ? 'var(--accent)' : 'rgba(99,102,241,0.4)', border: 'none', color: '#fff' }}>Add</button>
+        <button type="button" className="sl-btn sl-btn-sm" onClick={onClose}>Cancel</button>
+        <button type="button" className="sl-btn sl-btn-sm sl-btn-primary" disabled={!name.trim()} onClick={() => onAdd(name.trim(), role.trim() || 'Other', pattern)}>Add</button>
       </div>
     </Modal>
   );
 }
 
 const S = {
-  card: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: 16 },
-  muted: { fontSize: 13, color: 'var(--text-3)', margin: 0 },
-  btnGhost: { background: 'var(--surface-2)', color: 'var(--text-1)', border: '1px solid var(--border-2)', borderRadius: 'var(--r-md)', padding: '8px 14px', fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' },
-  toggle: { border: 'none', borderRadius: 'var(--r-sm)', padding: '6px 14px', fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' },
-  xBtn: { background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer', fontSize: 17, lineHeight: 1, padding: '0 2px' },
-  linkBtn: { background: 'none', border: 'none', color: 'var(--accent-2)', cursor: 'pointer', fontSize: 12, textDecoration: 'underline', padding: 0 },
-  input: { width: '100%', background: 'var(--surface-2)', border: '1px solid var(--border-2)', borderRadius: 'var(--r-md)', color: 'var(--text-1)', padding: '9px 11px', fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' },
-  numInput: { background: 'var(--surface-2)', border: '1px solid var(--border-2)', borderRadius: 'var(--r-sm)', color: 'var(--text-1)', padding: '5px 8px', fontSize: 13, fontFamily: 'inherit' },
-  modalLabel: { fontSize: 12, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: 0.4, margin: '12px 0 6px' },
+  muted: { fontSize: 14, color: 'var(--g-text-mid)', margin: 0 },
+  xBtn: { background: 'none', border: 'none', color: 'var(--g-text-mid)', cursor: 'pointer', fontSize: 17, lineHeight: 1, padding: '0 2px' },
+  linkBtn: { background: 'none', border: 'none', color: 'var(--accent-text)', cursor: 'pointer', fontSize: 12, textDecoration: 'underline', padding: 0 },
+  input: { width: '100%', background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', borderRadius: 10, color: 'var(--g-text-hi)', padding: '9px 11px', fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' },
+  numInput: { background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', borderRadius: 8, color: 'var(--g-text-hi)', padding: '5px 8px', fontSize: 13, fontFamily: 'inherit' },
+  modalLabel: { fontSize: 12, color: 'var(--g-text-mid)', textTransform: 'uppercase', letterSpacing: 0.4, margin: '12px 0 6px' },
 };

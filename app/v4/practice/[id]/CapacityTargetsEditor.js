@@ -8,10 +8,9 @@
 // Persists into practice_settings.huddle_settings JSONB:
 //   { expectedCapacity: { Monday: { am, pm }, Tuesday: ... }, routineWeeklyTarget }
 
-import { useState } from 'react';
-import { createClient } from '@/utils/supabase/client';
+import { useEffect, useState } from 'react';
+import { loadHuddleSettings, saveHuddleSettings } from './settingsStore';
 
-const supabase = createClient();
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 
 export default function CapacityTargetsEditor({ practiceId, initialHuddleSettings }) {
@@ -20,17 +19,29 @@ export default function CapacityTargetsEditor({ practiceId, initialHuddleSetting
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
 
-  async function persist(newHs) {
-    setHs(newHs);
+  // The copy the page loaded with may be behind (slot filters changed on
+  // this page, or anything changed on the dashboard), so read it again.
+  useEffect(() => {
+    let live = true;
+    loadHuddleSettings(practiceId).then(({ hs: fresh, error: err }) => {
+      if (!live) return;
+      if (err) setError(`Could not load the current targets: ${err}`);
+      else setHs(fresh);
+    });
+    return () => { live = false; };
+  }, [practiceId]);
+
+  // `change` takes the stored settings and returns them with this editor's
+  // keys altered. It is applied to a fresh read, so nothing else stored in
+  // huddle_settings is overwritten.
+  async function persist(change) {
+    setHs(change);
     setSaving(true);
     setError('');
-    const { error: err } = await supabase
-      .from('practice_settings')
-      .update({ huddle_settings: newHs })
-      .eq('practice_id', practiceId);
+    const { error: err } = await saveHuddleSettings(practiceId, change);
     setSaving(false);
     if (err) {
-      setError(`Couldn't save: ${err.message}`);
+      setError(`Couldn't save: ${err}`);
       return;
     }
     setSaved(true);
@@ -38,19 +49,19 @@ export default function CapacityTargetsEditor({ practiceId, initialHuddleSetting
   }
 
   function updateExpected(day, session, value) {
-    const newExpected = { ...(hs.expectedCapacity || {}) };
-    if (!newExpected[day]) newExpected[day] = {};
-    newExpected[day][session] = parseInt(value) || 0;
-    persist({ ...hs, expectedCapacity: newExpected });
+    persist((cur) => {
+      const newExpected = { ...(cur.expectedCapacity || {}) };
+      newExpected[day] = { ...(newExpected[day] || {}), [session]: parseInt(value) || 0 };
+      return { ...cur, expectedCapacity: newExpected };
+    });
   }
 
   function updateRoutine(value) {
-    persist({ ...hs, routineWeeklyTarget: parseInt(value) || 0 });
+    persist((cur) => ({ ...cur, routineWeeklyTarget: parseInt(value) || 0 }));
   }
 
   function updateConvRate(value) {
-    const dc = hs.demandCapacity || {};
-    persist({ ...hs, demandCapacity: { ...dc, conversionRate: parseFloat(value) } });
+    persist((cur) => ({ ...cur, demandCapacity: { ...(cur.demandCapacity || {}), conversionRate: parseFloat(value) } }));
   }
 
   const convRate = hs?.demandCapacity?.conversionRate ?? 0.25;
@@ -61,7 +72,7 @@ export default function CapacityTargetsEditor({ practiceId, initialHuddleSetting
   return (
     <div className="flex flex-col gap-4">
       {error && (
-        <div style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--c-red)', padding: 12, borderRadius: 'var(--r-md)', fontSize: 14 }}>
+        <div style={{ background: 'var(--sl-short-soft)', border: '1px solid var(--sl-short)', color: 'var(--sl-short-fg)', padding: '10px 14px', borderRadius: 12, fontSize: 14 }}>
           {error}
         </div>
       )}
@@ -198,18 +209,13 @@ export default function CapacityTargetsEditor({ practiceId, initialHuddleSetting
 
 function Card({ title, status, children }) {
   return (
-    <div style={{
-      background: 'var(--g-tile-2)',
-      border: '1px solid var(--g-border-2)',
-      borderRadius: 'var(--r-lg)',
-      padding: 18,
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
-        <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--g-text-hi)' }}>{title}</h3>
-        {status === 'saving' && <span className="text-body-sm text-mid">Saving…</span>}
-        {status === 'saved' && <span className="text-body-sm text-emerald-400">✓ Saved</span>}
+    <section className="sl-panel">
+      <div className="sl-head">
+        <h3 className="sl-title">{title}</h3>
+        {status === 'saving' && <span className="sl-d" role="status" style={{ fontSize: 13 }}>Saving…</span>}
+        {status === 'saved' && <span role="status" style={{ fontSize: 13, color: 'var(--sl-ok-fg)' }}>Saved</span>}
       </div>
-      {children}
-    </div>
+      <div style={{ padding: '14px 20px 18px' }}>{children}</div>
+    </section>
   );
 }

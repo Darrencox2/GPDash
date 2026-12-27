@@ -2,30 +2,21 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/utils/supabase/client';
-import { confirmDialog, useToast } from '@/components/ui';
+import { confirmDialog, useToast, Skeleton } from '@/components/ui';
+import { PageTop, Panel, Chip } from '@/components/ui/slate';
 import AgendaDocument from './AgendaDocument';
+import { field, fieldSm, Label, ErrorNote, Empty, Check, ToneToggle, typeLabel } from './kit';
+import { fmt, fmtShort, plural, isOpenAction } from './overview';
 
 const OUTCOME_META = {
-  decision: { label: 'Decision', bg: 'rgba(16,185,129,0.15)', tx: 'var(--c-mint)' },
-  noted: { label: 'Noted', bg: 'rgba(148,163,184,0.15)', tx: 'var(--g-text-mid)' },
-  deferred: { label: 'Deferred', bg: 'rgba(251,191,36,0.15)', tx: 'var(--c-amber)' },
-  action: { label: 'Action', bg: 'rgba(96,165,250,0.15)', tx: 'var(--c-blue)' },
+  decision: { label: 'Decision', tone: 'ok' },
+  noted: { label: 'Noted', tone: 'mute' },
+  deferred: { label: 'Deferred', tone: 'tight' },
+  action: { label: 'Action', tone: 'over' },
 };
 
 const STATUSES = ['scheduled', 'in_progress', 'minuted', 'cancelled'];
 const STATUS_LABEL = { scheduled: 'Scheduled', in_progress: 'In progress', minuted: 'Minuted', cancelled: 'Cancelled' };
-
-const ACTION_STATUS_META = {
-  open: { label: 'Open', bg: 'rgba(96,165,250,0.15)', tx: 'var(--c-blue)' },
-  in_progress: { label: 'In progress', bg: 'rgba(251,191,36,0.15)', tx: 'var(--c-amber)' },
-  done: { label: 'Done', bg: 'rgba(16,185,129,0.15)', tx: 'var(--c-mint)' },
-  cancelled: { label: 'Cancelled', bg: 'rgba(148,163,184,0.15)', tx: 'var(--g-text-mid)' },
-};
-
-const inputStyle = {
-  width: '100%', padding: '8px 11px', borderRadius: 'var(--r-md)', fontSize: 14,
-  background: 'var(--g-field)', border: '1px solid var(--g-border)', color: 'var(--g-text-hi)',
-};
 
 export default function MeetingDetail({ meetingId, data, onBack }) {
   const supabase = createClient();
@@ -199,228 +190,229 @@ export default function MeetingDetail({ meetingId, data, onBack }) {
     } catch (e) { setError(e?.message || 'Could not save action'); load(); }
   };
 
+  const back = <button type="button" className="sl-btn" onClick={onBack}>Back to meetings</button>;
+
   if (!meeting) {
     return (
-      <div className="p-6">
-        <button onClick={onBack} style={backBtn}>← Back to meetings</button>
-        <div className="mt-5 text-mid">{error || 'Loading…'}</div>
+      <div>
+        <PageTop headline="Meetings." sub="Leadership only" actions={back} />
+        {error
+          ? <ErrorNote>{error}</ErrorNote>
+          : <Panel><div className="flex flex-col gap-2.5" style={{ padding: 20 }} aria-label="Loading">{[0, 1, 2].map((i) => <Skeleton key={i} variant="card" style={{ height: 52 }} />)}</div></Panel>}
       </div>
     );
   }
 
+  const openCount = actions.filter(isOpenAction).length;
+  const confirmedCount = items.filter((x) => x.item_status !== 'proposed').length;
+  const proposedCount = items.length - confirmedCount;
+  const whenLine = [fmt(meeting.meeting_date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), meeting.start_time ? String(meeting.start_time).slice(0, 5) : null, meeting.location].filter(Boolean).join(', ');
+
   return (
-    <div style={{ padding: 24, maxWidth: 920, margin: '0 auto' }}>
-      <div className="flex items-center justify-between gap-3">
-        <button onClick={onBack} style={backBtn}>← Back to meetings</button>
-        <button onClick={deleteMeeting} style={{ fontSize: 13, color: 'var(--c-red)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>Delete meeting</button>
-      </div>
-
-      {error && (
-        <div style={{ marginTop: 12, padding: '10px 14px', borderRadius: 'var(--r-md)', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', color: 'var(--c-red)', fontSize: 13 }}>
-          {error}
-        </div>
-      )}
-
-      {/* Header / meeting meta */}
-      <div style={{ marginTop: 14, padding: 18, borderRadius: 'var(--r-lg)', background: 'var(--g-card)', border: '1px solid var(--g-border)' }}>
-        <input
-          style={{ ...inputStyle, fontSize: 19, fontWeight: 600, border: '1px solid transparent', background: 'transparent', padding: '4px 6px' }}
-          value={meeting.title}
-          onChange={(e) => setMeeting((m) => ({ ...m, title: e.target.value }))}
-          onBlur={(e) => updateMeeting({ title: e.target.value.trim() || 'Untitled meeting' })}
-        />
-        <div className="flex gap-3 flex-wrap mt-2.5 items-center">
-          <input
-            style={{ ...inputStyle, width: 'auto' }}
-            type="date"
-            value={meeting.meeting_date || ''}
-            onChange={(e) => updateMeeting({ meeting_date: e.target.value })}
+    <div>
+      <PageTop
+        headline={`${(meeting.title || 'Untitled meeting').replace(/[.\s]+$/, '')}.`}
+        sub={['Leadership only', typeLabel(meeting.meeting_type), whenLine, STATUS_LABEL[meeting.status]].filter(Boolean).join(' · ')}
+        actions={<>
+          {back}
+          <AgendaDocument
+            meeting={meeting}
+            items={items}
+            actions={actions}
+            practiceName={data?._v4?.practiceName}
+            mode={meeting.status === 'minuted' ? 'minutes' : 'agenda'}
           />
-          <select
-            style={{ ...inputStyle, width: 'auto', cursor: 'pointer' }}
-            value={meeting.status}
-            onChange={(e) => updateMeeting({ status: e.target.value })}
-          >
-            {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
-          </select>
-        </div>
-      </div>
+        </>}
+      />
 
-      {/* Carried-forward open actions */}
-      {carried.length > 0 && (
-        <div style={{ marginTop: 22 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--g-text-mid)', marginBottom: 4 }}>
-            Open actions carried forward
+      <ErrorNote style={{ marginBottom: 14 }}>{error}</ErrorNote>
+
+      <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)', alignItems: 'start' }}>
+        {/* Agenda / minutes */}
+        <Panel
+          title="Agenda and minutes"
+          right={items.length ? [plural(confirmedCount, 'item'), proposedCount ? `${proposedCount} proposed` : null].filter(Boolean).join(', ') : null}
+        >
+          <div style={{ padding: '6px 20px 0' }}>
+            {items.map((it, idx) => (
+              <AgendaItem
+                key={it.id}
+                first={idx === 0}
+                item={it}
+                index={items.slice(0, idx + 1).filter((x) => x.item_status !== 'proposed').length}
+                actions={actions.filter((a) => a.agenda_item_id === it.id)}
+                onUpdate={(patch) => updateItem(it.id, patch)}
+                onDelete={() => deleteItem(it.id)}
+                onAddAction={(desc) => addAction(it.id, desc)}
+                onUpdateAction={updateAction}
+              />
+            ))}
+            {items.length === 0 && <Empty title="No agenda items yet">Add the first item below.</Empty>}
           </div>
-          <div className="text-body-sm text-mid mb-2.5">
-            Still open from previous meetings. Update or complete them here.
+
+          {/* Add agenda item */}
+          <div className="flex gap-2 flex-wrap" style={{ padding: '12px 20px 16px', borderTop: '1px solid var(--sl-line)', marginTop: 6 }}>
+            <input
+              style={{ ...field, flex: '1 1 240px', width: 'auto' }}
+              aria-label="New agenda item"
+              value={newItem}
+              onChange={(e) => setNewItem(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') addItem('confirmed'); }}
+              placeholder="Add an agenda item, or propose a point for discussion"
+            />
+            <button type="button" className="sl-btn" onClick={() => addItem('proposed')}>Propose</button>
+            <button type="button" className="sl-btn sl-btn-primary" onClick={() => addItem('confirmed')}>Add</button>
           </div>
-          <div className="flex flex-col gap-2">
-            {carried.map((a) => {
-              const done = a.status === 'done';
-              const inProgress = a.status === 'in_progress';
-              const from = a.meetings;
-              return (
-                <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '10px 14px', borderRadius: 'var(--r-md)', background: done ? 'var(--g-tile)' : 'var(--g-card)', border: `1px solid ${done ? 'var(--g-border)' : 'rgba(251,191,36,0.3)'}`, opacity: done ? 0.62 : 1, transition: 'opacity 0.2s' }}>
-                  <button
-                    onClick={() => updateCarried(a.id, { status: done ? 'open' : 'done' })}
-                    title={done ? 'Mark as not done' : 'Mark as done'}
-                    aria-label={done ? 'Mark as not done' : 'Mark as done'}
-                    style={{ flexShrink: 0, width: 26, height: 26, borderRadius: 'var(--r-md)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: done ? '#10b981' : 'transparent', border: `2px solid ${done ? '#10b981' : 'var(--g-border-strong, #94a3b8)'}` }}
-                  >
-                    {done && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>}
-                  </button>
-                  <span style={{ flex: 1, fontSize: 14, color: 'var(--g-text-hi)', textDecoration: done ? 'line-through' : 'none' }}>{a.description}</span>
-                  {done ? (
-                    <button onClick={() => updateCarried(a.id, { status: 'open' })} style={{ flexShrink: 0, fontSize: 12, fontWeight: 600, color: 'var(--accent, #6366f1)', background: 'none', border: 'none', cursor: 'pointer' }}>Undo</button>
-                  ) : (
-                    <button
-                      onClick={() => updateCarried(a.id, { status: inProgress ? 'open' : 'in_progress' })}
-                      style={{ flexShrink: 0, fontSize: 13, fontWeight: 600, padding: '6px 12px', borderRadius: 'var(--r-pill)', cursor: 'pointer', minHeight: 34, background: inProgress ? 'rgba(251,191,36,0.15)' : 'var(--g-field)', color: inProgress ? 'var(--c-amber)' : 'var(--g-text-mid)', border: `1px solid ${inProgress ? 'rgba(251,191,36,0.35)' : 'var(--g-border)'}` }}
-                    >{inProgress ? 'In progress' : 'Start'}</button>
-                  )}
-                  {a.assignee_name && <span style={{ flexShrink: 0, fontSize: 12, color: 'var(--g-text-mid)' }}>{a.assignee_name}</span>}
-                  {from?.meeting_date && (
-                    <span style={{ flexShrink: 0, fontSize: 12, color: 'var(--g-text-mid)' }}>
-                      from {new Date(from.meeting_date + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
-                    </span>
-                  )}
+        </Panel>
+
+        <div className="sl-grid" style={{ minWidth: 0 }}>
+          {/* Header / meeting meta */}
+          <Panel title="Details">
+            <div style={{ padding: '14px 20px 16px' }}>
+              <Label>Title</Label>
+              <input
+                style={field}
+                aria-label="Meeting title"
+                value={meeting.title}
+                onChange={(e) => setMeeting((m) => ({ ...m, title: e.target.value }))}
+                onBlur={(e) => updateMeeting({ title: e.target.value.trim() || 'Untitled meeting' })}
+              />
+              <div className="flex gap-3 flex-wrap mt-3">
+                <div style={{ flex: '1 1 150px' }}>
+                  <Label>Date</Label>
+                  <input
+                    style={field}
+                    type="date"
+                    aria-label="Meeting date"
+                    value={meeting.meeting_date || ''}
+                    onChange={(e) => updateMeeting({ meeting_date: e.target.value })}
+                  />
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+                <div style={{ flex: '1 1 150px' }}>
+                  <Label>Status</Label>
+                  <select
+                    style={{ ...field, cursor: 'pointer' }}
+                    aria-label="Meeting status"
+                    value={meeting.status}
+                    onChange={(e) => updateMeeting({ status: e.target.value })}
+                  >
+                    {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="sl-sb" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--sl-line)' }}>
+                <span className="sl-d" style={{ fontSize: 13 }}>Deleting removes the agenda and minutes.</span>
+                <button type="button" className="sl-btn sl-btn-sm" onClick={deleteMeeting} style={{ color: 'var(--sl-short-fg)' }}>Delete meeting</button>
+              </div>
+            </div>
+          </Panel>
 
-      {/* Agenda / minutes */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', margin: '24px 0 12px' }}>
-        <div style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--g-text-mid)' }}>
-          Agenda &amp; minutes
-        </div>
-        <AgendaDocument
-          meeting={meeting}
-          items={items}
-          actions={actions}
-          practiceName={data?._v4?.practiceName}
-          mode={meeting.status === 'minuted' ? 'minutes' : 'agenda'}
-        />
-      </div>
-      <div className="flex flex-col gap-2.5">
-        {items.map((it, idx) => (
-          <AgendaItem
-            key={it.id}
-            item={it}
-            index={items.slice(0, idx + 1).filter((x) => x.item_status !== 'proposed').length}
-            actions={actions.filter((a) => a.agenda_item_id === it.id)}
-            onUpdate={(patch) => updateItem(it.id, patch)}
-            onDelete={() => deleteItem(it.id)}
-            onAddAction={(desc) => addAction(it.id, desc)}
-            onUpdateAction={updateAction}
-          />
-        ))}
-        {items.length === 0 && (
-          <div className="text-mid text-body px-0.5 py-2">
-            No agenda items yet. Add the first item below.
-          </div>
-        )}
-      </div>
+          {/* Carried-forward open actions */}
+          {carried.length > 0 && (
+            <Panel title="Carried forward" right={<Chip tone="tight">{carried.filter(isOpenAction).length} open</Chip>}>
+              <div style={{ padding: '10px 20px 10px' }}>
+                <p className="sl-d" style={{ fontSize: 13, margin: '0 0 4px' }}>Still open from previous meetings. Update or complete them here.</p>
+                {carried.map((a, i) => {
+                  const done = a.status === 'done';
+                  const inProgress = a.status === 'in_progress';
+                  const from = a.meetings;
+                  return (
+                    <div key={a.id} className="flex items-center gap-3 flex-wrap" style={{ padding: '10px 0', borderTop: i ? '1px solid var(--sl-line)' : 0, opacity: done ? 0.62 : 1, transition: 'opacity 0.2s' }}>
+                      <Check size={26} done={done} onClick={() => updateCarried(a.id, { status: done ? 'open' : 'done' })} />
+                      <span style={{ flex: '1 1 150px', minWidth: 0, lineHeight: 1.35 }}>
+                        <span className="block" style={{ color: 'var(--g-text-hi)', textDecoration: done ? 'line-through' : 'none', overflowWrap: 'anywhere' }}>{a.description}</span>
+                        {(a.assignee_name || from?.meeting_date) && (
+                          <span className="sl-d block" style={{ fontSize: 13 }}>
+                            {[a.assignee_name, from?.meeting_date ? `from ${fmtShort(from.meeting_date)}` : null].filter(Boolean).join(', ')}
+                          </span>
+                        )}
+                      </span>
+                      {done ? (
+                        <button type="button" className="sl-btn sl-btn-sm" onClick={() => updateCarried(a.id, { status: 'open' })}>Undo</button>
+                      ) : (
+                        <ToneToggle on={inProgress} tone="tight" onClick={() => updateCarried(a.id, { status: inProgress ? 'open' : 'in_progress' })}>
+                          {inProgress ? 'In progress' : 'Start'}
+                        </ToneToggle>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </Panel>
+          )}
 
-      {/* Add agenda item */}
-      <div className="flex gap-2 mt-3">
-        <input
-          style={inputStyle}
-          value={newItem}
-          onChange={(e) => setNewItem(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') addItem('confirmed'); }}
-          placeholder="Add an agenda item, or propose a point for discussion"
-        />
-        <button onClick={() => addItem('proposed')} style={{ flexShrink: 0, padding: '8px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--g-border)', background: 'transparent', color: 'var(--g-text-mid)', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Propose</button>
-        <button onClick={() => addItem('confirmed')} style={{ flexShrink: 0, padding: '8px 16px', borderRadius: 'var(--r-md)', border: 'none', background: 'var(--accent, #6366f1)', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Add</button>
+          {/* All actions from this meeting */}
+          <Panel title="Action log" right={actions.length ? `${openCount} open of ${actions.length}` : null}>
+            <div style={{ padding: '6px 20px 10px' }}>
+              {actions.length === 0 ? (
+                <Empty title="No actions yet">Add actions against an agenda item: open it with Minute.</Empty>
+              ) : actions.map((a, i) => (
+                <ActionRow key={a.id} first={i === 0} action={a} onUpdate={(patch) => updateAction(a.id, patch)} />
+              ))}
+            </div>
+          </Panel>
+        </div>
       </div>
-
-      {/* All actions from this meeting */}
-      <SectionTitle>Action log</SectionTitle>
-      {actions.length === 0 ? (
-        <div className="text-mid text-body">
-          No actions yet. Add actions against an agenda item above.
-        </div>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {actions.map((a) => (
-            <ActionRow key={a.id} action={a} onUpdate={(patch) => updateAction(a.id, patch)} />
-          ))}
-        </div>
-      )}
     </div>
   );
 }
 
-function SectionTitle({ children }) {
-  return (
-    <div style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--g-text-mid)', margin: '24px 0 12px' }}>
-      {children}
-    </div>
-  );
-}
+// The agenda title is edited in place and reads as a heading, so it must not
+// take the boxed look the theme gives every input (that rule is !important).
+const bare = (el) => {
+  if (!el) return;
+  el.style.setProperty('background', 'transparent', 'important');
+  el.style.setProperty('border-color', 'transparent', 'important');
+};
 
-function AgendaItem({ item, index, actions, onUpdate, onDelete, onAddAction, onUpdateAction }) {
+function AgendaItem({ item, index, first, actions, onUpdate, onDelete, onAddAction, onUpdateAction }) {
   const [expanded, setExpanded] = useState(false);
   const [actionText, setActionText] = useState('');
   const outcome = item.outcome ? OUTCOME_META[item.outcome] : null;
   const proposed = item.item_status === 'proposed';
 
   return (
-    <div style={{ borderRadius: 'var(--r-lg)', background: 'var(--g-card)', border: `1px solid ${proposed ? 'rgba(251,191,36,0.4)' : 'var(--g-border)'}`, overflow: 'hidden' }}>
-      <div className="flex items-center gap-2.5 px-3.5 py-3">
-        <span style={{ flexShrink: 0, width: 22, height: 22, borderRadius: 'var(--r-sm)', background: 'var(--g-tile)', color: 'var(--g-text-mid)', fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{proposed ? '·' : index}</span>
+    <div style={{ borderTop: first ? 0 : '1px solid var(--sl-line)' }}>
+      <div className="flex items-center gap-2.5 flex-wrap" style={{ padding: '10px 0', minHeight: 44 }}>
+        <span className="sl-in sl-h" aria-hidden="true" style={{ flex: 'none', width: 30, height: 30, borderRadius: 8, fontSize: 13, fontWeight: 600, color: proposed ? 'var(--sl-tight-fg)' : 'var(--g-text-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{proposed ? '·' : index}</span>
         <input
-          style={{ flex: 1, fontSize: 15, fontWeight: 600, background: 'transparent', border: 'none', color: 'var(--g-text-hi)', padding: '2px 0', outline: 'none' }}
+          aria-label={`Agenda item ${proposed ? 'proposed' : index} title`}
+          ref={bare}
+          style={{ flex: '1 1 180px', minWidth: 0, minHeight: 34, fontSize: 15, fontWeight: 600, background: 'transparent', border: 'none', color: 'var(--g-text-max)', padding: '2px 0', outline: 'none' }}
           value={item.title}
           onChange={(e) => onUpdate({ title: e.target.value })}
           onBlur={(e) => onUpdate({ title: e.target.value.trim() || 'Untitled item' })}
         />
         {proposed && (
           <>
-            <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--r-pill)', background: 'rgba(251,191,36,0.15)', color: 'var(--c-amber)' }}>
-              Proposed{item.added_by_name ? ` · ${item.added_by_name.split('@')[0]}` : ''}
-            </span>
-            <button onClick={() => onUpdate({ item_status: 'confirmed' })} style={{ ...miniBtn, color: 'var(--c-mint)', borderColor: 'rgba(16,185,129,0.3)' }}>Add to agenda</button>
+            <Chip tone="tight">Proposed{item.added_by_name ? ` · ${item.added_by_name.split('@')[0]}` : ''}</Chip>
+            <button type="button" className="sl-btn sl-btn-sm" onClick={() => onUpdate({ item_status: 'confirmed' })} style={{ color: 'var(--sl-ok-fg)' }}>Add to agenda</button>
           </>
         )}
-        {!proposed && outcome && (
-          <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--r-pill)', background: outcome.bg, color: outcome.tx }}>{outcome.label}</span>
-        )}
-        <button onClick={() => setExpanded((v) => !v)} style={miniBtn}>{expanded ? 'Close' : 'Minute'}</button>
+        {!proposed && outcome && <Chip tone={outcome.tone}>{outcome.label}</Chip>}
+        {!expanded && actions.length > 0 && <span className="sl-d" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{plural(actions.length, 'action')}</span>}
+        <button type="button" className="sl-btn sl-btn-sm" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>{expanded ? 'Close' : 'Minute'}</button>
       </div>
 
       {expanded && (
-        <div style={{ padding: '0 14px 14px', borderTop: '1px solid var(--g-border)' }}>
-          <div className="mt-3">
-            <label style={miniLabel}>Discussion / minute</label>
+        <div className="sl-in" style={{ padding: '14px 16px', marginBottom: 12 }}>
+          <div>
+            <Label>Discussion / minute</Label>
             <textarea
-              style={{ ...inputStyle, minHeight: 80, resize: 'vertical', fontFamily: 'inherit' }}
+              style={{ ...field, minHeight: 88, padding: '10px 12px', resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.45 }}
               defaultValue={item.minute_note || ''}
               onBlur={(e) => onUpdate({ minute_note: e.target.value })}
               placeholder="What was discussed and agreed…"
             />
           </div>
           <div className="mt-3">
-            <label style={miniLabel}>Outcome</label>
+            <Label>Outcome</Label>
             <div className="flex gap-1.5 flex-wrap">
               {Object.keys(OUTCOME_META).map((key) => {
                 const active = item.outcome === key;
                 const meta = OUTCOME_META[key];
                 return (
-                  <button
-                    key={key}
-                    onClick={() => onUpdate({ outcome: active ? null : key })}
-                    style={{
-                      fontSize: 12, fontWeight: 600, padding: '4px 12px', borderRadius: 'var(--r-pill)', cursor: 'pointer',
-                      background: active ? meta.bg : 'transparent',
-                      color: active ? meta.tx : 'var(--g-text-mid)',
-                      border: `1px solid ${active ? 'transparent' : 'var(--g-border)'}`,
-                    }}
-                  >{meta.label}</button>
+                  <ToneToggle key={key} on={active} tone={meta.tone} onClick={() => onUpdate({ outcome: active ? null : key })}>{meta.label}</ToneToggle>
                 );
               })}
             </div>
@@ -428,27 +420,26 @@ function AgendaItem({ item, index, actions, onUpdate, onDelete, onAddAction, onU
 
           {/* Actions for this item */}
           <div className="mt-3.5">
-            <label style={miniLabel}>Actions from this item</label>
+            <Label>Actions from this item</Label>
             {actions.length > 0 && (
-              <div className="flex flex-col gap-1.5 mb-2">
-                {actions.map((a) => (
-                  <ActionRow key={a.id} action={a} compact onUpdate={(patch) => onUpdateAction(a.id, patch)} />
+              <div style={{ marginBottom: 8 }}>
+                {actions.map((a, i) => (
+                  <ActionRow key={a.id} first={i === 0} action={a} onUpdate={(patch) => onUpdateAction(a.id, patch)} />
                 ))}
               </div>
             )}
-            <div className="flex gap-2">
-              <input
-                style={inputStyle}
-                value={actionText}
-                onChange={(e) => setActionText(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { onAddAction(actionText); setActionText(''); } }}
-                placeholder="Add an action and press Enter"
-              />
-            </div>
+            <input
+              style={field}
+              aria-label="New action for this item"
+              value={actionText}
+              onChange={(e) => setActionText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { onAddAction(actionText); setActionText(''); } }}
+              placeholder="Add an action and press Enter"
+            />
           </div>
 
           <div className="mt-3 text-right">
-            <button onClick={onDelete} style={{ ...miniBtn, color: 'var(--c-red)', borderColor: 'rgba(239,68,68,0.3)' }}>Delete item</button>
+            <button type="button" className="sl-btn sl-btn-sm" onClick={onDelete} style={{ color: 'var(--sl-short-fg)' }}>Delete item</button>
           </div>
         </div>
       )}
@@ -456,33 +447,25 @@ function AgendaItem({ item, index, actions, onUpdate, onDelete, onAddAction, onU
   );
 }
 
-function ActionRow({ action, onUpdate, compact }) {
+function ActionRow({ action, onUpdate, first }) {
   const done = action.status === 'done';
   const inProgress = action.status === 'in_progress';
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: compact ? '8px 10px' : '10px 14px', borderRadius: 'var(--r-md)', background: compact ? 'var(--g-tile)' : 'var(--g-card)', border: '1px solid var(--g-border)', opacity: done ? 0.62 : 1, transition: 'opacity 0.2s' }}>
-      <h1 className="sr-only">Meetings</h1>
-      <button
-        onClick={() => onUpdate({ status: done ? 'open' : 'done' })}
-        title={done ? 'Mark as not done' : 'Mark as done'}
-        aria-label={done ? 'Mark as not done' : 'Mark as done'}
-        style={{ flexShrink: 0, width: 26, height: 26, borderRadius: 'var(--r-md)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: done ? '#10b981' : 'transparent', border: `2px solid ${done ? '#10b981' : 'var(--g-border-strong, #94a3b8)'}` }}
-      >
-        {done && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>}
-      </button>
-      <span style={{ flex: 1, fontSize: 14, color: 'var(--g-text-hi)', textDecoration: done ? 'line-through' : 'none' }}>
+    <div className="flex items-center gap-2.5 flex-wrap" style={{ padding: '10px 0', borderTop: first ? 0 : '1px solid var(--sl-line)', opacity: done ? 0.62 : 1, transition: 'opacity 0.2s' }}>
+      <Check size={26} done={done} onClick={() => onUpdate({ status: done ? 'open' : 'done' })} />
+      <span style={{ flex: '1 1 150px', minWidth: 0, color: 'var(--g-text-hi)', textDecoration: done ? 'line-through' : 'none', overflowWrap: 'anywhere' }}>
         {action.description}
       </span>
       {done ? (
-        <button onClick={() => onUpdate({ status: 'open' })} style={{ flexShrink: 0, fontSize: 12, fontWeight: 600, color: 'var(--accent, #6366f1)', background: 'none', border: 'none', cursor: 'pointer' }}>Undo</button>
+        <button type="button" className="sl-btn sl-btn-sm" onClick={() => onUpdate({ status: 'open' })}>Undo</button>
       ) : (
         <>
-          <button
-            onClick={() => onUpdate({ status: inProgress ? 'open' : 'in_progress' })}
-            style={{ flexShrink: 0, fontSize: 13, fontWeight: 600, padding: '6px 12px', borderRadius: 'var(--r-pill)', cursor: 'pointer', minHeight: 34, background: inProgress ? 'rgba(251,191,36,0.15)' : 'var(--g-field)', color: inProgress ? 'var(--c-amber)' : 'var(--g-text-mid)', border: `1px solid ${inProgress ? 'rgba(251,191,36,0.35)' : 'var(--g-border)'}` }}
-          >{inProgress ? 'In progress' : 'Start'}</button>
+          <ToneToggle on={inProgress} tone="tight" onClick={() => onUpdate({ status: inProgress ? 'open' : 'in_progress' })}>
+            {inProgress ? 'In progress' : 'Start'}
+          </ToneToggle>
           <input
-            style={{ flexShrink: 0, width: 140, fontSize: 13, padding: '7px 10px', borderRadius: 'var(--r-md)', minHeight: 34, background: 'var(--g-field)', border: '1px solid var(--g-border)', color: 'var(--g-text-hi)' }}
+            style={{ ...fieldSm, flex: 'none', width: 140 }}
+            aria-label="Assigned to"
             value={action.assignee_name || ''}
             onChange={(e) => onUpdate({ assignee_name: e.target.value })}
             placeholder="Assign to…"
@@ -492,12 +475,3 @@ function ActionRow({ action, onUpdate, compact }) {
     </div>
   );
 }
-
-const backBtn = {
-  fontSize: 13, color: 'var(--g-text-mid)', background: 'none', border: 'none', cursor: 'pointer', padding: 0,
-};
-const miniBtn = {
-  flexShrink: 0, fontSize: 13, fontWeight: 600, padding: '8px 14px', borderRadius: 'var(--r-md)', minHeight: 36,
-  background: 'transparent', border: '1px solid var(--g-border)', color: 'var(--g-text-mid)', cursor: 'pointer',
-};
-const miniLabel = { fontSize: 12, fontWeight: 600, color: 'var(--g-text-mid)', marginBottom: 5, display: 'block' };

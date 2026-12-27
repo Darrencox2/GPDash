@@ -3,16 +3,18 @@ import { useMemo } from 'react';
 import { getHuddleCapacity } from '@/lib/huddle';
 import { matchesStaffMember, toHuddleDateStr } from '@/lib/data';
 
-export default function RoutineWaitTime({ data, huddleData, routineOverrides }) {
+// Working days until the 1st, 10th and 50th routine GP appointment.
+// Null when there is no upload or no GP on the register.
+export function useRoutineWaits(data, huddleData, routineOverrides) {
   const hs = useMemo(() => data?.huddleSettings || {}, [data?.huddleSettings]);
 
-  const ensureArray = (val) => { if (!val) return []; if (Array.isArray(val)) return val; return Object.values(val); };
-  const gpClinicians = useMemo(() =>
-    ensureArray(data?.clinicians).filter(c => c.status !== 'left' && c.status !== 'administrative' && c.group === 'gp'),
-    [data?.clinicians]
-  );
+  const gpClinicians = useMemo(() => {
+    const val = data?.clinicians;
+    const list = !val ? [] : Array.isArray(val) ? val : Object.values(val);
+    return list.filter(c => c.status !== 'left' && c.status !== 'administrative' && c.group === 'gp');
+  }, [data?.clinicians]);
 
-  const waits = useMemo(() => {
+  return useMemo(() => {
     if (!huddleData || gpClinicians.length === 0) return null;
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const slotsByDay = []; // { date, workingDayOffset, count }
@@ -54,42 +56,39 @@ export default function RoutineWaitTime({ data, huddleData, routineOverrides }) 
       total: slotsByDay.reduce((s, d) => s + d.count, 0),
     };
   }, [huddleData, hs, routineOverrides, gpClinicians]);
+}
 
+// How one wait reads: the number, its unit and the state it is in.
+export function formatWait(w) {
+  if (!w) return { num: '–', unit: '', label: 'none in 60 days', tone: null };
+  const days = w.days;
+  if (days === 0) return { num: 'Today', unit: '', label: '', tone: 'ok' };
+  if (days === 1) return { num: '1', unit: 'day', label: 'working day', tone: 'ok' };
+  return { num: `${days}`, unit: 'days', label: 'working days', tone: days <= 3 ? 'ok' : days <= 7 ? 'tight' : 'short' };
+}
+export const waitDate = (w) => (w?.date ? w.date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '');
+
+const TONE_FG = { ok: 'var(--sl-ok-fg)', tight: 'var(--sl-tight-fg)', short: 'var(--sl-short-fg)' };
+
+// The three waits as one strip, drawn inside the Routine capacity panel.
+export default function RoutineWaitTime({ waits }) {
   if (!waits) return null;
-
-  const formatWait = (w) => {
-    if (!w) return { num: '—', label: 'none in 60d', colour: '#64748b' };
-    const days = w.days;
-    if (days === 0) return { num: 'Today', label: '', colour: 'var(--c-green)' };
-    if (days === 1) return { num: '1', label: 'working day', colour: 'var(--c-green)' };
-    return { num: `${days}`, label: 'working days', colour: days <= 3 ? 'var(--c-green)' : days <= 7 ? 'var(--c-amber)' : 'var(--c-red)' };
-  };
-
   const cards = [
     { title: 'Next available', wait: waits.next, sub: 'soonest GP slot' },
     { title: '10th appointment', wait: waits.tenth, sub: 'realistic booking' },
     { title: '50th appointment', wait: waits.fiftieth, sub: 'capacity health' },
   ];
-
   return (
-    <div className="rounded-xl overflow-hidden glass">
-      <div className="px-4 py-2.5 glass-header hdr-blue">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="font-heading text-base font-medium text-slate-200">Routine GP wait times</h2>
-            <div className="text-sm text-slate-400">Working days until next available routine GP appointments</div>
-          </div>
-        </div>
-      </div>
-      <div className="grid grid-cols-3 divide-x divide-white/5">
-        {cards.map((c, i) => {
+    <div style={{ padding: '12px 14px 14px', borderTop: '1px solid var(--sl-line)' }}>
+      <div className="sl-k" style={{ padding: '0 6px 8px' }} title="Working days until the next available routine GP appointments">Routine GP wait · working days</div>
+      <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+        {cards.map((c) => {
           const f = formatWait(c.wait);
           return (
-            <div key={i} className="p-3 sm:p-4 text-center">
-              <div className="text-sm sm:text-sm text-slate-400 mb-1">{c.title}</div>
-              <div className="font-mono-data text-2xl sm:text-3xl font-bold leading-none" style={{ color: f.colour }}>{f.num}</div>
-              <div className="text-sm text-slate-400 mt-1">{f.label || c.sub}</div>
-              {c.wait?.date && <div className="text-sm text-slate-400 mt-0.5">{c.wait.date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}</div>}
+            <div key={c.title} className="sl-in" style={{ padding: '8px 10px', textAlign: 'center', lineHeight: 1.3 }}>
+              <div className="sl-d" style={{ fontSize: 12 }}>{c.title}</div>
+              <div className="sl-h" style={{ fontSize: 22, fontWeight: 500, color: TONE_FG[f.tone] || 'var(--g-text-max)' }}>{f.num}</div>
+              <div className="sl-d" style={{ fontSize: 12 }}>{f.label || c.sub}{c.wait?.date && ` · ${waitDate(c.wait)}`}</div>
             </div>
           );
         })}

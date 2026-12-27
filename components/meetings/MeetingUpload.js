@@ -3,20 +3,8 @@
 import { useState, useRef } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { useToast } from '@/components/ui';
-
-const MEETING_TYPES = [
-  { id: 'partners', label: 'Partners' },
-  { id: 'practice', label: 'Practice' },
-  { id: 'clinical_governance', label: 'Clinical governance' },
-  { id: 'plt', label: 'PLT / learning time' },
-  { id: 'other', label: 'Other' },
-];
-
-const inputStyle = {
-  width: '100%', padding: '8px 11px', borderRadius: 'var(--r-md)', fontSize: 14,
-  background: 'var(--g-field)', border: '1px solid var(--g-border)', color: 'var(--g-text-hi)',
-};
-
+import { Panel, Chip } from '@/components/ui/slate';
+import { MEETING_TYPES, field, Label, ErrorNote, Empty } from './kit';
 
 // Status per file: pending | extracting | review | filing | done | error
 export default function MeetingUpload({ data, onFiled }) {
@@ -159,37 +147,39 @@ export default function MeetingUpload({ data, onFiled }) {
     setRows((r) => r.map((row) => (row.id === id ? { ...row, result: { ...row.result, ...patch } } : row)));
 
   return (
-    <div>
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <p style={{ fontSize: 13, color: 'var(--g-text-mid)', margin: 0, maxWidth: 560 }}>
-          Upload past agendas or minutes (.docx or .pdf). Each is read automatically — check the date and details, then file it. Nothing is saved until you confirm.
-        </p>
-        <button onClick={() => fileRef.current?.click()} style={primaryBtn}>Choose files</button>
+    <Panel
+      title="Import"
+      sub="Past agendas and minutes, .docx or .pdf"
+      right={<>
+        <button type="button" className="sl-btn sl-btn-primary" onClick={() => fileRef.current?.click()}>Choose files</button>
         <input ref={fileRef} type="file" accept=".docx,.pdf" multiple onChange={onPick} className="hidden" />
-      </div>
+      </>}
+    >
+      <div style={{ padding: '12px 20px 14px' }}>
+        <p className="sl-d" style={{ fontSize: 13, margin: 0, maxWidth: 640 }}>
+          Upload past agendas or minutes (.docx or .pdf). Each is read automatically. Check the date and details, then file it. Nothing is saved until you confirm.
+        </p>
+        <ErrorNote style={{ marginTop: 12 }}>{globalError}</ErrorNote>
 
-      {globalError && (
-        <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 'var(--r-md)', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', color: 'var(--c-red)', fontSize: 13 }}>{globalError}</div>
-      )}
+        {rows.length === 0 && (
+          <Empty title="No files yet" style={{ marginTop: 12, border: '1px dashed var(--sl-btn-bd)', borderRadius: 12 }}>
+            Choose .docx or .pdf agendas and minutes to import.
+          </Empty>
+        )}
 
-      {rows.length === 0 && (
-        <div style={{ padding: 28, borderRadius: 'var(--r-lg)', background: 'var(--g-tile)', border: '1px dashed var(--g-border)', textAlign: 'center', color: 'var(--g-text-mid)', fontSize: 13 }}>
-          No files yet. Choose .docx or .pdf agendas and minutes to import.
+        <div className="flex flex-col gap-3" style={{ marginTop: rows.length ? 12 : 0 }}>
+          {rows.map((row) => (
+            <UploadRow
+              key={row.id}
+              row={row}
+              onFile={() => fileOne(row)}
+              onRetry={() => extractOne(row)}
+              onChange={(patch) => updateResult(row.id, patch)}
+            />
+          ))}
         </div>
-      )}
-
-      <div className="flex flex-col gap-3">
-        {rows.map((row) => (
-          <UploadRow
-            key={row.id}
-            row={row}
-            onFile={() => fileOne(row)}
-            onRetry={() => extractOne(row)}
-            onChange={(patch) => updateResult(row.id, patch)}
-          />
-        ))}
       </div>
-    </div>
+    </Panel>
   );
 }
 
@@ -197,49 +187,49 @@ function UploadRow({ row, onFile, onRetry, onChange }) {
   const { status, result, error, name } = row;
 
   return (
-    <div style={{ borderRadius: 'var(--r-lg)', background: 'var(--g-card)', border: '1px solid var(--g-border)', overflow: 'hidden' }}>
-      <div className="flex items-center justify-between gap-2.5 px-3.5 py-3">
-        <div className="min-w-0">
-          <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--g-text-hi)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</div>
-          <div className="text-meta text-mid mt-0.5">
+    <div className="sl-in" style={{ overflow: 'hidden' }}>
+      <div className="sl-sb flex-wrap" style={{ padding: '12px 16px', minHeight: 44 }}>
+        <div className="min-w-0" style={{ flex: '1 1 200px', lineHeight: 1.35 }}>
+          <b className="block truncate" style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{name}</b>
+          <span className="sl-d block" style={{ fontSize: 13 }}>
+            {status === 'pending' && 'Waiting…'}
             {status === 'extracting' && 'Reading document…'}
-            {status === 'review' && result && (
-              <span>Detected · confidence {result.confidence}</span>
-            )}
+            {status === 'review' && result && <span>Detected · confidence {result.confidence}</span>}
             {status === 'filing' && 'Filing…'}
-            {status === 'done' && <span className="text-emerald-300">Filed ✓</span>}
-            {status === 'error' && <span className="text-red-300">{error}</span>}
-          </div>
+            {status === 'done' && 'Filed with its agenda items and actions'}
+            {status === 'error' && <span role="alert" style={{ color: 'var(--sl-short-fg)' }}>{error}</span>}
+          </span>
         </div>
-        {status === 'error' && <button onClick={onRetry} style={ghostBtn}>Retry</button>}
-        {status === 'review' && <button onClick={onFile} style={primaryBtn}>File meeting</button>}
+        {status === 'done' && <Chip tone="ok">Filed</Chip>}
+        {status === 'error' && <button type="button" className="sl-btn sl-btn-sm" onClick={onRetry}>Retry</button>}
+        {status === 'review' && <button type="button" className="sl-btn sl-btn-primary" onClick={onFile}>File meeting</button>}
       </div>
 
       {status === 'review' && result && (
-        <div style={{ padding: '0 14px 14px', borderTop: '1px solid var(--g-border)' }}>
-          {error && <div style={{ margin: '10px 0', padding: '8px 12px', borderRadius: 'var(--r-md)', background: 'rgba(239,68,68,0.1)', color: 'var(--c-red)', fontSize: 13 }}>{error}</div>}
+        <div style={{ padding: '0 16px 14px', borderTop: '1px solid var(--sl-line)' }}>
+          <ErrorNote style={{ marginTop: 12 }}>{error}</ErrorNote>
           {result.confidence === 'low' && (
-            <div style={{ margin: '12px 0 0', padding: '8px 12px', borderRadius: 'var(--r-md)', background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.25)', color: 'var(--c-amber)', fontSize: 13 }}>
-              Low confidence on the date — please check it carefully before filing.
+            <div style={{ marginTop: 12, padding: '10px 14px', borderRadius: 10, background: 'var(--sl-tight-soft)', color: 'var(--sl-tight-fg)', fontSize: 13 }}>
+              Low confidence on the date. Please check it carefully before filing.
             </div>
           )}
           <div className="flex gap-3 flex-wrap mt-3">
             <div style={{ flex: '1 1 150px' }}>
-              <label style={miniLabel}>Date</label>
-              <input style={inputStyle} type="date" value={result.meeting_date} onChange={(e) => onChange({ meeting_date: e.target.value })} />
+              <Label>Date</Label>
+              <input style={field} type="date" value={result.meeting_date} onChange={(e) => onChange({ meeting_date: e.target.value })} />
             </div>
             <div style={{ flex: '1 1 150px' }}>
-              <label style={miniLabel}>Type</label>
-              <select style={{ ...inputStyle, cursor: 'pointer' }} value={result.meeting_type} onChange={(e) => onChange({ meeting_type: e.target.value })}>
-                {MEETING_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+              <Label>Type</Label>
+              <select style={{ ...field, cursor: 'pointer' }} value={result.meeting_type} onChange={(e) => onChange({ meeting_type: e.target.value })}>
+                {MEETING_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
               </select>
             </div>
             <div style={{ flex: '2 1 220px' }}>
-              <label style={miniLabel}>Title</label>
-              <input style={inputStyle} value={result.title} onChange={(e) => onChange({ title: e.target.value })} />
+              <Label>Title</Label>
+              <input style={field} value={result.title} onChange={(e) => onChange({ title: e.target.value })} />
             </div>
           </div>
-          <div className="mt-3 text-body-sm text-mid">
+          <div className="mt-3 sl-d" style={{ fontSize: 13 }}>
             {result.agenda_items.length} agenda item{result.agenda_items.length === 1 ? '' : 's'}
             {result.actions.length > 0 && ` · ${result.actions.length} action${result.actions.length === 1 ? '' : 's'}`} detected.
             They will be filed with the meeting.
@@ -249,13 +239,3 @@ function UploadRow({ row, onFile, onRetry, onChange }) {
     </div>
   );
 }
-
-const primaryBtn = {
-  flexShrink: 0, padding: '8px 14px', borderRadius: 'var(--r-md)', border: 'none',
-  background: 'var(--accent, #6366f1)', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer',
-};
-const ghostBtn = {
-  flexShrink: 0, padding: '7px 12px', borderRadius: 'var(--r-md)', border: '1px solid var(--g-border)',
-  background: 'transparent', color: 'var(--g-text-mid)', fontSize: 13, cursor: 'pointer',
-};
-const miniLabel = { fontSize: 12, fontWeight: 600, color: 'var(--g-text-mid)', marginBottom: 5, display: 'block' };

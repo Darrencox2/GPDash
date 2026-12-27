@@ -31,6 +31,28 @@ function practiceInitials(name) {
 // SectionTabs, not as nested sidebar rows, so the rail stays eight items
 // tall. A parent is lit for any of its children. The section ids are the
 // ones that have always been used, so old links and bookmarks still land.
+// Outline icons, as drawn in the designs. Today is the one filled mark.
+const LINE_ICONS = {
+  'huddle-today': 'M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z',
+  'buddy-cover': 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  'huddle-forward': 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+  'team-people': 'M3 3h18v18H3zM3 9h18M9 21V9',
+  'reporting': 'M3 3v18h18M7 16v-5M12 16V8M17 16V7',
+  'spend': 'M18 20H6c2-2 3-4 3-7 0-4-1-9 4-9 2 0 3 1 4 3M6 13h8',
+  'meetings': 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  'huddle-rota': 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8',
+};
+function NavIcon({ item, ink, active }) {
+  const line = LINE_ICONS[item.id];
+  if (!line) return <svg width="18" height="18" viewBox="0 0 24 24" fill={ink} style={{ opacity: active ? 1 : 0.7, flexShrink: 0 }}><path d={item.icon} /></svg>;
+  const solid = item.id === 'huddle-today';
+  return (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill={solid ? ink : 'none'} stroke={solid ? 'none' : ink} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+      <path d={line} />
+    </svg>
+  );
+}
+
 export const NAV_ITEMS = [
   // Today is one day laid out three ways: the working page, the sheet for
   // the morning huddle, and the wall board for a big screen.
@@ -208,10 +230,10 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
 
       <aside className={`
         fixed lg:sticky top-0 left-0 h-screen z-40 lg:z-auto
-        ${sidebarOpen ? 'w-[240px]' : 'w-0 lg:w-14'}
+        ${sidebarOpen ? 'w-[232px]' : 'w-0 lg:w-14'}
         flex-shrink-0 transition-all duration-200 overflow-hidden
       `} style={{ background: 'var(--sb-bg)', borderRight: '1px solid var(--sb-border)' }}>
-        <div className="h-full flex flex-col w-[240px] lg:w-auto">
+        <div className="h-full flex flex-col w-[232px] lg:w-auto">
           {/* Logo */}
           <div className="px-3 pt-4 pb-2">
             {sidebarOpen ? (
@@ -224,7 +246,7 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
           </div>
 
           {/* Navigation */}
-          <nav className="flex-1 overflow-y-auto px-1.5 py-3">
+          <nav className="flex-1 overflow-y-auto py-2" style={{ padding: '8px 10px' }}>
             {filteredNav.map(item => {
               // Section divider
               if (item.id.startsWith('_')) {
@@ -232,7 +254,7 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                 // A label, not a rule. The rules were a fourth kind of line on
                 // the page and the eye does not need them to see a gap.
                 return (
-                  <div key={item.id} style={{ fontFamily: 'var(--font-heading)', fontSize: 11, fontWeight: 500, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'var(--sb-text-faint)', padding: '16px 12px 4px' }}>
+                  <div key={item.id} style={{ fontSize: 12, fontWeight: 500, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--sb-text-mid)', padding: '14px 14px 4px' }}>
                     {item.section}
                   </div>
                 );
@@ -247,12 +269,10 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
               // row is the accent. Colour on this column was competing with
               // the capacity states, which are the colours that mean something.
               const activeStyle = isActive ? {
-                background: 'var(--sb-tile)',
-                borderLeft: '3px solid var(--sb-accent)',
-              } : {
-                borderLeft: '3px solid transparent',
-              };
-              const iconInk = isActive ? 'var(--sb-text-hi)' : 'var(--sb-text-mid)';
+                background: 'rgba(255,255,255,0.07)',
+                boxShadow: 'inset 3px 0 0 #818cf8',
+              } : {};
+              const iconInk = isActive ? '#ffffff' : 'var(--sb-text-mid)';
 
               // Collapsed mode
               if (!sidebarOpen) {
@@ -261,9 +281,7 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                     aria-current={isActive ? 'page' : undefined}
                     className="w-full flex justify-center py-2 rounded-lg mb-0.5 transition-colors hover:bg-white/5"
                     style={activeStyle} title={item.label}>
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill={iconInk} style={{opacity: isActive ? 1 : 0.7}}>
-                      <path d={item.icon} />
-                    </svg>
+                    <NavIcon item={item} ink={iconInk} active={isActive} />
                     {item.badge && <div style={{position:'absolute',top:2,right:4,width:6,height:6,borderRadius:'50%',background:'var(--sb-accent)'}} />}
                   </button>
                 );
@@ -274,12 +292,10 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
                 <div key={item.id}>
                   <button onClick={() => handleItemClick(item)}
                     aria-current={isActive ? 'page' : undefined}
-                    className="w-full flex items-center gap-2.5 rounded-lg mb-0.5 transition-colors hover:bg-white/5"
-                    style={{...activeStyle, padding: '8px 10px'}}>
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill={iconInk} style={{opacity: isActive ? 1 : 0.7, flexShrink: 0}}>
-                      <path d={item.icon} />
-                    </svg>
-                    <span style={{fontSize:13, color: isActive ? 'var(--sb-text-hi)' : 'var(--sb-text-mid)', fontWeight: isActive ? 500 : 400}}>{item.label}</span>
+                    className="w-full flex items-center transition-colors hover:bg-white/5"
+                    style={{...activeStyle, gap: 12, minHeight: 44, padding: '0 12px', margin: '1px 0', borderRadius: 10}}>
+                    <NavIcon item={item} ink={iconInk} active={isActive} />
+                    <span style={{fontSize:15, color: isActive ? '#ffffff' : '#cbd5e1', fontWeight: isActive ? 500 : 400}}>{item.label}</span>
                     {item.badge && <span style={{fontSize:11,padding:'1px 6px',borderRadius:'var(--r-md)',background:'var(--sb-accent-soft)',color:'var(--sb-accent-text)',marginLeft:'auto'}}>{item.badge}</span>}
                   </button>
                 </div>
@@ -295,7 +311,7 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
               the three dots. */}
           {sidebarOpen ? (
             <div className="px-2.5 py-2 relative" style={{ borderTop: '1px solid var(--sb-border)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 4px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 6px', borderRadius: 10, ...(activeSection === 'practice-settings' ? { background: 'rgba(255,255,255,0.07)', boxShadow: 'inset 3px 0 0 #818cf8' } : {}) }}>
                 <div style={{
                   width: 34, height: 34, borderRadius: 'var(--r-md)', flexShrink: 0,
                   background: 'linear-gradient(135deg, #0891b2, #0e7490)',
@@ -376,8 +392,8 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
       <button onClick={() => setSidebarOpen(!sidebarOpen)}
         aria-label="Open navigation menu"
         aria-expanded={sidebarOpen}
-        className="fixed top-3 left-3 z-50 lg:hidden bg-slate-900 text-white p-2 rounded-lg shadow-lg"
-        style={{ display: sidebarOpen ? 'none' : 'flex' }}>
+        className="hidden"
+        style={sidebarOpen ? { display: 'none' } : undefined}>
         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
       </button>
     </>

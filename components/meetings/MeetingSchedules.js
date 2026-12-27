@@ -2,22 +2,11 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/utils/supabase/client';
-import { useToast } from '@/components/ui';
+import { useToast, Skeleton } from '@/components/ui';
+import { Panel } from '@/components/ui/slate';
+import { MEETING_TYPES, typeLabel, field, Label, ErrorNote, Empty } from './kit';
+import { fmtShort } from './overview';
 import { generateOccurrences, missingOccurrences, describeSchedule, DOW_LABELS, NTH_LABELS } from '@/lib/meeting-schedules';
-
-const MEETING_TYPES = [
-  { id: 'partners', label: 'Partners' },
-  { id: 'practice', label: 'Practice' },
-  { id: 'clinical_governance', label: 'Clinical governance' },
-  { id: 'plt', label: 'PLT / learning time' },
-  { id: 'other', label: 'Other' },
-];
-
-const inputStyle = {
-  width: '100%', padding: '9px 11px', borderRadius: 'var(--r-md)', fontSize: 14,
-  background: 'var(--g-field)', border: '1px solid var(--g-border)', color: 'var(--g-text-hi)',
-};
-const labelStyle = { fontSize: 13, fontWeight: 600, color: 'var(--g-text-mid)', marginBottom: 5, display: 'block' };
 
 export default function MeetingSchedules({ data, onChanged }) {
   const supabase = createClient();
@@ -99,22 +88,7 @@ export default function MeetingSchedules({ data, onChanged }) {
   };
 
   return (
-    <div>
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <p style={{ fontSize: 13, color: 'var(--g-text-mid)', margin: 0 }}>
-          Define a recurring meeting once and generate its dates ahead of time.
-        </p>
-        {!creating && (
-          <button onClick={() => setCreating(true)} style={primaryBtn}>New schedule</button>
-        )}
-      </div>
-
-      {error && (
-        <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 'var(--r-md)', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', color: 'var(--c-red)', fontSize: 13 }}>
-          {error}
-        </div>
-      )}
-
+    <div className="sl-grid">
       {creating && (
         <ScheduleForm
           practiceId={practiceId}
@@ -124,36 +98,38 @@ export default function MeetingSchedules({ data, onChanged }) {
         />
       )}
 
-      <div className="flex flex-col gap-2.5 mt-3">
-        {schedules === null && <div className="text-mid text-body">Loading…</div>}
-        {schedules && schedules.length === 0 && !creating && (
-          <div style={{ padding: 24, borderRadius: 'var(--r-lg)', background: 'var(--g-tile)', border: '1px dashed var(--g-border)', textAlign: 'center', color: 'var(--g-text-mid)', fontSize: 13 }}>
-            No recurring schedules yet. Create one to auto-generate meeting dates.
-          </div>
-        )}
-        {schedules && schedules.map((s) => {
-          const next = generateOccurrences(s, 1)[0];
-          const typeLabel = MEETING_TYPES.find(t => t.id === s.meeting_type)?.label || s.meeting_type;
-          return (
-            <div key={s.id} style={{ padding: '14px 16px', borderRadius: 'var(--r-lg)', background: 'var(--g-card)', border: '1px solid var(--g-border)' }}>
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--g-text-hi)' }}>{s.title}</div>
-                  <div style={{ fontSize: 13, color: 'var(--g-text-mid)', marginTop: 3 }}>
-                    {typeLabel} · {describeSchedule(s)}{next ? ` · next ${new Date(next + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}
-                  </div>
+      <Panel
+        title="Schedules"
+        sub="Define a recurring meeting once and generate its dates ahead of time."
+        right={!creating && <button type="button" className="sl-btn sl-btn-sm" onClick={() => setCreating(true)}>New schedule</button>}
+      >
+        <div style={{ padding: '6px 20px 10px' }}>
+          <ErrorNote style={{ margin: '8px 0' }}>{error}</ErrorNote>
+          {schedules === null && <div className="flex flex-col gap-2.5" style={{ padding: '8px 0' }} aria-label="Loading">{[0, 1].map((i) => <Skeleton key={i} variant="card" style={{ height: 52 }} />)}</div>}
+          {schedules && schedules.length === 0 && !creating && (
+            <Empty title="No recurring schedules yet">Create one to auto-generate meeting dates.</Empty>
+          )}
+          {schedules && schedules.map((s, i) => {
+            const next = generateOccurrences(s, 1)[0];
+            return (
+              <div key={s.id} className="sl-sb flex-wrap" style={{ padding: '12px 0', minHeight: 44, borderTop: i ? '1px solid var(--sl-line)' : 0 }}>
+                <div className="min-w-0" style={{ flex: '1 1 240px', lineHeight: 1.35 }}>
+                  <b className="block" style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{s.title}</b>
+                  <span className="sl-d block" style={{ fontSize: 13 }}>
+                    {typeLabel(s.meeting_type)} · {describeSchedule(s)}{next ? ` · next ${fmtShort(next)}` : ''}
+                  </span>
                 </div>
-                <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-                  <button onClick={() => generate(s, 12)} disabled={busyId === s.id} style={primaryBtn}>
+                <div className="flex gap-2 flex-wrap">
+                  <button type="button" className="sl-btn sl-btn-primary" onClick={() => generate(s, 12)} disabled={busyId === s.id}>
                     {busyId === s.id ? 'Working…' : 'Generate dates'}
                   </button>
-                  <button onClick={() => removeSchedule(s.id)} disabled={busyId === s.id} style={{ ...ghostBtn, color: 'var(--c-red)', borderColor: 'rgba(239,68,68,0.3)' }}>Delete</button>
+                  <button type="button" className="sl-btn" onClick={() => removeSchedule(s.id)} disabled={busyId === s.id} style={{ color: 'var(--sl-short-fg)' }}>Delete</button>
                 </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      </Panel>
     </div>
   );
 }
@@ -192,82 +168,75 @@ function ScheduleForm({ practiceId, userId, onCancel, onCreated }) {
     } catch (e) { setErr(e?.message || 'Could not create schedule'); setBusy(false); }
   };
 
+  const half = { flex: '1 1 160px' };
   return (
-    <div style={{ padding: 18, borderRadius: 'var(--r-lg)', background: 'var(--g-card)', border: '1px solid var(--g-border)', marginBottom: 12 }}>
-      <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--g-text-hi)', marginBottom: 14 }}>New recurring schedule</div>
-      {err && <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 'var(--r-md)', background: 'rgba(239,68,68,0.1)', color: 'var(--c-red)', fontSize: 13 }}>{err}</div>}
-      <div className="flex flex-col gap-3">
-        <div>
-          <label style={labelStyle}>Title</label>
-          <input style={inputStyle} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Weekly partners meeting" autoFocus />
-        </div>
-        <div className="flex gap-3 flex-wrap">
-          <div className="flex-[1_1_160px]">
-            <label style={labelStyle}>Type</label>
-            <select style={{ ...inputStyle, cursor: 'pointer' }} value={type} onChange={(e) => setType(e.target.value)}>
-              {MEETING_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
-            </select>
+    <Panel title="New recurring schedule">
+      <div style={{ padding: '14px 20px 18px' }}>
+        <ErrorNote style={{ marginBottom: 12 }}>{err}</ErrorNote>
+        <div className="flex flex-col gap-3">
+          <div>
+            <Label>Title</Label>
+            <input style={field} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Weekly partners meeting" autoFocus />
           </div>
-          <div className="flex-[1_1_160px]">
-            <label style={labelStyle}>Cadence</label>
-            <select style={{ ...inputStyle, cursor: 'pointer' }} value={cadence} onChange={(e) => setCadence(e.target.value)}>
-              <option value="weekly">Weekly</option>
-              <option value="fortnightly">Fortnightly</option>
-              <option value="monthly">Monthly (date)</option>
-              <option value="monthly_nth">Monthly (e.g. 2nd Wednesday)</option>
-            </select>
-          </div>
-        </div>
-        <div className="flex gap-3 flex-wrap">
-          {cadence === 'monthly' ? (
-            <div className="flex-[1_1_160px]">
-              <label style={labelStyle}>Day of month</label>
-              <select style={{ ...inputStyle, cursor: 'pointer' }} value={dom} onChange={(e) => setDom(Number(e.target.value))}>
-                {Array.from({ length: 28 }, (_, i) => i + 1).map(d => <option key={d} value={d}>{d}</option>)}
+          <div className="flex gap-3 flex-wrap">
+            <div style={half}>
+              <Label>Type</Label>
+              <select style={{ ...field, cursor: 'pointer' }} value={type} onChange={(e) => setType(e.target.value)}>
+                {MEETING_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
               </select>
             </div>
-          ) : cadence === 'monthly_nth' ? (
-            <>
-              <div style={{ flex: '1 1 130px' }}>
-                <label style={labelStyle}>Which week</label>
-                <select style={{ ...inputStyle, cursor: 'pointer' }} value={week} onChange={(e) => setWeek(Number(e.target.value))}>
-                  {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{NTH_LABELS[n].charAt(0).toUpperCase() + NTH_LABELS[n].slice(1)}</option>)}
+            <div style={half}>
+              <Label>Cadence</Label>
+              <select style={{ ...field, cursor: 'pointer' }} value={cadence} onChange={(e) => setCadence(e.target.value)}>
+                <option value="weekly">Weekly</option>
+                <option value="fortnightly">Fortnightly</option>
+                <option value="monthly">Monthly (date)</option>
+                <option value="monthly_nth">Monthly (e.g. 2nd Wednesday)</option>
+              </select>
+            </div>
+          </div>
+          <div className="flex gap-3 flex-wrap">
+            {cadence === 'monthly' ? (
+              <div style={half}>
+                <Label>Day of month</Label>
+                <select style={{ ...field, cursor: 'pointer' }} value={dom} onChange={(e) => setDom(Number(e.target.value))}>
+                  {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}</option>)}
                 </select>
               </div>
-              <div style={{ flex: '1 1 130px' }}>
-                <label style={labelStyle}>Day of week</label>
-                <select style={{ ...inputStyle, cursor: 'pointer' }} value={dow} onChange={(e) => setDow(Number(e.target.value))}>
+            ) : cadence === 'monthly_nth' ? (
+              <>
+                <div style={{ flex: '1 1 130px' }}>
+                  <Label>Which week</Label>
+                  <select style={{ ...field, cursor: 'pointer' }} value={week} onChange={(e) => setWeek(Number(e.target.value))}>
+                    {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{NTH_LABELS[n].charAt(0).toUpperCase() + NTH_LABELS[n].slice(1)}</option>)}
+                  </select>
+                </div>
+                <div style={{ flex: '1 1 130px' }}>
+                  <Label>Day of week</Label>
+                  <select style={{ ...field, cursor: 'pointer' }} value={dow} onChange={(e) => setDow(Number(e.target.value))}>
+                    {DOW_LABELS.map((d, i) => <option key={i} value={i}>{d}</option>)}
+                  </select>
+                </div>
+              </>
+            ) : (
+              <div style={half}>
+                <Label>Day of week</Label>
+                <select style={{ ...field, cursor: 'pointer' }} value={dow} onChange={(e) => setDow(Number(e.target.value))}>
                   {DOW_LABELS.map((d, i) => <option key={i} value={i}>{d}</option>)}
                 </select>
               </div>
-            </>
-          ) : (
-            <div className="flex-[1_1_160px]">
-              <label style={labelStyle}>Day of week</label>
-              <select style={{ ...inputStyle, cursor: 'pointer' }} value={dow} onChange={(e) => setDow(Number(e.target.value))}>
-                {DOW_LABELS.map((d, i) => <option key={i} value={i}>{d}</option>)}
-              </select>
+            )}
+            <div style={half}>
+              <Label>Start time (optional)</Label>
+              <input style={field} type="time" value={time} onChange={(e) => setTime(e.target.value)} />
             </div>
-          )}
-          <div className="flex-[1_1_160px]">
-            <label style={labelStyle}>Start time (optional)</label>
-            <input style={inputStyle} type="time" value={time} onChange={(e) => setTime(e.target.value)} />
           </div>
         </div>
+        <div className="flex gap-2.5 mt-4 justify-end flex-wrap">
+          <button type="button" className="sl-btn" onClick={onCancel} disabled={busy}>Cancel</button>
+          <button type="button" className="sl-btn sl-btn-primary" onClick={submit} disabled={busy}>{busy ? 'Creating…' : 'Create schedule'}</button>
+        </div>
       </div>
-      <div className="flex gap-2.5 mt-4 justify-end">
-        <button onClick={onCancel} disabled={busy} style={ghostBtn}>Cancel</button>
-        <button onClick={submit} disabled={busy} style={primaryBtn}>{busy ? 'Creating…' : 'Create schedule'}</button>
-      </div>
-    </div>
+    </Panel>
   );
 }
-
-const primaryBtn = {
-  flexShrink: 0, padding: '8px 14px', borderRadius: 'var(--r-md)', border: 'none',
-  background: 'var(--accent, #6366f1)', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer',
-};
-const ghostBtn = {
-  flexShrink: 0, padding: '8px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--g-border)',
-  background: 'transparent', color: 'var(--g-text-mid)', fontSize: 14, cursor: 'pointer',
-};

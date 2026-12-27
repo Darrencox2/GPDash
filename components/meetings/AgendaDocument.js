@@ -130,15 +130,15 @@ export default function AgendaDocument({ meeting, items, actions, practiceName, 
     <div className="flex gap-2 flex-wrap items-center">
       {mode === 'agenda' ? (
         <>
-          <button onClick={doAgenda} style={btn}>Print / PDF agenda</button>
-          <button onClick={() => copy(buildAgendaText(meeting, confirmedItems, practiceName), 'agenda')} style={ghost}>
+          <button type="button" className="sl-btn sl-btn-primary" onClick={doAgenda}>Print / PDF agenda</button>
+          <button type="button" className="sl-btn" onClick={() => copy(buildAgendaText(meeting, confirmedItems, practiceName), 'agenda')}>
             {copied === 'agenda' ? 'Copied' : 'Copy agenda'}
           </button>
         </>
       ) : (
         <>
-          <button onClick={doMinutes} style={btn}>Print / PDF minutes</button>
-          <button onClick={() => copy(buildMinutesText(meeting, confirmedItems, actions, practiceName), 'minutes')} style={ghost}>
+          <button type="button" className="sl-btn sl-btn-primary" onClick={doMinutes}>Print / PDF minutes</button>
+          <button type="button" className="sl-btn" onClick={() => copy(buildMinutesText(meeting, confirmedItems, actions, practiceName), 'minutes')}>
             {copied === 'minutes' ? 'Copied' : 'Copy minutes'}
           </button>
         </>
@@ -150,12 +150,3 @@ export default function AgendaDocument({ meeting, items, actions, practiceName, 
 function escapeHtml(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
-
-const btn = {
-  padding: '7px 13px', borderRadius: 'var(--r-md)', border: 'none',
-  background: 'var(--accent, #6366f1)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-};
-const ghost = {
-  padding: '7px 13px', borderRadius: 'var(--r-md)', border: '1px solid var(--g-border)',
-  background: 'transparent', color: 'var(--g-text-mid)', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-};

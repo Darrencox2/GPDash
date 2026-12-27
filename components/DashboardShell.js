@@ -19,6 +19,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import Sidebar from '@/components/Sidebar';
+import BottomNav from '@/components/BottomNav';
 import { canEditPracticeData, isPlatformAdmin } from '@/lib/permissions';
 
 export default function DashboardShell({ shellData, activeSection, children }) {
@@ -62,7 +63,7 @@ export default function DashboardShell({ shellData, activeSection, children }) {
         onNavigate={onNavigate}
       />
       <main className="flex-1 min-h-screen min-w-0" style={{ background: 'var(--app-bg)', color: 'var(--app-text)' }}>
-        <div className="max-w-6xl mx-auto px-4 pb-4 pt-14 lg:p-6">
+        <div className="sl-page mx-auto px-3 pb-24 pt-4 sm:px-4 lg:px-6 lg:pt-5 lg:pb-6" style={{ maxWidth: 1640 }}>
           {children}
         </div>
         <footer className="mt-8 pb-6">
@@ -84,6 +85,7 @@ export default function DashboardShell({ shellData, activeSection, children }) {
           </div>
         </footer>
       </main>
+      <BottomNav activeSection={activeSection} onNavigate={onNavigate} onMore={() => setSidebarOpen(true)} />
     </div>
   );
 }

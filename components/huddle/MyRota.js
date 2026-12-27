@@ -1,29 +1,30 @@
 'use client';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { getHuddleCapacity, getDutyDoctor, getSiteColour } from '@/lib/huddle';
 import { matchesStaffMember, DAYS, getWeekStart, toLocalIso, toHuddleDateStr } from '@/lib/data';
 import { predictDemand } from '@/lib/demandPredictor';
 import { canEditRotaNote } from '@/lib/permissions';
+import { PageTop, Panel, Seg } from '@/components/ui/slate';
+import PersonPicker from './rota/PersonPicker';
+import DayDetail from './rota/DayDetail';
+import { rotaHeadline, whereLine, detailLine, cornerNote, monthSummary, personName, siteChipStyle } from './rota/helpers';
 
-const GROUP_META = {
-  gp: { label: 'Clinicians', bg: 'rgba(99,102,241,0.15)', tx: 'var(--accent-text)', dot: '#6366f1' },
-  nursing: { label: 'Nursing', bg: 'rgba(16,185,129,0.15)', tx: 'var(--c-mint)', dot: '#10b981' },
-  allied: { label: 'Allied Health', bg: 'rgba(168,85,247,0.15)', tx: 'var(--duty-fg)', dot: '#8b5cf6' },
-};
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+const fromIso = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+const dayLabel = (date) => date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 
-function LocSquare({ loc, size = 24, duty, colour }) {
-  if (!loc) return <div style={{width:size,height:size,borderRadius:'var(--r-sm)',background:'var(--g-surface-2)'}} />;
+// "am Winscombe" / "pm off", tinted in the colour of the site worked.
+// `tight` is for the month grid, where a phone has room for an initial only.
+function SessionChip({ s, isIn, loc, colour, tight = false }) {
+  const where = isIn ? (loc || 'in') : 'off';
   return (
-    <div style={{width:size,height:size,borderRadius:'var(--r-sm)',background:colour||'var(--g-text-faint)',display:'flex',alignItems:'center',justifyContent:'center',position:'relative'}}>
-      {/* Floor at 11px: size*0.45 gave 8.1px at the default 18px square,
-          which is the site initial on every rota row. */}
-      <span style={{fontSize:Math.max(11, Math.round(size*0.45)),fontWeight:700,color:'var(--g-text-max)'}}>{loc.charAt(0)}</span>
-      {duty && <svg style={{position:'absolute',top:-2,right:-2,width:size*0.4,height:size*0.4}} viewBox="0 0 24 24" fill="var(--c-amber-2)" stroke="none"><path d="M12 2L15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2z"/></svg>}
-    </div>
+    <span className={`truncate ${tight ? 'px-1 sm:px-1.5' : 'px-1.5'}`} title={`${s} ${where}`} style={{ maxWidth: '100%', borderRadius: 5, paddingTop: 2, paddingBottom: 2, fontSize: 12, ...siteChipStyle(isIn ? colour : null) }}>
+      {s} {tight && isIn && loc ? <><span className="sm:hidden">{loc.charAt(0)}</span><span className="hidden sm:inline">{loc}</span></> : where}
+    </span>
   );
 }
 
-export default function MyRota({ data, saveData, huddleData, standalone, setActiveSection, requestedInitials }) {
+export default function MyRota({ data, saveData, huddleData, setActiveSection, requestedInitials }) {
   const sites = data?.roomAllocation?.sites || [];
   const siteCol = (name) => getSiteColour(name, sites);
   const clinicians = useMemo(() => {
@@ -32,16 +33,15 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
     return list.filter(c => c.status !== 'left' && c.status !== 'administrative').sort((a, b) => a.name.localeCompare(b.name));
   }, [data?.clinicians]);
 
-  const [selectedId, setSelectedId] = useState(null);
-  const [search, setSearch] = useState('');
+  const [pickedId, setPickedId] = useState(null);
   const [calMonth, setCalMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
   const [isMobile, setIsMobile] = useState(false);
-  const [isSearching, setIsSearching] = useState(false);
-  const searchRef = useRef(null);
-  const [showDropdown, setShowDropdown] = useState(false);
-  const [expandedDay, setExpandedDay] = useState(null); // isoKey of expanded day
+  const [viewPref, setViewPref] = useState(null); // 'month' | 'week' once the user chooses
+  const [expandedDay, setExpandedDay] = useState(null); // isoKey of the day shown in full
   const [editingNote, setEditingNote] = useState(null); // isoKey being edited
   const [noteDraft, setNoteDraft] = useState('');
+  const [feedOpen, setFeedOpen] = useState(false);
+  const scrollToDay = useRef(false);
 
   useEffect(() => {
     const check = () => setIsMobile(window.innerWidth < 768);
@@ -49,53 +49,56 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
     window.addEventListener('resize', check);
     return () => window.removeEventListener('resize', check);
   }, []);
+  // A phone opens on the week list, a desk on the month; either can switch.
+  const view = viewPref || (isMobile ? 'week' : 'month');
 
-  // Initial auto-select: try in order
-  //   1. URL hash (#rota-XX) — explicit deep-link, always wins
+  // Whose rota, in order:
+  //   1. The person chosen here (the picker, the URL hash #rota-XX, or the
+  //      command palette): always wins
   //   2. The clinician linked to the signed-in user's account
-  //      (data._v4.linkedClinicianId — set when an admin links a clinician
-  //      record to a user, or via the Account page self-link)
-  //   3. First clinician alphabetically — last-resort fallback so the
-  //      page still renders something for non-clinician users
-  // Without (2) the rota always opened on whoever sorted first
-  // alphabetically and the user had to click their own name every time.
+  //      (data._v4.linkedClinicianId)
+  //   3. First clinician alphabetically: last resort, so the page still
+  //      shows something for a user who is not a clinician
+  const linkedId = data?._v4?.linkedClinicianId;
+  const selected = clinicians.find(c => c.id === pickedId)
+    || (linkedId ? clinicians.find(c => c.id === linkedId) : null)
+    || clinicians[0] || null;
+  const selectedId = selected?.id ?? null;
+
+  // #rota-XX deep link. Read once the clinicians are known; after that the
+  // user's own choice stands.
   useEffect(() => {
     if (clinicians.length === 0) return;
     const hash = window.location.hash;
     if (hash.startsWith('#rota-')) {
       const init = hash.slice(6).toUpperCase();
       const m = clinicians.find(c => c.initials === init);
-      if (m) { setSelectedId(m.id); return; }
+      if (m) setPickedId(m.id);
     }
-    if (!selectedId) {
-      const linkedId = data?._v4?.linkedClinicianId;
-      const linked = linkedId ? clinicians.find(c => c.id === linkedId) : null;
-      setSelectedId(linked ? linked.id : clinicians[0].id);
-    }
-    // selectedId is read as a guard ("have we chosen yet?"), not as an input.
-    // Listing it would re-run this on every selection and let the hash branch
-    // above fight the user's own choice.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clinicians, data?._v4?.linkedClinicianId]);
+  }, [clinicians]);
 
-  const select = c => { setSelectedId(c.id); setSearch(''); setShowDropdown(false); setIsSearching(false); window.location.hash = `rota-${c.initials}`; };
+  const select = useCallback((c) => {
+    setPickedId(c.id);
+    setExpandedDay(null); setEditingNote(null); setNoteDraft('');
+    window.location.hash = `rota-${c.initials}`;
+  }, []);
   // The ⌘K palette picks a clinician by initials, whether or not this page
   // was already open.
   useEffect(() => {
     if (!requestedInitials?.initials) return;
     const m = clinicians.find(c => c.initials === requestedInitials.initials);
     if (m) select(m);
-  }, [requestedInitials, clinicians]);
-  const selected = clinicians.find(c => c.id === selectedId);
+  }, [requestedInitials, clinicians, select]);
 
   // Calendar subscription: personal ICS feed for the selected clinician.
   // The endpoint enforces who may fetch the link (self, or owner/admin).
-  const [calFeed, setCalFeed] = useState(null); // { url, webcal } | 'loading' | 'denied'
+  const [calFeed, setCalFeed] = useState(null); // { url, webcal } | 'loading' | 'denied' | 'error:..'
   const [calCopied, setCalCopied] = useState(false);
-  useEffect(() => { setCalFeed(null); setCalCopied(false); }, [selectedId]);
+  const [copyError, setCopyError] = useState(false);
+  useEffect(() => { setCalFeed(null); setCalCopied(false); setCopyError(false); setFeedOpen(false); }, [selectedId]);
   const fetchCalFeed = async () => {
     const practiceId = data?._v4?.practiceId;
-    if (!practiceId || !selected) return;
+    if (!practiceId || !selected) { setCalFeed('error:no practice'); return; }
     setCalFeed('loading');
     try {
       const res = await fetch(`/api/v4/calendar-token?practice=${encodeURIComponent(practiceId)}&clinician=${encodeURIComponent(selected.id)}`);
@@ -104,9 +107,15 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
       setCalFeed(await res.json());
     } catch { setCalFeed('error:network'); }
   };
+  const toggleFeed = () => {
+    const next = !feedOpen;
+    setFeedOpen(next);
+    if (next && (!calFeed || (typeof calFeed === 'string' && calFeed.startsWith('error:')))) fetchCalFeed();
+  };
   const copyCalFeed = async () => {
     if (!calFeed?.url) return;
-    try { await navigator.clipboard.writeText(calFeed.url); setCalCopied(true); setTimeout(() => setCalCopied(false), 2500); } catch { /* ignore */ }
+    try { await navigator.clipboard.writeText(calFeed.url); setCopyError(false); setCalCopied(true); setTimeout(() => setCalCopied(false), 2500); }
+    catch { setCopyError(true); }
   };
 
   // Permission: can the current user edit rota notes for this clinician?
@@ -116,7 +125,6 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
   const hs = useMemo(() => data?.huddleSettings || {}, [data?.huddleSettings]);
   const dutySlots = hs?.dutyDoctorSlot;
   const hasDuty = dutySlots && (!Array.isArray(dutySlots) || dutySlots.length > 0);
-  const gm = selected ? GROUP_META[selected.group] || GROUP_META.allied : GROUP_META.allied;
   const todayIso = toLocalIso(new Date());
   // A date is "past" if before today, or if it's today and time is 5pm or later
   const isPastDay = (date) => {
@@ -127,10 +135,8 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
     return false;
   };
 
-  const filtered = search ? clinicians.filter(c => c.name.toLowerCase().includes(search.toLowerCase()) || c.initials.toLowerCase().includes(search.toLowerCase())) : [];
-
   // Get day data for a clinician on a specific date
-  const getDayData = (dateObj, dateStr, isoKey) => {
+  const getDayData = useCallback((dateObj, dateStr, isoKey) => {
     if (!selected || !huddleData) return null;
     const pred = predictDemand(dateObj, null);
     if (pred?.isBankHoliday) return { isBH: true };
@@ -152,150 +158,27 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
       Object.entries(alloc.allocations || {}).forEach(([aid, bid]) => { if (coerceId(bid) === selected.id) { const c = clinicians.find(cl => coerceId(cl.id) === coerceId(aid)); if (c) covers.push({ ...c, coverType: 'fileAction' }); } });
       Object.entries(alloc.dayOffAllocations || {}).forEach(([did, bid]) => { if (coerceId(bid) === selected.id) { const c = clinicians.find(cl => coerceId(cl.id) === coerceId(did)); if (c) covers.push({ ...c, coverType: 'viewOnly' }); } });
     }
-    return { amIn, pmIn, amLoc: am?.location, pmLoc: pm?.location, amDuty: amDuty && matchesStaffMember(amDuty.name, selected), pmDuty: pmDuty && matchesStaffMember(pmDuty.name, selected), absence: absence?.reason, covers };
-  };
+    // The same three counts that decide "in", kept so the page can show them.
+    const slots = (x) => x ? { available: x.available || 0, embargoed: x.embargoed || 0, booked: x.booked || 0, total: (x.available || 0) + (x.embargoed || 0) + (x.booked || 0) } : null;
+    return { amIn, pmIn, amLoc: am?.location, pmLoc: pm?.location, amDuty: amDuty && matchesStaffMember(amDuty.name, selected), pmDuty: pmDuty && matchesStaffMember(pmDuty.name, selected), absence: absence?.reason, covers, amSlots: slots(am), pmSlots: slots(pm) };
+  }, [selected, huddleData, hs, hasDuty, dutySlots, clinicians, data?.plannedAbsences, data?.allocationHistory]);
 
-  // ═══ NEXT WORKING DAY CARD DATA ═══
-  // Mirrors the Today page exactly: uses urgent slot filter for duty support detection
-  const todayCardData = useMemo(() => {
-    if (!selected || !huddleData) return null;
-    const urgOv = hs?.savedSlotFilters?.urgent || null;
+  const mkDay = useCallback((dt, extra) => {
+    const isoKey = toLocalIso(dt), dateStr = toHuddleDateStr(dt);
+    return { date: dt, dateStr, isoKey, dayNum: dt.getDate(), dd: getDayData(dt, dateStr, isoKey), ...extra };
+  }, [getDayData]);
 
-    const isWorkingDay = (dateStr) => {
-      if (!huddleData.dates?.includes(dateStr)) return false;
-      const cap = getHuddleCapacity(huddleData, dateStr, hs);
-      if (!cap) return false;
-      const am = cap.am?.byClinician?.find(c => matchesStaffMember(c.name, selected));
-      const pm = cap.pm?.byClinician?.find(c => matchesStaffMember(c.name, selected));
-      const inAm = am && (am.available > 0 || am.embargoed > 0 || am.booked > 0);
-      const inPm = pm && (pm.available > 0 || pm.embargoed > 0 || pm.booked > 0);
-      return inAm || inPm;
-    };
-
-    // Scan up to 14 days forward from today
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    let targetDate = null;
-    for (let i = 0; i < 14; i++) {
-      const d = new Date(today); d.setDate(d.getDate() + i);
-      if (d.getDay() === 0 || d.getDay() === 6) continue;
-      const ds = toHuddleDateStr(d);
-      if (isWorkingDay(ds)) { targetDate = d; break; }
-    }
-    if (!targetDate) return { noWorkingDay: true };
-
-    const dateStr = toHuddleDateStr(targetDate);
-    // Full capacity (for clinician location lookup)
-    const fullCap = getHuddleCapacity(huddleData, dateStr, hs);
-    // Urgent capacity (for duty doctor/support detection — same as Today page)
-    const urgentCap = getHuddleCapacity(huddleData, dateStr, hs, urgOv);
-
-    const compute = (session) => {
-      // Use full capacity for selected clinician's location/presence
-      const fullSession = fullCap[session];
-      const me = fullSession?.byClinician?.find(c => matchesStaffMember(c.name, selected));
-      const myIn = me && (me.available > 0 || me.embargoed > 0 || me.booked > 0);
-      const myLoc = me?.location;
-
-      // Duty detection from URGENT capacity (mirrors Today page)
-      const urgentSession = urgentCap[session];
-      const allClinicians = (urgentSession?.byClinician || [])
-        .map(c => {
-          const matched = clinicians.find(tc => matchesStaffMember(c.name, tc));
-          return { ...c, displayName: matched?.name || c.name, role: matched?.role || '', initials: matched?.initials, title: matched?.title, group: matched?.group, total: (c.available || 0) + (c.embargoed || 0) + (c.booked || 0) };
-        })
-        .filter(c => c.total > 0);
-
-      // Duty doctor — same call as Today page (uses dutySlots, not urgOv)
-      const dd = hasDuty ? getDutyDoctor(huddleData, dateStr, session, dutySlots, clinicians) : null;
-      let dutyDoc = null;
-      if (dd) {
-        const matchedDD = clinicians.find(c => matchesStaffMember(dd.name, c));
-        const dutyInList = allClinicians.find(c => matchesStaffMember(c.name, matchedDD || { name: dd.name }));
-        if (matchedDD) {
-          dutyDoc = { name: matchedDD.name, initials: matchedDD.initials, title: matchedDD.title, group: matchedDD.group, location: dd.location };
-        }
-      }
-
-      // Filter duty doctor out, then find duty support — exact same logic as Today page
-      const cliniciansAfterDuty = dutyDoc ? allClinicians.filter(c => !matchesStaffMember(c.name, { name: dutyDoc.name, aliases: [] })) : allClinicians;
-      const supportCandidates = cliniciansAfterDuty.filter(c => !c.displayName?.toLowerCase().includes('balson'));
-      const sortedSupport = [...supportCandidates].sort((a, b) => b.total - a.total);
-      const topSupport = sortedSupport[0] || null;
-      const runnerUp = sortedSupport[1] || null;
-      const dutySupportClin = topSupport && topSupport.total >= 5 && topSupport.total >= ((runnerUp?.total || 0) + 2) ? topSupport : null;
-
-      let support = null;
-      if (dutySupportClin) {
-        support = { name: dutySupportClin.displayName, initials: dutySupportClin.initials, title: dutySupportClin.title, group: dutySupportClin.group, location: dutySupportClin.location };
-      }
-
-      const isMeDuty = !!(dutyDoc && matchesStaffMember(dutyDoc.name, selected));
-      const isMeSupport = !!(support && matchesStaffMember(support.name, selected));
-
-      return { myIn, myLoc, dutyDoc, support, isMeDuty, isMeSupport };
-    };
-
-    const isToday = targetDate.toDateString() === today.toDateString();
-    const tomorrow = new Date(today); tomorrow.setDate(tomorrow.getDate() + 1);
-    const isTomorrow = targetDate.toDateString() === tomorrow.toDateString();
-
-    return { am: compute('am'), pm: compute('pm'), date: targetDate, isToday, isTomorrow };
-  }, [selected, huddleData, hs, dutySlots, hasDuty, clinicians]);
-
-  // ═══ CALENDAR (Desktop) ═══
-  const calDays = useMemo(() => {
-    const year = calMonth.getFullYear(), month = calMonth.getMonth();
-    const firstDay = new Date(year, month, 1);
-    const lastDay = new Date(year, month + 1, 0);
-    let startDow = firstDay.getDay(); if (startDow === 0) startDow = 7; // Mon=1
-    const days = [];
-    // Pad start
-    for (let i = 1; i < startDow; i++) {
-      const d = new Date(year, month, 1 - (startDow - i));
-      days.push({ date: d, dayNum: d.getDate(), inMonth: false });
-    }
-    // Month days
-    for (let i = 1; i <= lastDay.getDate(); i++) {
-      const d = new Date(year, month, i);
-      days.push({ date: d, dayNum: i, inMonth: true });
-    }
-    // Pad end to complete final row
-    while (days.length % 7 !== 0) {
-      const d = new Date(year, month + 1, days.length - lastDay.getDate() - (startDow - 1) + 1);
-      days.push({ date: d, dayNum: d.getDate(), inMonth: false });
-    }
-    return days;
-  }, [calMonth]);
-
-  const calLabel = calMonth.toLocaleString('en-GB', { month: 'long', year: 'numeric' });
-  const navMonth = (dir) => { const d = new Date(calMonth); d.setMonth(d.getMonth() + dir); setCalMonth(d); };
-  const goThisMonth = () => { const d = new Date(); setCalMonth(new Date(d.getFullYear(), d.getMonth(), 1)); };
-  const isThisMonth = calMonth.getMonth() === new Date().getMonth() && calMonth.getFullYear() === new Date().getFullYear();
-
-  // ═══ 2-WEEK (Mobile) ═══
-  const twoWeeks = useMemo(() => {
-    const ws = getWeekStart(new Date());
-    const weeks = [];
-    for (let w = 0; w < 4; w++) {
-      const weekDays = [];
-      for (let d = 0; d < 5; d++) {
-        const dt = new Date(ws); dt.setDate(dt.getDate() + w * 7 + d);
-        const dateStr = toHuddleDateStr(dt);
-        weekDays.push({ date: dt, dateStr, isoKey: toLocalIso(dt), dayName: DAYS[d], dayShort: DAYS[d].slice(0,3), dayNum: dt.getDate(), monthStr: dt.toLocaleString('en-GB',{month:'short'}) });
-      }
-      weeks.push(weekDays);
-    }
-    return weeks;
-  }, []);
-
-  // ═══ Per-day detail computation (used by tap-to-expand) ═══
-  // Mirrors todayCardData logic but for any specific date
-  const computeDayDetail = (date) => {
+  // ═══ Per-day detail: who is duty doctor and duty support, per session ═══
+  // Mirrors the Today page exactly: uses the urgent slot filter for duty
+  // support detection.
+  const computeDayDetail = useCallback((date) => {
     if (!selected || !huddleData) return null;
     const urgOv = hs?.savedSlotFilters?.urgent || null;
     const dateStr = toHuddleDateStr(date);
     if (!huddleData.dates?.includes(dateStr)) return null;
+    // Full capacity (for the selected clinician's location and presence)
     const fullCap = getHuddleCapacity(huddleData, dateStr, hs);
+    // Urgent capacity (for duty doctor/support detection, same as Today)
     const urgentCap = getHuddleCapacity(huddleData, dateStr, hs, urgOv);
     if (!fullCap || !urgentCap) return null;
 
@@ -313,12 +196,14 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
         })
         .filter(c => c.total > 0);
 
+      // Duty doctor: same call as the Today page (uses dutySlots, not urgOv)
       const dd = hasDuty ? getDutyDoctor(huddleData, dateStr, session, dutySlots, clinicians) : null;
       let dutyDoc = null;
       if (dd) {
         const matchedDD = clinicians.find(c => matchesStaffMember(dd.name, c));
         if (matchedDD) dutyDoc = { name: matchedDD.name, initials: matchedDD.initials, title: matchedDD.title, group: matchedDD.group, location: dd.location };
       }
+      // Filter the duty doctor out, then find duty support: exact same logic as Today
       const cliniciansAfterDuty = dutyDoc ? allClinicians.filter(c => !matchesStaffMember(c.name, { name: dutyDoc.name, aliases: [] })) : allClinicians;
       const supportCandidates = cliniciansAfterDuty.filter(c => !c.displayName?.toLowerCase().includes('balson'));
       const sortedSupport = [...supportCandidates].sort((a, b) => b.total - a.total);
@@ -326,7 +211,7 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
       const runnerUp = sortedSupport[1] || null;
       const dutySupportClin = topSupport && topSupport.total >= 5 && topSupport.total >= ((runnerUp?.total || 0) + 2) ? topSupport : null;
       let support = null;
-      if (dutySupportClin) support = { name: dutySupportClin.displayName, initials: dutySupportClin.initials, title: dutySupportClin.title, group: dutySupportClin.group };
+      if (dutySupportClin) support = { name: dutySupportClin.displayName, initials: dutySupportClin.initials, title: dutySupportClin.title, group: dutySupportClin.group, location: dutySupportClin.location };
 
       const isMeDuty = !!(dutyDoc && matchesStaffMember(dutyDoc.name, selected));
       const isMeSupport = !!(support && matchesStaffMember(support.name, selected));
@@ -334,515 +219,362 @@ export default function MyRota({ data, saveData, huddleData, standalone, setActi
     };
 
     return { am: compute('am'), pm: compute('pm') };
-  };
+  }, [selected, huddleData, hs, dutySlots, hasDuty, clinicians]);
+
+  // ═══ Next working day: the sentence the page opens with ═══
+  const nextDay = useMemo(() => {
+    if (!selected || !huddleData) return null;
+    // Scan up to 14 days forward from today
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    for (let i = 0; i < 14; i++) {
+      const d = new Date(today); d.setDate(d.getDate() + i);
+      if (d.getDay() === 0 || d.getDay() === 6) continue;
+      const detail = computeDayDetail(d);
+      if (!detail || (!detail.am.myIn && !detail.pm.myIn)) continue;
+      const tomorrow = new Date(today); tomorrow.setDate(tomorrow.getDate() + 1);
+      return { ...detail, date: d, isToday: i === 0, isTomorrow: d.toDateString() === tomorrow.toDateString() };
+    }
+    return { noWorkingDay: true };
+  }, [selected, huddleData, computeDayDetail]);
+
+  // ═══ Month: Monday-to-Friday rows covering the month shown ═══
+  const monthWeeks = useMemo(() => {
+    const year = calMonth.getFullYear(), month = calMonth.getMonth();
+    const last = new Date(year, month + 1, 0);
+    const weeks = [];
+    for (let ws = getWeekStart(new Date(year, month, 1)); ws <= last; ws = new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() + 7)) {
+      const row = [];
+      for (let d = 0; d < 5; d++) {
+        const dt = new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() + d);
+        const inMonth = dt.getMonth() === month;
+        row.push(inMonth ? mkDay(dt, { inMonth }) : { date: dt, isoKey: toLocalIso(dt), dayNum: dt.getDate(), inMonth, dd: null });
+      }
+      if (row.some(x => x.inMonth)) weeks.push(row);
+    }
+    return weeks;
+  }, [calMonth, mkDay]);
+  const monthDays = useMemo(() => monthWeeks.flat().filter(d => d.inMonth), [monthWeeks]);
+
+  const calLabel = calMonth.toLocaleString('en-GB', { month: 'long', year: 'numeric' });
+  const navMonth = (dir) => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + dir, 1));
+  const goThisMonth = () => { const d = new Date(); setCalMonth(new Date(d.getFullYear(), d.getMonth(), 1)); };
+  const isThisMonth = calMonth.getMonth() === new Date().getMonth() && calMonth.getFullYear() === new Date().getFullYear();
+
+  // ═══ Week view: four weeks from this one ═══
+  const fourWeeks = useMemo(() => {
+    if (view !== 'week') return [];
+    const ws = getWeekStart(new Date());
+    return [0, 1, 2, 3].map(w => DAYS.map((_, d) => mkDay(new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() + w * 7 + d))));
+  }, [view, mkDay]);
+
+  // ═══ "This week" panel: the working week in hand (next week at a weekend) ═══
+  const thisWeek = useMemo(() => {
+    const now = new Date();
+    const weekend = now.getDay() === 0 || now.getDay() === 6;
+    const ws = getWeekStart(now);
+    if (weekend) ws.setDate(ws.getDate() + 7);
+    return { title: weekend ? 'Next week' : 'This week', days: DAYS.map((_, d) => { const day = mkDay(new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() + d)); return { ...day, detail: day.dd && !day.dd.isBH ? computeDayDetail(day.date) : null }; }) };
+  }, [mkDay, computeDayDetail]);
+
+  // ═══ The day opened in full ═══
+  const openDay = useMemo(() => {
+    if (!expandedDay) return null;
+    const day = mkDay(fromIso(expandedDay));
+    return { ...day, detail: day.dd && !day.dd.isBH ? computeDayDetail(day.date) : null };
+  }, [expandedDay, mkDay, computeDayDetail]);
 
   // ═══ Note helpers ═══
-  const getNote = (isoKey) => {
-    if (!selected) return '';
-    return data?.rotaNotes?.[selected.id]?.[isoKey] || '';
-  };
+  const myNotes = useMemo(() => (selected ? data?.rotaNotes?.[selected.id] || {} : {}), [selected, data?.rotaNotes]);
+  const getNote = (isoKey) => myNotes[isoKey] || '';
   const saveNote = (isoKey, text) => {
     if (!selected || !saveData) return;
     if (!canEditNotes) return;  // user can only edit notes for their own clinician
     const allNotes = data?.rotaNotes || {};
-    const myNotes = { ...(allNotes[selected.id] || {}) };
-    if (text.trim()) myNotes[isoKey] = text.trim();
-    else delete myNotes[isoKey];
-    saveData({ ...data, rotaNotes: { ...allNotes, [selected.id]: myNotes } });
+    const mine = { ...(allNotes[selected.id] || {}) };
+    if (text.trim()) mine[isoKey] = text.trim();
+    else delete mine[isoKey];
+    saveData({ ...data, rotaNotes: { ...allNotes, [selected.id]: mine } });
     setEditingNote(null);
     setNoteDraft('');
   };
+  const toggleDay = (isoKey) => { setEditingNote(null); setNoteDraft(''); setExpandedDay(expandedDay === isoKey ? null : isoKey); };
+  // Open a day from the side panels: bring it into the view on the left.
+  const revealDay = (isoKey, edit) => {
+    const d = fromIso(isoKey);
+    setCalMonth(new Date(d.getFullYear(), d.getMonth(), 1));
+    if (view === 'week' && !fourWeeks.flat().some(x => x.isoKey === isoKey)) setViewPref('month');
+    setExpandedDay(isoKey);
+    if (edit && canEditNotes) { setEditingNote(isoKey); setNoteDraft(getNote(isoKey)); } else { setEditingNote(null); setNoteDraft(''); }
+    scrollToDay.current = true;
+  };
+  useEffect(() => {
+    if (!scrollToDay.current || !expandedDay) return;
+    scrollToDay.current = false;
+    document.querySelector(`[data-rota-day="${expandedDay}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [expandedDay, view, calMonth]);
 
-  // ═══ Today card JSX ═══
-  const todayCardJsx = (() => {
-    if (!selected || !todayCardData) return null;
-    if (todayCardData.noWorkingDay) {
-      return (
-        <div className="rounded-xl p-4 text-center" style={{background:'var(--g-panel-2)',border:'1px solid var(--g-border)'}}>
-          <div className="text-sm text-slate-400">No working days found in the next 14 days</div>
-        </div>
-      );
-    }
-    const { am, pm, date, isToday, isTomorrow } = todayCardData;
-    const dayLabel = isToday ? 'Today' : isTomorrow ? 'Tomorrow' : `Next: ${date.toLocaleDateString('en-GB', { weekday: 'long' })}`;
-    const dateStr = date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  // Notes worth listing: today onwards, plus anything in the month shown.
+  const monthKey = toLocalIso(calMonth).slice(0, 7);
+  const noteList = Object.entries(myNotes)
+    .filter(([iso, text]) => text && (iso >= todayIso || iso.startsWith(monthKey)))
+    .sort(([a], [b]) => a.localeCompare(b));
+  const olderNotes = Object.keys(myNotes).length - noteList.length;
 
-    const groupBg = (group) => group === 'gp' ? '#3b82f6' : group === 'nursing' ? '#10b981' : '#a855f7';
-
-    const PersonRow = ({ icon, label, person }) => {
-      if (!person) return null;
-      return (
-        <div className="flex items-center gap-2 text-sm">
-          <span className="w-6 flex-shrink-0 text-slate-400 text-sm font-semibold uppercase tracking-wider">{label}</span>
-          <span className="w-6 h-6 rounded-md flex items-center justify-center text-sm font-bold text-white flex-shrink-0" style={{fontFamily:"var(--font-heading)",background:groupBg(person.group)}}>{person.initials}</span>
-          <span className="text-slate-300 flex-1 truncate">{person.title ? `${person.title} ${person.name.split(',')[0]}` : person.name.split(',')[0]}</span>
-        </div>
-      );
-    };
-
-    const Session = ({ label, sess }) => {
-      const myLocCol = sess.myLoc ? siteCol(sess.myLoc) : null;
-      const isMeDuty = sess.isMeDuty;
-      const isMeSupport = sess.isMeSupport;
-
-      // Card background — red gradient if user is duty, blue if support, otherwise glass
-      const cardStyle = isMeDuty
-        ? { background: 'linear-gradient(135deg, #dc2626 0%, #ef4444 100%)', border: '1px solid var(--g-line)' }
-        : isMeSupport
-        ? { background: 'linear-gradient(135deg, #2563eb 0%, #3b82f6 100%)', border: '1px solid var(--g-line)' }
-        : { background: 'var(--g-tile)', border: '1px solid var(--g-border)' };
-
-      const labelColour = (isMeDuty || isMeSupport) ? 'var(--g-text-hi)' : 'var(--g-text-mid)';
-      const initialsBg = (isMeDuty || isMeSupport) ? 'var(--g-label-faint)' : 'var(--g-line)';
-
-      return (
-        <div className="rounded-lg p-3 flex-1 min-w-0 relative overflow-hidden" style={cardStyle}>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-semibold uppercase tracking-wider" style={{color: labelColour}}>{label}</span>
-            {isMeDuty && (
-              <div className="flex items-center gap-1">
-                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="white" stroke="none"><path d="M12 2L15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2z"/></svg>
-                <span className="text-sm font-bold text-ink-max uppercase tracking-wider">Duty</span>
-              </div>
-            )}
-            {isMeSupport && !isMeDuty && (
-              <span className="text-sm font-bold text-ink-max uppercase tracking-wider">Support</span>
-            )}
-          </div>
-
-          <div className="flex items-end justify-between gap-3">
-            {/* Location — predominant */}
-            <div className="flex-1 min-w-0">
-              {sess.myIn ? (
-                <div className="font-heading font-semibold leading-tight truncate" style={{
-                  fontSize: 24,
-                  color: (isMeDuty || isMeSupport) ? 'var(--g-text-max)' : (myLocCol || 'var(--g-text-hi)')
-                }}>{sess.myLoc}</div>
-              ) : (
-                <div className="text-base" style={{color: (isMeDuty || isMeSupport) ? 'var(--g-text-hi)' : 'var(--g-text-mid)'}}>Not in</div>
-              )}
-            </div>
-
-            {/* Duty/support — compact, on the right (only show if it's NOT me) */}
-            {(sess.dutyDoc || sess.support) && (
-              <div className="flex flex-col gap-1 flex-shrink-0 items-end">
-                {sess.dutyDoc && !isMeDuty && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-semibold uppercase tracking-wider" style={{color: labelColour}}>Duty</span>
-                    <span className="px-1.5 py-0.5 rounded text-sm font-bold leading-none" style={{fontFamily:"var(--font-heading)",background: initialsBg,color: (isMeDuty || isMeSupport) ? 'white' : 'var(--g-text-hi)'}}>{sess.dutyDoc.initials}</span>
-                  </div>
-                )}
-                {sess.support && !isMeSupport && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-semibold uppercase tracking-wider" style={{color: labelColour}}>Sup</span>
-                    <span className="px-1.5 py-0.5 rounded text-sm font-bold leading-none" style={{fontFamily:"var(--font-heading)",background: initialsBg,color: (isMeDuty || isMeSupport) ? 'white' : 'var(--g-text-hi)'}}>{sess.support.initials}</span>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      );
-    };
-
-    return (
-      <div className="rounded-xl overflow-hidden" style={{background:'var(--g-panel-2)',border:'1px solid var(--g-border)'}}>
-        <div className="px-4 py-2.5 flex items-center justify-between" style={{background:'var(--g-panel-2)',borderBottom:'1px solid var(--g-tile)'}}>
-          <div>
-            <div className="font-heading text-base font-medium text-slate-200">{dayLabel}</div>
-            <div className="text-sm text-slate-400">{dateStr}</div>
-          </div>
-        </div>
-        <div className="p-3 flex flex-col sm:flex-row gap-2">
-          <Session label="Morning" sess={am} />
-          <Session label="Afternoon" sess={pm} />
-        </div>
-      </div>
-    );
+  // Buddy cover held: today onwards, plus the whole of another month when
+  // that is the month shown.
+  const coverList = (() => {
+    const seen = new Set(), out = [];
+    [...thisWeek.days, ...monthDays, ...fourWeeks.flat()].forEach((day) => {
+      if (seen.has(day.isoKey) || !day.dd?.covers?.length) return;
+      seen.add(day.isoKey);
+      if (day.isoKey < todayIso && (isThisMonth || !day.isoKey.startsWith(monthKey))) return;
+      day.dd.covers.forEach((c) => out.push({ day, c }));
+    });
+    return out.sort((a, b) => a.day.isoKey.localeCompare(b.day.isoKey));
   })();
 
-  // ═══ Search bar JSX (not a component — avoids remount on every keystroke) ═══
-  const searchJsx = (
-    <div className="relative">
-      {!isSearching ? (
-        <button onClick={() => { setIsSearching(true); setSearch(''); setShowDropdown(true); setTimeout(() => searchRef.current?.focus(), 50); }} className="w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-left" style={{background:'var(--g-surface)',border:'1px solid var(--g-divider)'}}>
-          {selected && <div className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold flex-shrink-0" style={{background: gm.bg, color: gm.tx}}>{selected.initials}</div>}
-          <span className="text-base text-slate-200 flex-1">{selected?.name || 'Select clinician...'}</span>
-          <span className="text-sm text-slate-400">Change</span>
-        </button>
-      ) : (
-        <div>
-          <input type="text"
-            value={search}
-            onChange={e => { setSearch(e.target.value); setShowDropdown(true); }}
-            placeholder="Type to search..."
-            autoFocus
-            className="w-full text-base rounded-lg px-3 py-2.5 outline-none"
-            style={{background:'var(--g-surface)',border:'1px solid #6366f1',color:'var(--g-text-hi)'}}
-            ref={searchRef} />
-          {showDropdown && (
-            <div className="absolute top-full left-0 right-0 mt-1 rounded-lg overflow-hidden z-30 max-h-64 overflow-y-auto" style={{background:'var(--g-surface-2)',border:'1px solid var(--g-divider)',boxShadow:'0 10px 30px rgba(0,0,0,0.4)'}}>
-              {(search ? filtered : clinicians).map(c => (
-                <button key={c.id} onClick={() => select(c)} className="w-full text-left px-3 py-2 flex items-center gap-2 transition-colors" style={{background: c.id === selectedId ? 'var(--g-border-2)' : 'transparent'}}>
-                  <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold" style={{background: GROUP_META[c.group]?.bg, color: GROUP_META[c.group]?.tx}}>{c.initials}</span>
-                  <span className="text-sm text-slate-200">{c.name}</span>
-                  <span className="text-sm text-slate-400 ml-auto">{c.role}</span>
-                </button>
-              ))}
-              {search && filtered.length === 0 && <div className="px-3 py-3 text-sm text-slate-400 text-center">No matches</div>}
-              <button onClick={() => { setIsSearching(false); setShowDropdown(false); }} className="w-full text-center py-2 text-sm text-slate-400 border-t border-slate-700">Cancel</button>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+  const detailProps = (day) => ({
+    day, dd: day.dd, detail: openDay?.isoKey === day.isoKey ? openDay.detail : null, siteCol,
+    note: getNote(day.isoKey), canEditNotes, editing: editingNote === day.isoKey, noteDraft, setNoteDraft,
+    onEdit: () => { setEditingNote(day.isoKey); setNoteDraft(getNote(day.isoKey)); },
+    onSave: (text) => saveNote(day.isoKey, text),
+    onCancel: () => { setEditingNote(null); setNoteDraft(''); },
+    onClose: () => toggleDay(day.isoKey),
+  });
+
+  // ═══ Page top ═══
+  const sub = selected
+    ? [`${personName(selected)}, ${view === 'month' ? calLabel : 'next four weeks'}`, selected.role, selected.sessions ? `${selected.sessions} sessions/week` : null].filter(Boolean).join(' · ')
+    : 'No clinicians to show';
+  const actions = (
+    <>
+      <PersonPicker clinicians={clinicians} selected={selected} onSelect={select} />
+      <Seg label="Rota view" options={[{ id: 'month', label: 'Month' }, { id: 'week', label: 'Week' }]} value={view} onChange={setViewPref} />
+      <button type="button" className="sl-btn" aria-expanded={feedOpen} onClick={toggleFeed} disabled={!selected} title="Subscribe to this rota in a calendar app">Calendar feed</button>
+    </>
   );
 
-  // ═══ DESKTOP CALENDAR ═══
-  const DesktopView = () => (
-    <div className="flex flex-col gap-0" style={{background:'linear-gradient(135deg, var(--g-ink) 0%, var(--g-ink-2) 50%, var(--g-ink) 100%)', borderRadius: 'var(--r-lg)', overflow: 'hidden', fontFamily: "'DM Sans', system-ui, sans-serif"}}>
-      {/* Header */}
-      <div className="p-6 pb-4">
-        {searchJsx}
-        {selected && <div className="text-base text-slate-400 mt-3">{selected.role}{selected.sessions ? ` · ${selected.sessions} sessions/week` : ''}</div>}
-        {selected && (
-          <div className="mt-3">
-            {!calFeed && (
-              <button onClick={fetchCalFeed}
-                className="px-3 py-1.5 rounded-md text-sm font-medium"
-                style={{ background: 'rgba(99,102,241,0.15)', border: '1px solid rgba(99,102,241,0.4)', color: 'var(--accent-text)' }}>
-                Subscribe to this calendar
-              </button>
-            )}
-            {calFeed === 'loading' && <span className="text-sm text-slate-400">Fetching link...</span>}
-            {calFeed === 'denied' && <span className="text-sm text-slate-400">Only the linked user or an admin can fetch this link.</span>}
-            {typeof calFeed === 'string' && calFeed.startsWith('error:') && (
-              <span className="text-sm" style={{ color: 'var(--c-red)' }}>Could not fetch the link ({calFeed.slice(6)}). Try again, and tell Darren the number if it persists.</span>
-            )}
-            {calFeed && typeof calFeed === 'object' && (
-              <div className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.10)' }}>
-                <div className="text-sm text-slate-300 mb-1.5">Personal calendar feed - every session with site and times, updates as EMIS data is uploaded.</div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <code className="text-[11px] px-2 py-1 rounded-md truncate max-w-full" style={{ background: 'rgba(0,0,0,0.3)', color: 'var(--c-blue)' }}>{calFeed.url}</code>
-                  <button onClick={copyCalFeed} className="px-2.5 py-1 rounded-md text-caption font-semibold"
-                    style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.16)', color: 'var(--g-text-hi)' }}>
-                    {calCopied ? 'Copied' : 'Copy link'}
-                  </button>
-                  <a href={calFeed.webcal} className="px-2.5 py-1 rounded-md text-caption font-semibold"
-                    style={{ background: 'rgba(99,102,241,0.2)', border: '1px solid rgba(99,102,241,0.5)', color: 'var(--accent-text)' }}>
-                    Open in calendar app
-                  </a>
-                </div>
-                <div className="text-caption text-slate-400 mt-1.5">In Google Calendar: Other calendars, plus, From URL, paste the link. Apple and Outlook: the button above works directly.</div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Today card */}
-      {todayCardJsx && <div className="px-6 pb-4">{todayCardJsx}</div>}
-
-      {/* Month nav */}
-      <div className="px-6 pb-4 flex items-center gap-3">
-        <button onClick={() => navMonth(-1)} className="px-3 py-1.5 rounded-lg text-base" style={{background:'var(--g-surface-2)',border:'1px solid var(--g-divider)',color:'var(--g-text-mid)',cursor:'pointer'}}>‹</button>
-        <div className="flex-1 text-center">
-          <span className="text-base font-semibold text-slate-200">{calLabel}</span>
-          {!isThisMonth && <button onClick={goThisMonth} className="block mx-auto mt-1 text-sm" style={{color:'#818cf8',background:'none',border:'none',cursor:'pointer'}}>This month</button>}
+  // ═══ Month panel ═══
+  const monthNav = (
+    <>
+      <span>{monthSummary(monthDays.map(d => d.dd))}</span>
+      {!isThisMonth && <button type="button" className="sl-link" onClick={goThisMonth}>This month</button>}
+      <span className="sl-r" style={{ gap: 4 }}>
+        <button type="button" className="sl-btn sl-btn-sm" aria-label="Previous month" onClick={() => navMonth(-1)}>‹</button>
+        <button type="button" className="sl-btn sl-btn-sm" aria-label="Next month" onClick={() => navMonth(1)}>›</button>
+      </span>
+    </>
+  );
+  const monthPanel = (
+    <Panel title={calLabel} right={monthNav} style={{ display: 'flex', flexDirection: 'column' }}>
+      <div style={{ flex: 1, padding: '10px 12px', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        <div className="grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
+          {WEEKDAYS.map(d => <span key={d} className="sl-k px-1.5 sm:px-2" style={{ paddingBottom: 6 }}>{d}</span>)}
         </div>
-        <button onClick={() => navMonth(1)} className="px-3 py-1.5 rounded-lg text-base" style={{background:'var(--g-surface-2)',border:'1px solid var(--g-divider)',color:'var(--g-text-mid)',cursor:'pointer'}}>›</button>
-      </div>
-
-      {/* Key */}
-      <div className="px-6 pb-4 flex gap-4 flex-wrap">
-        {(data?.roomAllocation?.sites || []).map(s => <div key={s.name} className="flex items-center gap-1.5"><LocSquare loc={s.name} size={18} colour={siteCol(s.name)} /><span className="text-sm text-slate-400">{s.name}</span></div>)}
-        {hasDuty && <div className="flex items-center gap-1.5"><svg width="12" height="12" viewBox="0 0 24 24" fill="var(--c-amber-2)" stroke="none"><path d="M12 2L15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2z"/></svg><span className="text-sm text-slate-400">Duty</span></div>}
-        <div className="flex items-center gap-1.5"><div className="w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold" style={{background:'var(--g-surface-2)',border:'1px solid #f87171',color:'var(--c-red-2)'}}>AB</div><span className="text-sm text-slate-400">File & action</span></div>
-        <div className="flex items-center gap-1.5"><div className="w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold" style={{background:'var(--g-surface-2)',border:'1px solid #60a5fa',color:'var(--c-blue-2)'}}>AB</div><span className="text-sm text-slate-400">View only</span></div>
-      </div>
-
-      {/* Calendar grid */}
-      <div className="px-6 pb-6">
-        <div className="grid grid-cols-7 gap-px rounded-xl overflow-hidden" style={{border:'1px solid var(--g-divider)'}}>
-          {/* Day headers */}
-          {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d => (
-            <div key={d} className="py-2.5 text-center text-sm font-semibold uppercase tracking-wider" style={{background:'var(--g-surface-2)',color:'var(--g-text-mid)'}}>{d}</div>
-          ))}
-          {/* Day cells */}
-          {calDays.map((day, i) => {
-            const isWeekend = day.date.getDay() === 0 || day.date.getDay() === 6;
-            const isoKey = toLocalIso(day.date);
-            const isToday = isoKey === todayIso;
-            const dateStr = toHuddleDateStr(day.date);
-            const dd = !isWeekend && day.inMonth ? getDayData(day.date, dateStr, isoKey) : null;
-            const isPast = day.inMonth && isPastDay(day.date);
-
+        <div className="grid" style={{ flex: 1, gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gridAutoRows: 'minmax(96px, 1fr)' }}>
+          {monthWeeks.flat().map((day) => {
+            if (!day.inMonth) return <div key={day.isoKey} className="p-0.5 sm:p-1"><div className="px-1.5 sm:px-2" style={{ height: '100%', paddingTop: 7, color: 'var(--g-text-faint)', fontWeight: 600 }}>{day.dayNum}</div></div>;
+            const dd = day.dd;
+            const isToday = day.isoKey === todayIso;
+            const isOpen = expandedDay === day.isoKey;
+            const corner = cornerNote(dd);
+            const note = getNote(day.isoKey);
+            const off = dd && !dd.isBH && !dd.amIn && !dd.pmIn;
             return (
-              <div key={i} style={{background: isToday ? 'rgba(16,185,129,0.08)' : 'var(--g-surface-2)', minHeight: 96, opacity: !day.inMonth ? 0.3 : (isPast ? 0.4 : 1), padding: '6px 8px', borderTop: '1px solid var(--g-divider)'}}>
-                <div className="text-sm font-semibold mb-2" style={{color: isToday ? 'var(--state-ok)' : isWeekend ? 'var(--g-text-mute)' : 'var(--g-text-mid)'}}>{day.dayNum}</div>
-                {isWeekend ? null : dd?.isBH ? (
-                  <div className="text-sm font-medium text-amber-500">Bank hol</div>
-                ) : dd?.absence && !dd?.amIn && !dd?.pmIn ? (
-                  <div className="text-sm font-medium text-amber-400">{dd.absence}</div>
-                ) : dd ? (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-1.5">
-                      <LocSquare loc={dd.amIn ? dd.amLoc : null} size={30} duty={dd.amDuty} colour={dd.amLoc ? siteCol(dd.amLoc) : null} />
-                      <LocSquare loc={dd.pmIn ? dd.pmLoc : null} size={30} duty={dd.pmDuty} colour={dd.pmLoc ? siteCol(dd.pmLoc) : null} />
-                    </div>
-                    {dd.covers.length > 0 && (
-                      <div className="flex gap-1 flex-wrap">
-                        {dd.covers.slice(0, 4).map((c, j) => {
-                          const isFA = c.coverType === 'fileAction';
-                          return <div key={j} className="w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold" style={{background:'var(--g-surface-2)',border:`1.5px solid ${isFA ? '#f87171' : '#60a5fa'}`,color: isFA ? 'var(--c-red-2)' : 'var(--c-blue-2)'}} title={`${c.name} — ${isFA ? 'File & action' : 'View only'}`}>{c.initials}</div>;
-                        })}
-                        {dd.covers.length > 4 && <span className="text-[11px] text-slate-400 self-center">+{dd.covers.length - 4}</span>}
-                      </div>
-                    )}
-                  </div>
-                ) : null}
+              <div key={day.isoKey} className="p-0.5 sm:p-1" style={{ minWidth: 0 }}>
+                <button
+                  type="button"
+                  className="sl-in text-left px-1.5 sm:px-2"
+                  onClick={() => toggleDay(day.isoKey)}
+                  aria-pressed={isOpen}
+                  aria-label={`${dayLabel(day.date)}: ${whereLine(dd)}`}
+                  title={dd?.covers?.length ? dd.covers.map(c => `${c.name}: ${c.coverType === 'fileAction' ? 'File and action' : 'View only'}`).join('\n') : undefined}
+                  style={{ width: '100%', height: '100%', paddingTop: 7, paddingBottom: 7, display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start', cursor: 'pointer', color: 'var(--g-text-hi)', opacity: isPastDay(day.date) ? 0.6 : 1,
+                    ...(isToday ? { borderColor: 'var(--accent-2)', boxShadow: '0 0 0 1px var(--accent-2)' } : isOpen ? { borderColor: 'var(--g-text-mid)' } : {}) }}
+                >
+                  <span className="sl-sb" style={{ width: '100%', gap: '0 6px', flexWrap: 'wrap' }}>
+                    <b style={{ color: 'var(--g-text-max)' }}>{day.dayNum}</b>
+                    {corner && <span className="truncate" style={{ fontSize: 11, color: 'var(--sl-tight-fg)', maxWidth: '100%' }}>{corner}</span>}
+                  </span>
+                  {dd?.isBH ? (
+                    <span style={{ fontSize: 12, color: 'var(--sl-tight-fg)' }}>Bank holiday</span>
+                  ) : !dd ? null : off ? (
+                    <span className="sl-d" style={{ fontSize: 12, textTransform: dd.absence ? 'capitalize' : undefined }}>{dd.absence || 'Off'}</span>
+                  ) : (
+                    <>
+                      <SessionChip s="am" isIn={dd.amIn} loc={dd.amLoc} colour={dd.amLoc ? siteCol(dd.amLoc) : null} tight />
+                      <SessionChip s="pm" isIn={dd.pmIn} loc={dd.pmLoc} colour={dd.pmLoc ? siteCol(dd.pmLoc) : null} tight />
+                    </>
+                  )}
+                  {note && <span className="sl-d truncate" style={{ fontSize: 11, fontStyle: 'italic', maxWidth: '100%', marginTop: 'auto' }}>{note}</span>}
+                </button>
               </div>
             );
           })}
         </div>
       </div>
-    </div>
+      {openDay && <DayDetail {...detailProps(openDay)} />}
+    </Panel>
   );
 
-  // ═══ MOBILE 2-WEEK ═══
-  const MobileView = () => (
-    <div className="flex flex-col gap-0" style={{background:'linear-gradient(135deg, var(--g-ink) 0%, var(--g-ink-2) 50%, var(--g-ink) 100%)', borderRadius: 'var(--r-lg)', overflow: 'hidden', fontFamily: "'DM Sans', system-ui, sans-serif"}}>
-      {/* Search */}
-      <div className="p-4 pb-2">
-        {searchJsx}
-        {selected && <div className="text-sm text-slate-400 mt-2">{selected.role}</div>}
-      </div>
-
-      {/* Today card */}
-      {todayCardJsx && <div className="px-4 pb-3">{todayCardJsx}</div>}
-
-      {/* Key */}
-      <div className="px-4 pb-3 flex gap-3 flex-wrap">
-        {(data?.roomAllocation?.sites || []).map(s => <div key={s.name} className="flex items-center gap-1"><LocSquare loc={s.name} size={14} colour={siteCol(s.name)} /><span className="text-xs text-slate-400">{s.name}</span></div>)}
-        {hasDuty && <div className="flex items-center gap-1"><svg width="10" height="10" viewBox="0 0 24 24" fill="var(--c-amber-2)" stroke="none"><path d="M12 2L15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2z"/></svg><span className="text-xs text-slate-400">Duty</span></div>}
-      </div>
-
-      {/* 4-week grid */}
-      {twoWeeks.map((week, wi) => {
-        // Check if entire week is off (no working days at all)
-        const weekData = week.map(d => getDayData(d.date, d.dateStr, d.isoKey));
-        const allOff = weekData.every(dd => !dd || (!dd.amIn && !dd.pmIn));
-        const wcDate = week[0].date;
-        const weekLabel = wi === 0 ? 'This week' : wi === 1 ? 'Next week' : `In ${wi} weeks`;
-        const wcStr = `wc ${wcDate.getDate()} ${wcDate.toLocaleString('en-GB',{month:'short'})}`;
-
+  // ═══ Week panel: four weeks, a row per day ═══
+  const weekPanel = (
+    <Panel title="Next four weeks" right={<span>{monthSummary(fourWeeks.flat().map(d => d.dd))}</span>}>
+      {fourWeeks.map((week, wi) => {
+        const allOff = week.every(d => !d.dd || (!d.dd.amIn && !d.dd.pmIn));
+        const wc = week[0].date;
         return (
-          <div key={wi} className="px-4 pb-3">
-            <div className="flex items-baseline justify-between mb-1.5">
-              <div className="text-sm font-semibold text-slate-400 uppercase tracking-wider">{weekLabel}</div>
-              <div className="text-xs text-slate-400">{wcStr}</div>
+          <div key={wi} style={{ borderTop: wi > 0 ? '1px solid var(--sl-line)' : undefined }}>
+            <div className="sl-sb" style={{ padding: '12px 16px 4px' }}>
+              <span className="sl-k">{wi === 0 ? 'This week' : wi === 1 ? 'Next week' : `In ${wi} weeks`}</span>
+              <span className="sl-d" style={{ fontSize: 12 }}>wc {wc.getDate()} {wc.toLocaleString('en-GB', { month: 'short' })}</span>
             </div>
-
-            {/* Compact off-all-week */}
-            {allOff ? (
-              <div className="rounded-xl px-4 py-3 flex items-center gap-2" style={{background:'var(--g-panel)',border:'1px solid var(--g-tile)'}}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" style={{stroke:'var(--g-text-faint)'}} strokeWidth="2"><path d="M12 8v4l3 3M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                <span className="text-sm text-slate-400">Off all week</span>
-              </div>
-            ) : (
-              <div className="rounded-xl overflow-hidden" style={{border:'1px solid var(--g-divider)'}}>
-                <div className="grid" style={{gridTemplateColumns:'80px 1fr 1fr',background:'var(--g-surface-2)',borderBottom:'1px solid var(--g-divider)'}}>
-                  <div className="py-2 px-3"/>
-                  <div className="py-2 text-center text-sm font-semibold text-slate-400 uppercase">AM</div>
-                  <div className="py-2 text-center text-sm font-semibold text-slate-400 uppercase">PM</div>
+            {allOff && <div className="sl-d" style={{ padding: '0 16px 6px', fontSize: 13 }}>Off all week</div>}
+            {week.map((day, di) => {
+              const dd = day.dd;
+              const isToday = day.isoKey === todayIso;
+              const isOpen = expandedDay === day.isoKey;
+              const working = dd && !dd.isBH && (dd.amIn || dd.pmIn);
+              const corner = cornerNote(dd);
+              const note = getNote(day.isoKey);
+              if (allOff && !isOpen && !note && !dd?.isBH && !dd?.absence) return null;
+              return (
+                <div key={day.isoKey} style={{ borderTop: di > 0 && !allOff ? '1px solid var(--sl-line)' : undefined, opacity: isPastDay(day.date) && !isOpen ? 0.6 : 1 }}>
+                  <button type="button" onClick={() => toggleDay(day.isoKey)} aria-expanded={isOpen} className="w-full text-left sl-r" style={{ minHeight: 48, padding: '6px 16px', gap: 10, flexWrap: 'wrap', background: isOpen ? 'var(--sl-mute-soft)' : 'transparent', border: 0, cursor: 'pointer', color: 'var(--g-text-hi)' }}>
+                    <span style={{ flex: '0 0 68px', fontWeight: 600, color: isToday ? 'var(--accent-2)' : working ? 'var(--g-text-max)' : 'var(--g-text-mid)' }}>
+                      {WEEKDAYS[di]} {day.dayNum}
+                      {isToday && <span style={{ display: 'block', fontSize: 11, fontWeight: 600 }}>Today</span>}
+                    </span>
+                    <span className="sl-r" style={{ flex: '1 1 160px', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+                      {working ? (
+                        <>
+                          <SessionChip s="am" isIn={dd.amIn} loc={dd.amLoc} colour={dd.amLoc ? siteCol(dd.amLoc) : null} />
+                          <SessionChip s="pm" isIn={dd.pmIn} loc={dd.pmLoc} colour={dd.pmLoc ? siteCol(dd.pmLoc) : null} />
+                        </>
+                      ) : (
+                        <span className="sl-d" style={{ fontSize: 13, color: dd?.isBH ? 'var(--sl-tight-fg)' : undefined }}>{whereLine(dd)}</span>
+                      )}
+                      {note && <span className="sl-d truncate" style={{ fontSize: 12, fontStyle: 'italic', flex: '1 1 100%' }}>{note}</span>}
+                    </span>
+                    {corner && <span style={{ fontSize: 12, color: 'var(--sl-tight-fg)' }}>{corner}</span>}
+                  </button>
+                  {isOpen && openDay && <DayDetail {...detailProps(openDay)} />}
                 </div>
-                {week.map((day, di) => {
-                  const dd = weekData[di];
-                  const isToday = day.isoKey === todayIso;
-                  const isOff = dd && !dd.amIn && !dd.pmIn && !dd.isBH;
-                  const noData = !dd;
-                  const covers = dd?.covers || [];
-                  const isExpanded = expandedDay === day.isoKey;
-                  const detail = isExpanded ? computeDayDetail(day.date) : null;
-                  const note = getNote(day.isoKey);
-                  const isWorking = dd && (dd.amIn || dd.pmIn);
-                  const isPast = isPastDay(day.date);
-
-                  // Site colour stripe (AM on top half, PM on bottom half if different)
-                  const amStripe = dd?.amLoc ? siteCol(dd.amLoc) : null;
-                  const pmStripe = dd?.pmLoc ? siteCol(dd.pmLoc) : null;
-                  const sameSite = amStripe === pmStripe;
-
-                  return (
-                    <div key={di} style={{borderBottom: di < 4 ? '1px solid var(--g-divider)' : 'none', background: isExpanded ? 'rgba(16,185,129,0.04)' : (isWorking ? 'var(--g-surface-2)' : 'var(--g-panel)'), opacity: isPast ? 0.4 : 1}}>
-                      <button
-                        onClick={() => setExpandedDay(isExpanded ? null : day.isoKey)}
-                        className="w-full text-left grid hover:bg-white/5 transition-colors"
-                        style={{gridTemplateColumns:'80px 1fr 1fr', cursor: isWorking ? 'pointer' : 'default'}}
-                        disabled={!isWorking}
-                      >
-                        <div className="py-2.5 px-3 flex flex-col justify-center relative" style={{borderRight:'1px solid var(--g-divider)', position:'relative'}}>
-                          {isWorking && (amStripe || pmStripe) && (
-                            <div style={{position:'absolute', left:0, top:0, bottom:0, width:3, display:'flex', flexDirection:'column'}}>
-                              <div style={{flex:1, background: amStripe || 'transparent'}} />
-                              <div style={{flex:1, background: pmStripe || 'transparent'}} />
-                            </div>
-                          )}
-                          <div className="flex items-center gap-1.5">
-                            <div className="text-base font-semibold leading-tight" style={{color: (isOff || noData || dd?.isBH) ? 'var(--g-text-mute)' : (isWorking ? 'var(--g-text-hi)' : 'var(--g-text-faint)')}}>{day.dayShort}</div>
-                            <div className="text-sm text-slate-400 leading-tight">{day.dayNum} {day.monthStr}</div>
-                          </div>
-                          {isToday && <span className="text-[11px] font-bold mt-0.5 self-start px-1.5 py-0.5 rounded-full" style={{background:'rgba(16,185,129,0.2)',color:'var(--c-green-2)',letterSpacing:'0.5px'}}>TODAY</span>}
-                        </div>
-                        {dd?.isBH ? (
-                          <div className="col-span-2 py-3 px-4 flex items-center"><span className="text-sm font-medium text-amber-400">Bank holiday</span></div>
-                        ) : (isOff || noData) ? (
-                          <div className="col-span-2 py-3 px-4 flex items-center"><span className="text-sm text-slate-400">{dd?.absence || 'Off'}</span></div>
-                        ) : dd ? (<>
-                          <div className="p-1.5 flex items-center justify-center">
-                            <LocSquare loc={dd.amIn ? dd.amLoc : null} size={32} duty={dd.amDuty} colour={dd.amLoc ? siteCol(dd.amLoc) : null} />
-                          </div>
-                          <div className="p-1.5 flex items-center justify-center">
-                            <LocSquare loc={dd.pmIn ? dd.pmLoc : null} size={32} duty={dd.pmDuty} colour={dd.pmLoc ? siteCol(dd.pmLoc) : null} />
-                          </div>
-                        </>) : null}
-                      </button>
-
-                      {/* Covers */}
-                      {covers.length > 0 && (
-                        <div className="flex items-center gap-1.5 px-3 pb-2" style={{marginLeft:80}}>
-                          <span className="text-xs text-slate-400">Covering:</span>
-                          {covers.map((c, j) => { const isFA = c.coverType === 'fileAction'; return <div key={j} className="w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold" style={{background:'var(--g-surface-2)',border:`1.5px solid ${isFA ? '#f87171' : '#60a5fa'}`,color: isFA ? 'var(--c-red-2)' : 'var(--c-blue-2)'}} title={`${c.name} — ${isFA ? 'File & action' : 'View only'}`}>{c.initials}</div>; })}
-                        </div>
-                      )}
-
-                      {/* Note indicator (when collapsed) */}
-                      {note && !isExpanded && (
-                        <div className="flex items-start gap-1.5 px-3 pb-2 text-sm text-slate-400" style={{marginLeft:80}}>
-                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" style={{stroke:'var(--g-text-mid)'}} strokeWidth="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                          <span className="truncate italic">{note}</span>
-                        </div>
-                      )}
-
-                      {/* Expanded day detail */}
-                      {isExpanded && detail && (
-                        <div className="px-3 pb-3 space-y-2" style={{marginLeft:80}}>
-                          {['am', 'pm'].map(s => {
-                            const sess = detail[s];
-                            if (!sess.myIn) return null;
-                            const myLocCol = sess.myLoc ? siteCol(sess.myLoc) : null;
-                            const cardStyle = sess.isMeDuty
-                              ? { background: 'linear-gradient(135deg, #dc2626 0%, #ef4444 100%)' }
-                              : sess.isMeSupport
-                              ? { background: 'linear-gradient(135deg, #2563eb 0%, #3b82f6 100%)' }
-                              : { background: 'var(--g-tile)', border: '1px solid var(--g-border)' };
-                            const labelColour = (sess.isMeDuty || sess.isMeSupport) ? 'var(--g-text-hi)' : 'var(--g-text-mid)';
-                            const initialsBg = (sess.isMeDuty || sess.isMeSupport) ? 'var(--g-label-faint)' : 'var(--g-line)';
-                            const initialsColour = (sess.isMeDuty || sess.isMeSupport) ? 'white' : 'var(--g-text-hi)';
-                            return (
-                              <div key={s} className="rounded-lg p-2.5 relative overflow-hidden" style={cardStyle}>
-                                <div className="flex items-center justify-between mb-1.5">
-                                  <span className="text-xs font-semibold uppercase tracking-wider" style={{color: labelColour}}>{s === 'am' ? 'Morning' : 'Afternoon'}</span>
-                                  {sess.isMeDuty && (
-                                    <div className="flex items-center gap-1">
-                                      <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="white" stroke="none"><path d="M12 2L15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2z"/></svg>
-                                      <span className="text-xs font-bold text-ink-max uppercase tracking-wider">Duty</span>
-                                    </div>
-                                  )}
-                                  {sess.isMeSupport && !sess.isMeDuty && <span className="text-xs font-bold text-ink-max uppercase tracking-wider">Support</span>}
-                                </div>
-                                <div className="flex items-end justify-between gap-3">
-                                  <div className="flex-1 min-w-0">
-                                    <div className="font-heading font-semibold leading-tight truncate" style={{
-                                      fontSize: 18,
-                                      color: (sess.isMeDuty || sess.isMeSupport) ? 'var(--g-text-max)' : (myLocCol || 'var(--g-text-hi)')
-                                    }}>{sess.myLoc}</div>
-                                  </div>
-                                  {(sess.dutyDoc || sess.support) && (
-                                    <div className="flex flex-col gap-0.5 flex-shrink-0 items-end">
-                                      {sess.dutyDoc && !sess.isMeDuty && (
-                                        <div className="flex items-center gap-1.5">
-                                          <span className="text-[11px] font-semibold uppercase tracking-wider" style={{color: labelColour}}>Duty</span>
-                                          <span className="px-1.5 py-0.5 rounded text-xs font-bold leading-none" style={{fontFamily:"var(--font-heading)",background: initialsBg,color: initialsColour}}>{sess.dutyDoc.initials}</span>
-                                        </div>
-                                      )}
-                                      {sess.support && !sess.isMeSupport && (
-                                        <div className="flex items-center gap-1.5">
-                                          <span className="text-[11px] font-semibold uppercase tracking-wider" style={{color: labelColour}}>Sup</span>
-                                          <span className="px-1.5 py-0.5 rounded text-xs font-bold leading-none" style={{fontFamily:"var(--font-heading)",background: initialsBg,color: initialsColour}}>{sess.support.initials}</span>
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-
-                          {/* Note edit/display */}
-                          <div className="rounded-lg" style={{background:'var(--g-tile)',border:'1px solid var(--g-border)'}}>
-                            {!canEditNotes ? (
-                              // Read-only display for users viewing someone else's rota
-                              <div className="p-2 flex items-start gap-2">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" style={{stroke:'var(--g-text-mid)'}} strokeWidth="2" className="flex-shrink-0 mt-0.5"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                                {note ? (
-                                  <span className="text-sm text-slate-400 italic">{note}</span>
-                                ) : (
-                                  <span className="text-sm text-slate-400 italic">No note</span>
-                                )}
-                              </div>
-                            ) : editingNote === day.isoKey ? (
-                              <div className="p-2">
-                                <textarea
-                                  value={noteDraft}
-                                  onChange={e => setNoteDraft(e.target.value)}
-                                  placeholder="Note for this day..."
-                                  className="w-full rounded-md p-2 text-sm resize-none focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
-                                  style={{background:'var(--g-field)',border:'1px solid var(--g-border)',color:'var(--g-text-hi)',minHeight:50}}
-                                  autoFocus
-                                />
-                                <div className="flex gap-1.5 mt-1.5">
-                                  <button onClick={() => saveNote(day.isoKey, noteDraft)} className="px-2.5 py-1 rounded text-sm font-semibold text-white" style={{background:'#10b981'}}>Save</button>
-                                  <button onClick={() => { setEditingNote(null); setNoteDraft(''); }} className="px-2.5 py-1 rounded text-sm text-slate-400">Cancel</button>
-                                  {note && <button onClick={() => saveNote(day.isoKey, '')} className="px-2.5 py-1 rounded text-sm text-red-400 ml-auto">Delete</button>}
-                                </div>
-                              </div>
-                            ) : (
-                              <button
-                                onClick={(e) => { e.stopPropagation(); setEditingNote(day.isoKey); setNoteDraft(note); }}
-                                className="w-full text-left p-2 flex items-start gap-2 hover:bg-white/5 transition-colors rounded-lg"
-                              >
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" style={{stroke:'var(--g-text-mid)'}} strokeWidth="2" className="flex-shrink-0 mt-0.5"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                                {note ? (
-                                  <span className="text-sm text-slate-400 italic">{note}</span>
-                                ) : (
-                                  <span className="text-sm text-slate-400">Add a note...</span>
-                                )}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+              );
+            })}
           </div>
         );
       })}
-    </div>
+    </Panel>
   );
 
-  const content = isMobile ? <MobileView /> : <DesktopView />;
+  // ═══ Side panels ═══
+  const feedPanel = feedOpen && (
+    <Panel title="Calendar feed" right={<button type="button" className="sl-link" onClick={() => setFeedOpen(false)}>Close</button>}>
+      <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, lineHeight: 1.5 }}>
+        {!calFeed && <span><button type="button" className="sl-btn sl-btn-sm" onClick={fetchCalFeed}>Subscribe to this calendar</button></span>}
+        {calFeed === 'loading' && <span className="sl-d">Fetching link...</span>}
+        {calFeed === 'denied' && <span className="sl-d">Only the linked user or an admin can fetch this link.</span>}
+        {typeof calFeed === 'string' && calFeed.startsWith('error:') && (
+          <>
+            <span style={{ color: 'var(--sl-short-fg)' }}>Could not fetch the link ({calFeed.slice(6)}). Try again, and tell Darren the number if it persists.</span>
+            <span><button type="button" className="sl-btn sl-btn-sm" onClick={fetchCalFeed}>Try again</button></span>
+          </>
+        )}
+        {calFeed && typeof calFeed === 'object' && (
+          <>
+            <span style={{ color: 'var(--g-text-soft)' }}>Personal calendar feed for {selected ? personName(selected) : 'this clinician'}: every session with site and times, updates as EMIS data is uploaded.</span>
+            <code className="sl-in sl-m" style={{ display: 'block', padding: '6px 8px', fontSize: 11, overflowWrap: 'anywhere', color: 'var(--g-text-soft)' }}>{calFeed.url}</code>
+            <span className="sl-r" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <button type="button" className="sl-btn sl-btn-sm" onClick={copyCalFeed}>{calCopied ? 'Copied' : 'Copy link'}</button>
+              <a href={calFeed.webcal} className="sl-btn sl-btn-sm sl-btn-primary">Open in calendar app</a>
+            </span>
+            {copyError && <span style={{ color: 'var(--sl-short-fg)' }}>Could not copy. Select the link above and copy it by hand.</span>}
+            <span className="sl-d">In Google Calendar: Other calendars, plus, From URL, paste the link. Apple and Outlook: the button above works directly.</span>
+          </>
+        )}
+      </div>
+    </Panel>
+  );
 
-  if (standalone) return content;
+  const weekSidePanel = (
+    <Panel title={thisWeek.title}>
+      <div style={{ padding: '6px 16px' }}>
+        {thisWeek.days.map((day, i) => {
+          const line = detailLine(day.dd, day.detail);
+          const isToday = day.isoKey === todayIso;
+          return (
+            <button key={day.isoKey} type="button" onClick={() => revealDay(day.isoKey, false)} className="w-full text-left sl-sb" style={{ minHeight: 44, padding: '8px 0', alignItems: 'flex-start', background: 'none', border: 0, borderTop: i > 0 ? '1px solid var(--sl-line)' : 0, cursor: 'pointer', color: 'var(--g-text-hi)', opacity: isPastDay(day.date) ? 0.6 : 1 }}>
+              <span style={{ flex: '0 0 64px', fontWeight: 600, color: isToday ? 'var(--accent-2)' : 'var(--g-text-max)' }}>{WEEKDAYS[i]} {day.dayNum}</span>
+              <span style={{ flex: 1, lineHeight: 1.3, minWidth: 0 }}>
+                {whereLine(day.dd)}
+                {line && <span className="sl-d" style={{ display: 'block', fontSize: 12, marginTop: 2 }}>{line}</span>}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </Panel>
+  );
+
+  const coveringPanel = (
+    <Panel title="Covering">
+      <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {coverList.length === 0 && <span className="sl-d" style={{ lineHeight: 1.5 }}>No buddy cover held in the days shown.</span>}
+        {coverList.map(({ day, c }, i) => (
+          <button key={`${day.isoKey}-${i}`} type="button" onClick={() => revealDay(day.isoKey, false)} className="sl-in text-left" style={{ padding: '10px 12px', lineHeight: 1.4, cursor: 'pointer', color: 'var(--g-text-hi)' }}>
+            <b style={{ color: 'var(--g-text-max)' }}>{personName(c)}, {day.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: day.isoKey.startsWith(monthKey) ? undefined : 'short' })}</b>
+            <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>{c.coverType === 'fileAction' ? 'File and action their results.' : 'View only: their results are visible, nothing to action.'}</span>
+          </button>
+        ))}
+        {setActiveSection && <span><button type="button" className="sl-link" onClick={() => setActiveSection('buddy-cover')} style={{ minHeight: 32 }}>Open Buddy cover</button></span>}
+      </div>
+    </Panel>
+  );
+
+  const notesPanel = (
+    <Panel title="My notes" style={{ flex: 1 }}>
+      <div style={{ padding: '8px 16px 12px', display: 'flex', flexDirection: 'column' }}>
+        {noteList.length === 0 && <span className="sl-d" style={{ lineHeight: 1.5, padding: '4px 0' }}>{canEditNotes ? 'No notes yet. Pick a day to add one.' : 'No notes.'}</span>}
+        {noteList.map(([iso, text], i) => (
+          <button key={iso} type="button" onClick={() => revealDay(iso, true)} className="w-full text-left" style={{ padding: '8px 0', background: 'none', border: 0, borderTop: i > 0 ? '1px solid var(--sl-line)' : 0, cursor: 'pointer', lineHeight: 1.5 }}>
+            <span style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--g-text-hi)' }}>{dayLabel(fromIso(iso))}</span>
+            <span className="sl-d">{text}</span>
+          </button>
+        ))}
+        {olderNotes > 0 && <span className="sl-d" style={{ fontSize: 12, paddingTop: 6 }}>{olderNotes} earlier {olderNotes === 1 ? 'note' : 'notes'}: step back a month to see them.</span>}
+        {canEditNotes && selected && (
+          <span style={{ paddingTop: 8 }}>
+            <button type="button" className="sl-btn sl-btn-sm" onClick={() => revealDay(expandedDay || todayIso, true)}>
+              {expandedDay ? `Note for ${dayLabel(fromIso(expandedDay))}` : 'Note for today'}
+            </button>
+          </span>
+        )}
+      </div>
+    </Panel>
+  );
+
   return (
-    <div className="mx-auto" style={{ maxWidth: isMobile ? 480 : 960 }}>
-      {/* Screen readers had no page heading here at all, unlike every other
-          section. Visually hidden, so nothing on screen moves. */}
-      <h1 className="sr-only">My rota</h1>
-      {content}
+    <div>
+      <PageTop headline={rotaHeadline(nextDay)} sub={sub} actions={actions} />
+      {!selected ? (
+        <Panel pad><span className="sl-d">There are no clinicians in this practice yet, so there is no rota to show. Add people under Team.</span></Panel>
+      ) : !huddleData ? (
+        <div className="sl-grid">
+          {feedPanel}
+          <Panel pad><span className="sl-d">No EMIS appointment data has been uploaded, so there are no sessions to show for {personName(selected)}. Upload a report on the Today page.</span></Panel>
+        </div>
+      ) : (
+        <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(320px, 1fr)', alignItems: 'stretch' }}>
+          {view === 'month' ? monthPanel : weekPanel}
+          <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {feedPanel}
+            {weekSidePanel}
+            {coveringPanel}
+            {notesPanel}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

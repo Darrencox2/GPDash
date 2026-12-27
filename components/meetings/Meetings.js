@@ -1,37 +1,28 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { isLeadership } from '@/lib/permissions';
 import { useToast, Skeleton } from '@/components/ui';
+import { PageTop, Panel, Stat, StatRow, Seg, Chip, DateBlock } from '@/components/ui/slate';
 import MeetingDetail from './MeetingDetail';
 import MeetingSchedules from './MeetingSchedules';
 import MeetingUpload from './MeetingUpload';
 import ActionRegister from './ActionRegister';
+import { MEETING_TYPES, typeLabel, field, Label, ErrorNote, Empty } from './kit';
+import {
+  localIso, fmt, fmtShort, clock, plural, splitMeetings, meetingChip, meetingLine,
+  dueChip, openActionsByUrgency, buildHeadline, buildStats,
+} from './overview';
 
-const MEETING_TYPES = [
-  { id: 'partners', label: 'Partners' },
-  { id: 'practice', label: 'Practice' },
-  { id: 'clinical_governance', label: 'Clinical governance' },
-  { id: 'plt', label: 'PLT / learning time' },
-  { id: 'other', label: 'Other' },
+const VIEWS = [
+  { id: 'meetings', label: 'Meetings' },
+  { id: 'actions', label: 'Actions' },
+  { id: 'schedules', label: 'Schedules' },
+  { id: 'import', label: 'Import' },
 ];
-
-const STATUS_META = {
-  scheduled: { label: 'Scheduled', bg: 'rgba(96,165,250,0.15)', tx: 'var(--c-blue)' },
-  in_progress: { label: 'In progress', bg: 'rgba(251,191,36,0.15)', tx: 'var(--c-amber)' },
-  minuted: { label: 'Minuted', bg: 'rgba(16,185,129,0.15)', tx: 'var(--c-mint)' },
-  cancelled: { label: 'Cancelled', bg: 'rgba(148,163,184,0.15)', tx: 'var(--g-text-mid)' },
-};
-
-function fmtDate(iso) {
-  if (!iso) return '';
-  try {
-    return new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', {
-      weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
-    });
-  } catch { return iso; }
-}
+const LIST_LIMIT = 6;      // rows of each kind (upcoming, past) before "show all"
+const REGISTER_LIMIT = 8;  // actions shown beside the list
 
 export default function Meetings({ data }) {
   const supabase = createClient();
@@ -40,41 +31,67 @@ export default function Meetings({ data }) {
   const allowed = isLeadership(data);
 
   const [meetings, setMeetings] = useState(null); // null = loading
+  const [actions, setActions] = useState(null);   // null = loading
+  const [itemCounts, setItemCounts] = useState({}); // meeting id -> confirmed agenda items
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState(null);     // viewing a single meeting
   const [creating, setCreating] = useState(false);
-  const [tab, setTab] = useState('meetings');     // 'meetings' | 'schedules'
+  const [tab, setTab] = useState('meetings');     // 'meetings' | 'actions' | 'schedules' | 'import'
+  const [showAll, setShowAll] = useState(false);
 
   const load = useCallback(async () => {
-    if (!practiceId) return;
+    if (!practiceId || !allowed) return;
     setError('');
     try {
-      const { data: rows, error: err } = await supabase
-        .from('meetings')
-        .select('*')
-        .eq('practice_id', practiceId)
-        .order('meeting_date', { ascending: false });
-      if (err) throw err;
-      setMeetings(rows || []);
+      const [mRes, aRes] = await Promise.all([
+        supabase.from('meetings').select('*').eq('practice_id', practiceId).order('meeting_date', { ascending: false }),
+        supabase.from('meeting_actions').select('*').eq('practice_id', practiceId),
+      ]);
+      if (mRes.error) throw mRes.error;
+      const rows = mRes.data || [];
+      setMeetings(rows);
+      if (aRes.error) { setActions([]); setError(aRes.error.message || 'Could not load the action register'); }
+      else setActions(aRes.data || []);
+
+      // Agenda sizes, for the meetings still to be held: that is what tells
+      // "Agenda ready" from "Agenda due".
+      const live = rows.filter((m) => m.status === 'scheduled' || m.status === 'in_progress').map((m) => m.id);
+      if (live.length) {
+        const iRes = await supabase.from('agenda_items').select('meeting_id, item_status').in('meeting_id', live);
+        if (iRes.error) throw new Error(`Could not load agendas: ${iRes.error.message}`);
+        const counts = {};
+        (iRes.data || []).forEach((it) => { if (it.item_status !== 'proposed') counts[it.meeting_id] = (counts[it.meeting_id] || 0) + 1; });
+        setItemCounts(counts);
+      } else setItemCounts({});
     } catch (e) {
       setError(e?.message || 'Could not load meetings');
-      setMeetings([]);
+      setMeetings((m) => m || []);
+      setActions((a) => a || []);
     }
-  }, [practiceId, supabase]);
+  }, [practiceId, allowed, supabase]);
 
   useEffect(() => { load(); }, [load]);
+
+  const today = localIso();
+  const stats = useMemo(() => buildStats(meetings, actions, today), [meetings, actions, today]);
+  const { upcoming, past } = useMemo(() => splitMeetings(meetings || [], today), [meetings, today]);
+  const register = useMemo(() => openActionsByUrgency(actions || []), [actions]);
+  const actionCounts = useMemo(() => {
+    const c = {};
+    (actions || []).forEach((a) => { if (a.meeting_id) c[a.meeting_id] = (c[a.meeting_id] || 0) + 1; });
+    return c;
+  }, [actions]);
+  const meetingById = useMemo(() => Object.fromEntries((meetings || []).map((m) => [m.id, m])), [meetings]);
 
   // Guard: should never render for non-leadership (nav hides it + RLS blocks
   // data), but fail safe with a clear message rather than an empty screen.
   if (!allowed) {
     return (
-      <div style={{ padding: 24, maxWidth: 560 }}>
-        <div style={{
-          padding: 16, borderRadius: 'var(--r-lg)', background: 'var(--g-tile)',
-          border: '1px solid var(--g-border)', color: 'var(--g-text-mid)', fontSize: 14,
-        }}>
-          Meetings are available to partners and practice managers only.
-        </div>
+      <div>
+        <PageTop headline="Meetings." sub="Leadership only" />
+        <Panel>
+          <Empty title="Leadership only">Meetings are available to partners and practice managers only.</Empty>
+        </Panel>
       </div>
     );
   }
@@ -89,131 +106,171 @@ export default function Meetings({ data }) {
     );
   }
 
+  // Leaving a view that edits actions or meetings: refresh the overview.
+  const changeTab = (id) => { setTab(id); if (id === 'meetings') load(); };
+  const startNew = () => { setTab('meetings'); setCreating(true); };
+
+  const hidden = Math.max(0, upcoming.length - LIST_LIMIT) + Math.max(0, past.length - LIST_LIMIT);
+  const shown = showAll || !hidden ? [...upcoming, ...past] : [...upcoming.slice(0, LIST_LIMIT), ...past.slice(0, LIST_LIMIT)];
+  const next = stats.next;
+
   return (
-    <div style={{ padding: 24, maxWidth: 920, margin: '0 auto' }}>
-      <div className="flex items-start justify-between gap-4 mb-1">
-        <div>
-          <h1 style={{ fontFamily: 'var(--font-heading)', fontSize: 26, fontWeight: 600, color: 'var(--g-text-hi)', margin: 0 }}>
-            Meetings
-          </h1>
-          <p className="text-body-sm text-mid mt-1">
-            Agendas, minutes and a running action log. Confidential to the leadership team.
-          </p>
-        </div>
-        <button
-          onClick={() => setCreating(true)}
-          style={{
-            flexShrink: 0, padding: '9px 16px', borderRadius: 'var(--r-md)', border: 'none',
-            background: 'var(--accent, #6366f1)', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer',
-            visibility: tab === 'meetings' ? 'visible' : 'hidden',
-          }}
-        >
-          New meeting
-        </button>
-      </div>
+    <div>
+      <PageTop
+        headline={error && !meetings?.length ? 'Meetings.' : buildHeadline(meetings, actions, today)}
+        sub="Leadership only"
+        actions={<>
+          <Seg options={VIEWS} value={tab} onChange={changeTab} label="Meetings views" />
+          <button type="button" className="sl-btn sl-btn-primary" onClick={startNew}>New meeting</button>
+        </>}
+      />
 
-      {/* Tabs */}
-      <div style={{ display: 'flex', gap: 4, marginTop: 14, marginBottom: 4, borderBottom: '1px solid var(--g-border)', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-        {[['meetings', 'Meetings'], ['actions', 'Action register'], ['schedules', 'Schedules'], ['import', 'Import']].map(([id, label]) => (
-          <button
-            key={id}
-            onClick={() => setTab(id)}
-            style={{
-              padding: '11px 16px', fontSize: 15, fontWeight: 600, cursor: 'pointer', background: 'none', whiteSpace: 'nowrap',
-              border: 'none', borderBottom: `2px solid ${tab === id ? 'var(--accent, #6366f1)' : 'transparent'}`,
-              color: tab === id ? 'var(--g-text-hi)' : 'var(--g-text-mid)', marginBottom: -1,
-            }}
-          >{label}</button>
-        ))}
-      </div>
+      {error && tab === 'meetings' && <ErrorNote style={{ marginBottom: 14 }}>{error}</ErrorNote>}
 
-      {error && tab === 'meetings' && (
-        <div style={{ marginTop: 16, padding: '10px 14px', borderRadius: 'var(--r-md)', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', color: 'var(--c-red)', fontSize: 13 }}>
-          {error}
-        </div>
-      )}
+      {tab === 'actions' && <ActionRegister data={data} />}
+      {tab === 'schedules' && <MeetingSchedules data={data} onChanged={() => { load(); setTab('meetings'); }} />}
+      {tab === 'import' && <MeetingUpload data={data} onFiled={() => { load(); }} />}
 
-      {tab === 'actions' && (
-        <div className="mt-[18px]">
-          <ActionRegister data={data} />
-        </div>
-      )}
+      {tab === 'meetings' && (
+        <div className="sl-grid">
+          <StatRow min={150}>
+            <Stat
+              label="Next meeting"
+              value={meetings === null ? '–' : next ? fmt(next.meeting_date, { weekday: 'short', day: 'numeric', month: 'short' }) : 'None'}
+              sub={meetings === null ? 'Loading' : next ? [next.title, clock(next.start_time)].filter(Boolean).join(', ') : 'Nothing scheduled'}
+              onClick={next ? () => setOpenId(next.id) : undefined}
+              title={next ? 'Open this meeting' : undefined}
+            />
+            <Stat
+              label="Open actions"
+              value={actions === null ? '–' : stats.open}
+              sub={actions === null ? 'Loading' : stats.open ? (stats.openMeetings ? `across ${plural(stats.openMeetings, 'meeting')}` : 'not linked to a meeting') : 'nothing outstanding'}
+              onClick={() => changeTab('actions')}
+              title="Open the action register"
+            />
+            <Stat
+              label="Overdue"
+              value={actions === null ? '–' : stats.overdue}
+              tone={stats.overdue > 0 ? 'short' : null}
+              sub={actions === null ? 'Loading' : stats.overdue ? `oldest by ${plural(stats.oldestDays, 'day')}` : 'none past their date'}
+              onClick={() => changeTab('actions')}
+              title="Open the action register"
+            />
+            <Stat
+              label="Closed this month"
+              value={actions === null ? '–' : stats.closedThisMonth}
+              sub={actions === null ? 'Loading' : `${stats.raisedThisMonth} raised this month`}
+            />
+          </StatRow>
 
-      {tab === 'schedules' && (
-        <div className="mt-[18px]">
-          <MeetingSchedules data={data} onChanged={() => { load(); setTab('meetings'); }} />
-        </div>
-      )}
+          {creating && (
+            <NewMeetingForm
+              practiceId={practiceId}
+              userId={data?._v4?.userId}
+              onCancel={() => setCreating(false)}
+              onCreated={(id) => { setCreating(false); load(); setOpenId(id); toast('Meeting created', 'success'); }}
+            />
+          )}
 
-      {tab === 'import' && (
-        <div className="mt-[18px]">
-          <MeetingUpload data={data} onFiled={() => { load(); }} />
-        </div>
-      )}
-
-      {tab === 'meetings' && creating && (
-        <NewMeetingForm
-          practiceId={practiceId}
-          userId={data?._v4?.userId}
-          onCancel={() => setCreating(false)}
-          onCreated={(id) => { setCreating(false); load(); setOpenId(id); toast('Meeting created', 'success'); }}
-        />
-      )}
-
-      <div style={{ marginTop: 20, display: tab === 'meetings' ? 'block' : 'none' }}>
-        {meetings === null && (
-          <div className="flex flex-col gap-2.5">
-            {[0, 1, 2].map((i) => <Skeleton key={i} variant="card" style={{ height: 64 }} />)}
-          </div>
-        )}
-        {meetings && meetings.length === 0 && !creating && (
-          <div style={{
-            padding: 32, borderRadius: 'var(--r-lg)', background: 'var(--g-tile)',
-            border: '1px dashed var(--g-border)', textAlign: 'center', color: 'var(--g-text-mid)',
-          }}>
-            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--g-text-hi)', marginBottom: 6 }}>No meetings yet</div>
-            <div className="text-body-sm">Create your first meeting to start building an agenda.</div>
-          </div>
-        )}
-        {meetings && meetings.length > 0 && (
-          <div className="flex flex-col gap-2.5">
-            {meetings.map((m) => {
-              const st = STATUS_META[m.status] || STATUS_META.scheduled;
-              const typeLabel = MEETING_TYPES.find(t => t.id === m.meeting_type)?.label || m.meeting_type;
-              return (
-                <button
-                  key={m.id}
-                  onClick={() => setOpenId(m.id)}
-                  style={{
-                    textAlign: 'left', padding: '14px 16px', borderRadius: 'var(--r-lg)',
-                    background: 'var(--g-card)', border: '1px solid var(--g-border)', cursor: 'pointer',
-                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
-                  }}
-                >
-                  <div className="min-w-0">
-                    <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--g-text-hi)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {m.title}
-                    </div>
-                    <div style={{ fontSize: 13, color: 'var(--g-text-mid)', marginTop: 3 }}>
-                      {typeLabel} · {fmtDate(m.meeting_date)}
-                    </div>
+          <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)', alignItems: 'start' }}>
+            <Panel title="Meetings" right="Upcoming first">
+              <div style={{ padding: '6px 20px 10px' }}>
+                {meetings === null && (
+                  <div className="flex flex-col gap-2.5" style={{ padding: '8px 0' }}>
+                    {[0, 1, 2].map((i) => <Skeleton key={i} variant="card" style={{ height: 52 }} />)}
                   </div>
-                  <span style={{ flexShrink: 0, fontSize: 12, fontWeight: 600, padding: '3px 10px', borderRadius: 'var(--r-pill)', background: st.bg, color: st.tx }}>
-                    {st.label}
-                  </span>
-                </button>
-              );
-            })}
+                )}
+                {meetings && meetings.length === 0 && (
+                  <Empty title="No meetings yet">
+                    {error ? 'Nothing could be loaded. The reason is shown above.' : 'Create your first meeting to start building an agenda.'}
+                    {!error && !creating && (
+                      <div style={{ marginTop: 14 }}>
+                        <button type="button" className="sl-btn" onClick={startNew}>New meeting</button>
+                      </div>
+                    )}
+                  </Empty>
+                )}
+                {shown.map((m, i) => {
+                  const chip = meetingChip(m, itemCounts[m.id] || 0, today);
+                  const line = meetingLine(m, { itemCount: itemCounts[m.id] || 0, actionCount: actionCounts[m.id] || 0, type: typeLabel(m.meeting_type) }, today);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setOpenId(m.id)}
+                      className="sl-sb w-full text-left"
+                      style={{ minHeight: 44, padding: '8px 0', background: 'none', border: 0, borderTop: i ? '1px solid var(--sl-line)' : 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}
+                    >
+                      <span className="sl-r min-w-0" style={{ gap: 14 }}>
+                        <DateBlock day={fmt(m.meeting_date, { day: 'numeric' })} month={fmt(m.meeting_date, { month: 'short' })} />
+                        <span className="min-w-0" style={{ lineHeight: 1.35 }}>
+                          <b className="block truncate" style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{m.title}</b>
+                          <span className="sl-d block" style={{ fontSize: 13 }}>{line}</span>
+                        </span>
+                      </span>
+                      <Chip tone={chip.tone} style={{ flex: 'none' }}>{chip.label}</Chip>
+                    </button>
+                  );
+                })}
+                {(hidden > 0 || showAll) && (
+                  <div style={{ borderTop: '1px solid var(--sl-line)', padding: '10px 0 2px' }}>
+                    <button type="button" className="sl-link" style={{ minHeight: 32 }} onClick={() => setShowAll((v) => !v)}>
+                      {showAll ? 'Show fewer' : `Show all ${meetings.length} meetings`}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </Panel>
+
+            <Panel title="Action register" right={<button type="button" className="sl-link" style={{ minHeight: 32 }} onClick={() => changeTab('actions')}>All actions</button>}>
+              <div style={{ padding: '6px 20px 10px' }}>
+                {actions === null && (
+                  <div className="flex flex-col gap-2.5" style={{ padding: '8px 0' }}>
+                    {[0, 1, 2].map((i) => <Skeleton key={i} variant="card" style={{ height: 44 }} />)}
+                  </div>
+                )}
+                {actions && register.length === 0 && (
+                  <Empty title="No open actions">Actions raised against agenda items in a meeting appear here.</Empty>
+                )}
+                {register.slice(0, REGISTER_LIMIT).map((a, i) => {
+                  const chip = dueChip(a, today);
+                  const mtg = a.meeting_id ? meetingById[a.meeting_id] : null;
+                  const who = [a.assignee_name || 'Unassigned', mtg?.meeting_date ? `from ${fmtShort(mtg.meeting_date)}` : null].filter(Boolean).join(', ');
+                  const Tag = mtg ? 'button' : 'div';
+                  return (
+                    <Tag
+                      key={a.id}
+                      {...(mtg ? { type: 'button', onClick: () => setOpenId(mtg.id), title: `Open ${mtg.title}` } : {})}
+                      className="sl-sb w-full text-left"
+                      style={{ minHeight: 44, padding: '8px 0', background: 'none', border: 0, borderTop: i ? '1px solid var(--sl-line)' : 0, cursor: mtg ? 'pointer' : undefined, color: 'inherit', font: 'inherit' }}
+                    >
+                      <span className="min-w-0" style={{ lineHeight: 1.35, flex: 1 }}>
+                        <b className="block" style={{ fontWeight: 600, color: 'var(--g-text-max)', overflowWrap: 'anywhere' }}>{a.description}</b>
+                        <span className="sl-d block" style={{ fontSize: 13 }}>{who}{a.status === 'in_progress' ? ', in progress' : ''}</span>
+                      </span>
+                      <Chip tone={chip.tone} style={{ flex: 'none' }}>{chip.label}</Chip>
+                    </Tag>
+                  );
+                })}
+                {register.length > REGISTER_LIMIT && (
+                  <div style={{ borderTop: '1px solid var(--sl-line)', padding: '10px 0 2px' }}>
+                    <button type="button" className="sl-link" style={{ minHeight: 32 }} onClick={() => changeTab('actions')}>
+                      {register.length - REGISTER_LIMIT} more open in the register
+                    </button>
+                  </div>
+                )}
+              </div>
+            </Panel>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
 
 function NewMeetingForm({ practiceId, userId, onCancel, onCreated }) {
   const supabase = createClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localIso();
   const [title, setTitle] = useState('');
   const [type, setType] = useState('partners');
   const [date, setDate] = useState(today);
@@ -243,40 +300,33 @@ function NewMeetingForm({ practiceId, userId, onCancel, onCreated }) {
     }
   };
 
-  const input = {
-    width: '100%', padding: '9px 11px', borderRadius: 'var(--r-md)', fontSize: 14,
-    background: 'var(--g-field)', border: '1px solid var(--g-border)', color: 'var(--g-text-hi)',
-  };
-  const label = { fontSize: 13, fontWeight: 600, color: 'var(--g-text-mid)', marginBottom: 5, display: 'block' };
-
   return (
-    <div style={{ marginTop: 16, padding: 18, borderRadius: 'var(--r-lg)', background: 'var(--g-card)', border: '1px solid var(--g-border)' }}>
-      <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--g-text-hi)', marginBottom: 14 }}>New meeting</div>
-      {err && <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 'var(--r-md)', background: 'rgba(239,68,68,0.1)', color: 'var(--c-red)', fontSize: 13 }}>{err}</div>}
-      <div className="flex flex-col gap-3">
-        <div>
-          <label style={label}>Title</label>
-          <input style={input} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Monthly partners meeting" autoFocus />
-        </div>
+    <Panel title="New meeting">
+      <div style={{ padding: '14px 20px 18px' }}>
+        <ErrorNote style={{ marginBottom: 12 }}>{err}</ErrorNote>
         <div className="flex gap-3 flex-wrap">
+          <div style={{ flex: '2 1 260px' }}>
+            <Label>Title</Label>
+            <input style={field} value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} placeholder="e.g. Monthly partners meeting" autoFocus />
+          </div>
           <div style={{ flex: '1 1 180px' }}>
-            <label style={label}>Type</label>
-            <select style={{ ...input, cursor: 'pointer' }} value={type} onChange={(e) => setType(e.target.value)}>
-              {MEETING_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+            <Label>Type</Label>
+            <select style={{ ...field, cursor: 'pointer' }} value={type} onChange={(e) => setType(e.target.value)}>
+              {MEETING_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
             </select>
           </div>
           <div style={{ flex: '1 1 180px' }}>
-            <label style={label}>Date</label>
-            <input style={input} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <Label>Date</Label>
+            <input style={field} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
         </div>
+        <div className="flex gap-2.5 mt-4 justify-end flex-wrap">
+          <button type="button" className="sl-btn" onClick={onCancel} disabled={busy}>Cancel</button>
+          <button type="button" className="sl-btn sl-btn-primary" onClick={submit} disabled={busy} style={{ cursor: busy ? 'wait' : undefined }}>
+            {busy ? 'Creating…' : 'Create meeting'}
+          </button>
+        </div>
       </div>
-      <div className="flex gap-2.5 mt-4 justify-end">
-        <button onClick={onCancel} disabled={busy} style={{ padding: '8px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--g-border)', background: 'transparent', color: 'var(--g-text-mid)', fontSize: 14, cursor: 'pointer' }}>Cancel</button>
-        <button onClick={submit} disabled={busy} style={{ padding: '8px 16px', borderRadius: 'var(--r-md)', border: 'none', background: 'var(--accent, #6366f1)', color: '#fff', fontSize: 14, fontWeight: 600, cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.7 : 1 }}>
-          {busy ? 'Creating…' : 'Create meeting'}
-        </button>
-      </div>
-    </div>
+    </Panel>
   );
 }

@@ -3,19 +3,9 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { useToast, Skeleton, confirmDialog } from '@/components/ui';
-
-const STATUS_META = {
-  open: { label: 'Open', bg: 'rgba(96,165,250,0.15)', tx: 'var(--c-blue)' },
-  in_progress: { label: 'In progress', bg: 'rgba(251,191,36,0.15)', tx: 'var(--c-amber)' },
-  done: { label: 'Done', bg: 'rgba(16,185,129,0.15)', tx: 'var(--c-mint)' },
-  cancelled: { label: 'Cancelled', bg: 'rgba(148,163,184,0.15)', tx: 'var(--g-text-mid)' },
-};
-const PRIORITY_META = {
-  high: { label: 'High', tx: 'var(--c-red)' },
-  normal: { label: 'Normal', tx: 'var(--g-text-mid)' },
-  low: { label: 'Low', tx: 'var(--g-text-mid)' },
-};
-const NEXT_STATUS = { open: 'in_progress', in_progress: 'done', done: 'open', cancelled: 'open' };
+import { Panel, Seg, Chip } from '@/components/ui/slate';
+import { fieldSm, ErrorNote, Empty, Check, ToneToggle } from './kit';
+import { dueChip } from './overview';
 
 function fmtDate(iso) {
   if (!iso) return null;
@@ -129,142 +119,107 @@ export default function ActionRegister({ data }) {
     };
   }, [actions, myUserId]);
 
+  const filters = [
+    { id: 'active', label: `Active (${counts.active})` },
+    { id: 'mine', label: `My actions (${counts.mine})` },
+    { id: 'done', label: `Done (${counts.done})` },
+    { id: 'all', label: 'All' },
+  ];
+
   return (
-    <div>
-      <div className="flex items-center gap-3.5 mb-3.5 flex-wrap">
-        <p style={{ fontSize: 13, color: 'var(--g-text-mid)', margin: 0 }}>
-          Every action across all meetings, in one place. Click a status to cycle it.
-        </p>
-        {counts.overdue > 0 && (
-          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-red)', padding: '3px 10px', borderRadius: 'var(--r-pill)', background: 'rgba(239,68,68,0.12)' }}>
-            {counts.overdue} overdue
-          </span>
+    <Panel
+      title="Action register"
+      sub="Every action across all meetings, in one place."
+      right={<>
+        {counts.overdue > 0 && <Chip tone="short">{counts.overdue} overdue</Chip>}
+        <Seg small options={filters} value={filter} onChange={setFilter} label="Which actions" />
+      </>}
+    >
+      <div style={{ padding: '6px 20px 10px' }}>
+        <ErrorNote style={{ margin: '8px 0' }}>{error}</ErrorNote>
+
+        {actions === null && <div className="flex flex-col gap-2" style={{ padding: '8px 0' }}>{[0, 1, 2, 3].map((i) => <Skeleton key={i} variant="card" style={{ height: 54 }} />)}</div>}
+        {actions && filtered.length === 0 && (
+          <Empty title={filter === 'mine' ? 'Nothing assigned to you' : filter === 'done' ? 'Nothing completed yet' : 'No actions'}>
+            {filter === 'mine' ? 'No actions assigned to you.' : filter === 'done' ? 'No completed actions yet.' : 'No actions yet. Raise actions against agenda items in a meeting.'}
+          </Empty>
         )}
-      </div>
 
-      {/* Filters */}
-      <div className="flex gap-1.5 mb-3.5 flex-wrap">
-        {[['active', `Active (${counts.active})`], ['mine', `My actions (${counts.mine})`], ['done', `Done (${counts.done})`], ['all', 'All']].map(([id, label]) => (
-          <button
-            key={id}
-            onClick={() => setFilter(id)}
-            style={{
-              fontSize: 13, fontWeight: 600, padding: '5px 12px', borderRadius: 'var(--r-pill)', cursor: 'pointer',
-              background: filter === id ? 'var(--accent, #6366f1)' : 'transparent',
-              color: filter === id ? 'var(--g-text-max)' : 'var(--g-text-mid)',
-              border: `1px solid ${filter === id ? 'transparent' : 'var(--g-border)'}`,
-            }}
-          >{label}</button>
-        ))}
-      </div>
-
-      {error && (
-        <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 'var(--r-md)', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)', color: 'var(--c-red)', fontSize: 13 }}>{error}</div>
-      )}
-
-      {actions === null && <div className="flex flex-col gap-2">{[0,1,2,3].map((i) => <Skeleton key={i} variant="card" style={{ height: 54 }} />)}</div>}
-      {actions && filtered.length === 0 && (
-        <div style={{ padding: 28, borderRadius: 'var(--r-lg)', background: 'var(--g-tile)', border: '1px dashed var(--g-border)', textAlign: 'center', color: 'var(--g-text-mid)', fontSize: 13 }}>
-          {filter === 'mine' ? 'No actions assigned to you.' : filter === 'done' ? 'No completed actions yet.' : 'No actions yet. Raise actions against agenda items in a meeting.'}
-        </div>
-      )}
-
-      <div className="flex flex-col gap-2">
-        {filtered.map((a) => {
+        {filtered.map((a, i) => {
           const overdue = isOverdue(a);
           const mtg = a.meeting_id ? meetings[a.meeting_id] : null;
           const done = a.status === 'done';
           const inProgress = a.status === 'in_progress';
+          const chip = done ? { tone: 'ok', label: 'Done' } : a.status === 'cancelled' ? { tone: 'mute', label: 'Cancelled' } : dueChip(a);
           return (
-            <div key={a.id} style={{ padding: '12px 14px', borderRadius: 'var(--r-lg)', background: done ? 'var(--g-tile)' : 'var(--g-card)', border: `1px solid ${overdue ? 'rgba(239,68,68,0.35)' : 'var(--g-border)'}`, opacity: done ? 0.62 : 1, transition: 'opacity 0.2s, background 0.2s' }}>
-              <div className="flex items-start gap-3">
-                {/* Complete checkbox */}
-                <button
-                  onClick={() => updateAction(a.id, { status: done ? 'open' : 'done' })}
-                  title={done ? 'Mark as not done' : 'Mark as done'}
-                  aria-label={done ? 'Mark as not done' : 'Mark as done'}
-                  style={{
-                    flexShrink: 0, width: 28, height: 28, marginTop: 1, borderRadius: 'var(--r-md)', cursor: 'pointer',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    background: done ? '#10b981' : 'transparent',
-                    border: `2px solid ${done ? '#10b981' : 'var(--g-border-strong, #94a3b8)'}`,
-                  }}
-                >
-                  {done && (
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
-                  )}
-                </button>
-                <div className="flex-1 min-w-0">
-                  <div style={{ fontSize: 14, color: 'var(--g-text-hi)', textDecoration: done ? 'line-through' : 'none' }}>
-                    {a.description}
-                  </div>
-                  <div className="flex gap-2.5 flex-wrap mt-2 items-center text-body-sm">
-                    {done ? (
-                      <button onClick={() => updateAction(a.id, { status: 'open' })} style={{ ...miniSelect, cursor: 'pointer', color: 'var(--accent, #6366f1)', fontWeight: 600 }}>
-                        Undo completion
-                      </button>
-                    ) : (
-                      <>
-                        {/* In-progress toggle */}
-                        <button
-                          onClick={() => updateAction(a.id, { status: inProgress ? 'open' : 'in_progress' })}
-                          style={{ ...miniSelect, cursor: 'pointer', fontWeight: 600, background: inProgress ? 'rgba(251,191,36,0.15)' : 'var(--g-field)', color: inProgress ? 'var(--c-amber)' : 'var(--g-text-mid)', border: `1px solid ${inProgress ? 'rgba(251,191,36,0.35)' : 'var(--g-border)'}` }}
-                        >
-                          {inProgress ? 'In progress' : 'Mark in progress'}
-                        </button>
-                        {/* Assignee */}
-                        <select
-                          value={a.assignee_user_id || ''}
-                          onChange={(e) => {
-                            const uid = e.target.value || null;
-                            const m = members.find((x) => x.user_id === uid);
-                            updateAction(a.id, { assignee_user_id: uid, assignee_name: m ? m.name : a.assignee_name });
-                          }}
-                          style={miniSelect}
-                        >
-                          <option value="">{a.assignee_name || 'Unassigned'}</option>
-                          {members.map((m) => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}
-                        </select>
-                        {/* Due date */}
-                        <input
-                          type="date"
-                          value={a.due_date || ''}
-                          onChange={(e) => updateAction(a.id, { due_date: e.target.value || null })}
-                          style={{ ...miniSelect, color: overdue ? 'var(--c-red)' : 'var(--g-text-mid)' }}
-                        />
-                        {overdue && <span className="text-red-300 font-semibold">Overdue</span>}
-                        {/* Priority */}
-                        <select value={a.priority || 'normal'} onChange={(e) => updateAction(a.id, { priority: e.target.value })} style={miniSelect}>
-                          <option value="low">Low priority</option>
-                          <option value="normal">Normal priority</option>
-                          <option value="high">High priority</option>
-                        </select>
-                      </>
-                    )}
+            <div key={a.id} className="flex items-start gap-3" style={{ padding: '12px 0', borderTop: i ? '1px solid var(--sl-line)' : 0, opacity: done ? 0.62 : 1, transition: 'opacity 0.2s' }}>
+              <span style={{ paddingTop: 1 }}>
+                <Check done={done} onClick={() => updateAction(a.id, { status: done ? 'open' : 'done' })} />
+              </span>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-start justify-between gap-3">
+                  <div style={{ lineHeight: 1.35, minWidth: 0 }}>
+                    <b className="block" style={{ fontWeight: 600, color: 'var(--g-text-max)', textDecoration: done ? 'line-through' : 'none', overflowWrap: 'anywhere' }}>{a.description}</b>
                     {/* Source meeting (always shown) */}
-                    {mtg && (
-                      <span className="text-mid">
-                        from {mtg.title}{mtg.date ? ` · ${fmtDate(mtg.date)}` : ''}
-                      </span>
-                    )}
-                    <button
-                      onClick={() => deleteAction(a.id, a.description)}
-                      title="Delete action"
-                      aria-label="Delete action"
-                      style={{ color: 'var(--g-text-mid)', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, padding: '7px 8px', minHeight: 36 }}
-                    >Delete</button>
+                    <span className="sl-d block" style={{ fontSize: 13 }}>
+                      {[a.assignee_name || 'Unassigned', mtg ? `from ${mtg.title}${mtg.date ? ` · ${fmtDate(mtg.date)}` : ''}` : null, (a.priority === 'high' && !done) ? 'high priority' : null].filter(Boolean).join(', ')}
+                    </span>
                   </div>
+                  <Chip tone={chip.tone} style={{ flex: 'none' }}>{chip.label}</Chip>
+                </div>
+                <div className="flex gap-2 flex-wrap mt-2 items-center">
+                  {done ? (
+                    <button type="button" className="sl-btn sl-btn-sm" onClick={() => updateAction(a.id, { status: 'open' })}>Undo completion</button>
+                  ) : (
+                    <>
+                      {/* In-progress toggle */}
+                      <ToneToggle on={inProgress} tone="tight" onClick={() => updateAction(a.id, { status: inProgress ? 'open' : 'in_progress' })}>
+                        {inProgress ? 'In progress' : 'Mark in progress'}
+                      </ToneToggle>
+                      {/* Assignee */}
+                      <select
+                        aria-label="Assigned to"
+                        value={a.assignee_user_id || ''}
+                        onChange={(e) => {
+                          const uid = e.target.value || null;
+                          const m = members.find((x) => x.user_id === uid);
+                          updateAction(a.id, { assignee_user_id: uid, assignee_name: m ? m.name : a.assignee_name });
+                        }}
+                        style={{ ...fieldSm, cursor: 'pointer', maxWidth: 200 }}
+                      >
+                        <option value="">{a.assignee_name || 'Unassigned'}</option>
+                        {members.map((m) => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}
+                      </select>
+                      {/* Due date */}
+                      <input
+                        type="date"
+                        aria-label="Due date"
+                        value={a.due_date || ''}
+                        onChange={(e) => updateAction(a.id, { due_date: e.target.value || null })}
+                        style={{ ...fieldSm, ...(overdue ? { color: 'var(--sl-short-fg)' } : {}) }}
+                      />
+                      {/* Priority */}
+                      <select aria-label="Priority" value={a.priority || 'normal'} onChange={(e) => updateAction(a.id, { priority: e.target.value })} style={{ ...fieldSm, cursor: 'pointer' }}>
+                        <option value="low">Low priority</option>
+                        <option value="normal">Normal priority</option>
+                        <option value="high">High priority</option>
+                      </select>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="sl-link"
+                    onClick={() => deleteAction(a.id, a.description)}
+                    title="Delete action"
+                    aria-label="Delete action"
+                    style={{ minHeight: 34, padding: '0 6px' }}
+                  >Delete</button>
                 </div>
               </div>
             </div>
           );
         })}
       </div>
-    </div>
+    </Panel>
   );
 }
-
-const miniSelect = {
-  fontSize: 13, padding: '7px 10px', borderRadius: 'var(--r-md)', background: 'var(--g-field)',
-  border: '1px solid var(--g-border)', color: 'var(--g-text-mid)', cursor: 'pointer', maxWidth: 200, minHeight: 36,
-};
