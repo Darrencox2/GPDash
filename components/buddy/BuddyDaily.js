@@ -644,27 +644,6 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
   const hideWhy = (c) => () => setHovered((h) => (h?.id === c.id ? null : h));
   const hoverProps = (c) => ({ onMouseEnter: showWhy(c), onMouseLeave: hideWhy(c), onFocus: showWhy(c), onBlur: hideWhy(c) });
 
-  const coverCell = (row) => {
-    const cov = coverOf[row.c.id];
-    const coverer = cov ? getClinicianById(cov.covererId) : null;
-    if (!coverer) return <Chip tone="short" title="Nobody who is in has been given this person. Cover is worked out again whenever attendance changes.">No cover</Chip>;
-    const ov = overrideFor(row.c.id);
-    const title = ov ? `Reassigned by hand: ${ov.reason}` : (canReassign ? 'Reassign to someone else' : undefined);
-    const inner = (
-      <>
-        <Sq size={30} colour={colourOf(coverer)}>{coverer.initials || '??'}</Sq>
-        <span className="min-w-0" style={{ overflowWrap: 'anywhere' }}>
-          {coverer.name}
-          {ov && <span role="img" aria-label="Reassigned by hand" style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: 'var(--accent-2)', marginLeft: 6, verticalAlign: 'middle' }} />}
-        </span>
-      </>
-    );
-    return canReassign ? (
-      <button type="button" title={title} aria-label={`${coverer.name} covers ${row.c.name}. Reassign`} className="sl-r text-left" style={{ gap: 8, minHeight: 36, background: 'none', border: 0, padding: 0, color: 'inherit', cursor: 'pointer', maxWidth: '100%' }}
-        onClick={() => setOverrideTarget({ absentId: row.c.id, coverType: cov.stored, currentCovererId: cov.covererId })}>{inner}</button>
-    ) : <span className="sl-r" title={title} style={{ gap: 8 }}>{inner}</span>;
-  };
-
   // EMIS stamps the upload "16-Dec-2026"; show the day and month.
   const uploadDay = (v) => {
     const str = String(v);
@@ -692,6 +671,55 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
       : [abs + off === 0 ? 'Everyone is in' : `${abs + off} not in: ${notInBreakdown(abs, off)}`, ready || isPastDate(dk) ? null : 'Cover not worked out yet', leave.length ? `Leave recorded (${leave.length}):\n${leave.join('\n')}` : null].filter(Boolean).join('\n');
     return { day, dk, date: new Date(dk + 'T12:00:00').getDate(), notIn: abs + off, isClosed, ready: ready || isPastDate(dk), tip };
   });
+
+  // The week board: for each day, who is in and covering, and whom.
+  const weekBoard = dayCards.map((d) => {
+    const e = data?.allocationHistory?.[d.dk];
+    const g = e ? groupAllocationsByCovering(e.allocations || {}, e.dayOffAllocations || {}, e.presentIds || []) : {};
+    const people = (ids) => ensureArray(ids).map((id) => getClinicianById(id)).filter(Boolean);
+    const rows = e ? ensureArray(e.presentIds).map((bid) => {
+      const b = getClinicianById(bid);
+      const t = g[bid] || { absent: [], dayOff: [] };
+      return b && (t.absent.length || t.dayOff.length) ? { b, absent: people(t.absent), dayOff: people(t.dayOff) } : null;
+    }).filter(Boolean) : [];
+    return { ...d, has: !!e, rows, leave: weekAbsences[d.day] || [], dateLabel: new Date(d.dk + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) };
+  });
+
+  // The selected day by who is covering: one row for each person who is in,
+  // with the people they file and action for (away) and only view (day off).
+  // Which column someone sits in follows their LIVE status, as above.
+  const covererRows = presentClinicians.map((b) => ({
+    b,
+    absent: awayRows.filter((r) => r.live === 'absent' && coverOf[r.c.id]?.covererId === b.id).map((r) => r.c),
+    dayOff: awayRows.filter((r) => r.live === 'dayOff' && coverOf[r.c.id]?.covererId === b.id).map((r) => r.c),
+  })).sort((x, y) => (y.absent.length + y.dayOff.length > 0) - (x.absent.length + x.dayOff.length > 0));
+  const uncovered = awayRows.filter((r) => !coverOf[r.c.id] || !presentIds.includes(coverOf[r.c.id].covererId));
+
+  const miniBase = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 26, height: 22, padding: '0 4px', borderRadius: 5, fontSize: 12, fontWeight: 700, lineHeight: 1, flex: 'none' };
+  const miniChip = {
+    absent: { ...miniBase, background: 'var(--sl-short)', color: 'var(--sl-tile-ink)' },
+    dayOff: { ...miniBase, background: 'var(--sl-tight-soft)', color: 'var(--sl-tight-fg)', boxShadow: 'inset 0 0 0 1.5px var(--sl-tight)' },
+    leave: { ...miniBase, background: 'var(--sl-over-soft)', color: 'var(--sl-over-fg)', fontWeight: 600 },
+  };
+  const cardTint = {
+    present: { background: 'color-mix(in srgb, var(--sl-ok) 9%, transparent)', borderColor: 'color-mix(in srgb, var(--sl-ok) 40%, transparent)' },
+    absent: { background: 'color-mix(in srgb, var(--sl-short) 10%, transparent)', borderColor: 'color-mix(in srgb, var(--sl-short) 45%, transparent)' },
+    dayoff: { background: 'color-mix(in srgb, var(--sl-tight) 8%, transparent)', borderColor: 'color-mix(in srgb, var(--sl-tight) 40%, transparent)' },
+  };
+  // One covered person in the table: their initials, the reason on hover,
+  // and (for editors) a press to hand them to someone else.
+  const coveredChip = (c, kind) => {
+    const cov = coverOf[c.id];
+    const ov = cov ? overrideFor(c.id) : null;
+    const reason = chipFor(c, kind === 'absent' ? 'absent' : 'dayoff').label;
+    const style = { ...(kind === 'absent' ? miniChip.absent : miniChip.dayOff), minWidth: 36, height: 30, fontSize: 14, borderRadius: 7, position: 'relative' };
+    const mark = ov ? <span role="img" aria-label="Reassigned by hand" style={{ position: 'absolute', top: -3, right: -3, width: 9, height: 9, borderRadius: '50%', background: 'var(--accent-2)', boxShadow: '0 0 0 2px var(--g-panel)' }} /> : null;
+    const title = `${c.name}: ${reason}${ov ? `. Reassigned by hand: ${ov.reason}` : ''}${cov && canReassign ? '. Select to reassign' : ''}`;
+    return cov && canReassign ? (
+      <button key={c.id} type="button" title={title} aria-label={title} {...hoverProps(c)} style={{ ...style, border: 0, cursor: 'pointer' }}
+        onClick={() => setOverrideTarget({ absentId: c.id, coverType: cov.stored, currentCovererId: cov.covererId })}>{c.initials || '??'}{mark}</button>
+    ) : <span key={c.id} tabIndex={0} title={title} {...hoverProps(c)} style={style}>{c.initials || '??'}{mark}</span>;
+  };
 
   const [shareHost, setShareHost] = useState('www.gpdash.net');
   useEffect(() => { setShareHost(window.location.host.replace(/^app\./, '')); }, []);
@@ -741,8 +769,11 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
         </>}
       />
 
-      <div className="flex flex-col" style={{ gap: 14 }}>
-        {/* The week: one card a day. */}
+      <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 1fr)', alignItems: 'start' }}>
+        <div className="flex flex-col min-w-0" style={{ gap: 14 }}>
+          {/* Phone: the five-column board does not fit, so the week is a
+              row of day buttons and the day below carries the detail. */}
+          <div className="md:hidden">
         <div className="flex" style={{ gap: 8 }} role="group" aria-label="Day">
           {dayCards.map((d) => {
             const sel = selectedDay === d.day;
@@ -768,9 +799,67 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
           })}
         </div>
 
-        <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: closed ? 'minmax(0, 1fr)' : 'minmax(0, 2fr) minmax(0, 1fr)', alignItems: 'start' }}>
-          <div className="flex flex-col min-w-0" style={{ gap: 14 }}>
-            {closed ? (
+          </div>
+
+          {/* The week board: one column a day, each showing who covers
+              whom, so the whole week reads at a glance. */}
+          <section className="sl-panel hidden md:block" style={{ overflow: 'hidden' }} aria-label="The week">
+            <div className="flex" role="group" aria-label="Day">
+              {weekBoard.map((d, i) => {
+                const sel = selectedDay === d.day;
+                return (
+                  <button key={d.day} type="button" onClick={() => setSelectedDay(d.day)} aria-pressed={sel} aria-current={isToday(d.dk) ? 'date' : undefined}
+                    className="text-left flex flex-col"
+                    style={{
+                      flex: '1 1 0', minWidth: 0, minHeight: 250, padding: '12px 12px 10px', gap: 8, cursor: 'pointer', color: 'inherit',
+                      background: sel ? 'color-mix(in srgb, var(--accent-2) 14%, transparent)' : 'transparent',
+                      border: 0, borderLeft: i ? '1px solid var(--sl-line)' : 0,
+                      boxShadow: sel ? 'inset 0 -3px 0 var(--accent-2), inset 0 0 0 1px color-mix(in srgb, var(--accent-2) 45%, transparent)' : 'none',
+                      opacity: d.isClosed && !sel ? 0.6 : 1,
+                    }}>
+                    <span className="sl-sb" style={{ alignItems: 'flex-start', gap: 6 }}>
+                      <span style={{ lineHeight: 1.2 }}>
+                        <span className="sl-h" style={{ display: 'block', fontSize: 18, fontWeight: 600, color: sel ? 'var(--g-text-max)' : 'var(--g-text-hi)' }}>{d.day.slice(0, 3)}{isToday(d.dk) && <span className="sl-d" style={{ fontSize: 12, fontWeight: 500, marginLeft: 6 }}>Today</span>}</span>
+                        <span className="sl-d" style={{ fontSize: 13 }}>{d.dateLabel}</span>
+                      </span>
+                      {d.isClosed ? <Chip tone="mute">Closed</Chip> : !d.ready ? <Chip tone="tight" title="Cover has not been worked out for this day yet">Pending</Chip> : null}
+                    </span>
+
+                    <span className="flex flex-col" style={{ gap: 5, flex: 1, minHeight: 0 }}>
+                      {!d.isClosed && d.ready && d.rows.length === 0 && <span className="sl-d" style={{ fontSize: 13 }}>{d.has ? 'Everyone in' : 'No cover recorded'}</span>}
+                      {d.rows.slice(0, 8).map((r) => (
+                        <span key={r.b.id} className="sl-r" style={{ gap: 6, alignItems: 'flex-start' }}>
+                          <span className="sl-h" title={r.b.name} style={{ flex: 'none', width: 30, fontSize: 14, fontWeight: 700, lineHeight: '22px', color: 'var(--g-text-max)' }}>{r.b.initials || '??'}</span>
+                          <span className="sl-d" style={{ flex: 'none', fontSize: 11, lineHeight: '22px' }}>covers</span>
+                          <span className="flex flex-wrap min-w-0" style={{ gap: 4 }}>
+                            {r.absent.map((x) => <span key={x.id} title={`${x.name}: away, file and action`} style={miniChip.absent}>{x.initials || '??'}</span>)}
+                            {r.dayOff.map((x) => <span key={x.id} title={`${x.name}: ${isCpdOn(data, x.id, d.dk) ? 'CPD' : 'day off'}, view only`} style={miniChip.dayOff}>{x.initials || '??'}</span>)}
+                          </span>
+                        </span>
+                      ))}
+                      {d.rows.length > 8 && <span className="sl-d" style={{ fontSize: 12 }}>and {d.rows.length - 8} more</span>}
+                    </span>
+
+                    {!d.isClosed && d.leave.length > 0 && (
+                      <span className="flex flex-wrap items-center" style={{ gap: 4, paddingTop: 8, borderTop: '1px solid var(--sl-line)' }} title={d.leave.map((a) => `${a.clinician.name}: ${tidyReason(a.reason)}`).join('\n')}>
+                        <span className="sl-d" style={{ fontSize: 12, marginRight: 2 }}>On leave ({d.leave.length}):</span>
+                        {d.leave.slice(0, 5).map((a, k) => <span key={k} style={miniChip.leave}>{a.clinician.initials || '??'}</span>)}
+                        {d.leave.length > 5 && <span className="sl-d" style={{ fontSize: 12 }}>+{d.leave.length - 5}</span>}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="sl-r sl-d" style={{ gap: 16, flexWrap: 'wrap', fontSize: 12, padding: '8px 14px', borderTop: '1px solid var(--sl-line)' }}>
+              <span className="sl-r" style={{ gap: 6 }}><b className="sl-h" style={{ color: 'var(--g-text-max)', fontSize: 13 }}>AB</b> in, and covering the people beside them</span>
+              <span className="sl-r" style={{ gap: 6 }}><span style={miniChip.absent}>AB</span> Away: file and action</span>
+              <span className="sl-r" style={{ gap: 6 }}><span style={miniChip.dayOff}>AB</span> Day off: view only</span>
+              <span className="sl-r" style={{ gap: 6 }}><span style={miniChip.leave}>AB</span> Leave recorded</span>
+            </div>
+          </section>
+
+          {closed ? (
               <Panel pad="32px 20px">
                 <div className="flex flex-col items-center text-center" style={{ gap: 4 }}>
                   <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="var(--g-text-mid)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ marginBottom: 8 }}>
@@ -781,10 +870,97 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
                   {canEdit && !past && <button type="button" className="sl-btn" style={{ marginTop: 12 }} onClick={() => toggleClosedDay(dateKey)}>Mark as open</button>}
                 </div>
               </Panel>
-            ) : (
+          ) : (
+            <>
               <Panel
-                title="Who covers whose results"
-                sub={selectedDay}
+                title={`${selectedDay}: attendance`}
+                sub={past ? 'Past days cannot be changed' : canEdit ? 'Select a person to change them: in, day off, away' : 'Only practice managers and partners can change who is in'}
+                right={<span>{[`${presentClinicians.length} in`, notInBreakdown(absentClinicians.length, dayOffClinicians.length)].filter(Boolean).join(' \u00b7 ')}</span>}
+              >
+                <div style={{ padding: '12px 16px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 8 }}>
+                    {cliniciansList.map((c) => {
+                      const status = getClinicianStatus(c.id, selectedDay);
+                      const chip = chipFor(c, status);
+                      const hasPlanned = hasPlannedAbsence(c.id, dateKey);
+                      const isOverridden = overriddenIds.has(c.id);
+                      const hasCsvFlag = csvMismatches.presentNoCSV.has(c.id) || csvMismatches.absentHasCSV.has(c.id);
+                      const wd = windDownFor(c, dateKey);
+                      const cov = findCoveringAbsence(data, c.id, dateKey);
+                      const halfDay = (cov?.session === 'am' || cov?.session === 'pm') ? cov.session : null;
+                      const pattern = dayPatternLabels[c.id] && dayPatternLabels[c.id] !== 'Not in' ? dayPatternLabels[c.id] : null;
+                      const until = cov?.endDate && cov.endDate !== dateKey ? `to ${shortDate(cov.endDate)}` : null;
+                      // The chip already names the reason for anyone who is not in,
+                      // so the line under the name only adds what the chip cannot.
+                      const reasonShown = status !== 'present' && !isOverridden;
+                      const notes = [
+                        c.role || null,
+                        pattern,
+                        halfDay ? (halfDay === 'pm' ? 'PM off, in AM' : 'AM off, in PM') : null,
+                        hasPlanned && !wd && !halfDay ? (reasonShown ? (until ? `Leave ${until}` : null) : [tidyReason(getPlannedAbsenceReason(c.id, dateKey)), until].filter(Boolean).join(' ')) : null,
+                        halfDay && cov?.reason ? tidyReason(cov.reason) : null,
+                      ].filter(Boolean);
+                      const editable = canEdit && !past;
+                      const stateLine = `${c.name}: ${chip.state}${chip.label !== chip.state ? `, ${chip.label}` : ''}`;
+                      return (
+                        <div key={c.id} className="sl-in sl-r" onMouseEnter={showWhy(c)} onMouseLeave={hideWhy(c)}
+                          onClick={editable ? () => togglePresence(c.id, selectedDay) : undefined}
+                          style={{ minHeight: 62, padding: '8px 12px', alignItems: 'flex-start', flexWrap: 'wrap', rowGap: 6, cursor: editable ? 'pointer' : 'help', ...cardTint[status === 'present' ? 'present' : status === 'absent' ? 'absent' : 'dayoff'] }}>
+                          <Sq size={32} colour={colourOf(c)}>{c.initials || '??'}</Sq>
+                          <span className="min-w-0" style={{ flex: '1 1 110px', lineHeight: 1.3 }}>
+                            <span className="sl-r" style={{ gap: 6 }}>
+                              <span title={c.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: wd ? 'var(--g-text-mid)' : undefined }}>{c.name}</span>
+                              {isOverridden && dot('tight', '!', 'Changed by hand')}
+                              {hasCsvFlag && dot('over', '?', 'Does not match EMIS')}
+                            </span>
+                            {(notes.length > 0 || wd) && (
+                              <span className="sl-r sl-d" style={{ gap: 6, fontSize: 12, flexWrap: 'wrap' }}>
+                                {notes.length > 0 && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={notes.join(' \u00b7 ')}>{notes.join(' \u00b7 ')}</span>}
+                                {wd && (canEdit ? (
+                                  <span className="relative" onKeyDown={(e) => { if (e.key === 'Escape' && wdMenuOpen === c.id) { e.stopPropagation(); setWdMenuOpen(null); } }}>
+                                    <button type="button" className="sl-link" style={{ fontSize: 12, whiteSpace: 'nowrap' }} aria-haspopup="menu" aria-expanded={wdMenuOpen === c.id}
+                                      title="Change the end date or undo this status"
+                                      onClick={(e) => { e.stopPropagation(); setHovered(null); setWdMenuOpen((m) => (m === c.id ? null : c.id)); }}>{windDownLabel(wd)}</button>
+                                    {wdMenuOpen === c.id && (
+                                      <span role="menu" className="absolute left-0 top-full z-20 flex flex-col sl-in" style={{ marginTop: 4, minWidth: 180, overflow: 'hidden', background: 'var(--g-panel)', boxShadow: 'var(--sl-shadow)' }} onClick={(e) => e.stopPropagation()}>
+                                        <button type="button" role="menuitem" onClick={() => adjustWindDown(c.id)} className="text-left" style={{ minHeight: 40, padding: '0 12px', fontSize: 14, background: 'none', border: 0, borderBottom: '1px solid var(--sl-line)', color: 'var(--g-text-hi)', cursor: 'pointer' }}>Change end date</button>
+                                        <button type="button" role="menuitem" onClick={() => undoWindDown(c.id)} className="text-left" style={{ minHeight: 40, padding: '0 12px', fontSize: 14, background: 'none', border: 0, color: 'var(--sl-short-fg)', cursor: 'pointer' }}>Undo status</button>
+                                      </span>
+                                    )}
+                                  </span>
+                                ) : <span>{windDownLabel(wd)}</span>)}
+                              </span>
+                            )}
+                          </span>
+                          {editable ? (
+                            <button type="button" title="Change: in, day off, away" aria-label={`${stateLine}. Change`} onFocus={showWhy(c)} onBlur={hideWhy(c)}
+                              onClick={(e) => { e.stopPropagation(); togglePresence(c.id, selectedDay); }}
+                              className={`sl-chip sl-chip-${chip.tone}`} style={{ border: 0, cursor: 'pointer', fontSize: 12, fontWeight: 600, minHeight: 28, flex: 'none', marginLeft: 'auto' }}>{chip.label}</button>
+                          ) : (
+                            <span tabIndex={0} aria-label={stateLine} onFocus={showWhy(c)} onBlur={hideWhy(c)} className={`sl-chip sl-chip-${chip.tone}`} style={{ fontSize: 12, fontWeight: 600, flex: 'none', marginLeft: 'auto' }}>{chip.label}</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                {(overriddenIds.size > 0 || hasCsvMismatches) && (
+                  <span className="sl-r sl-d" style={{ gap: 14, fontSize: 12, flexWrap: 'wrap', paddingTop: 6 }}>
+                    {overriddenIds.size > 0 && <span className="sl-r" style={{ gap: 6 }}>{dot('tight', '!', 'Changed by hand')}Changed by hand</span>}
+                    {hasCsvMismatches && <span className="sl-r" style={{ gap: 6 }}>{dot('over', '?', 'Does not match EMIS')}Does not match EMIS</span>}
+                  </span>
+                )}
+
+                {canEdit && <span className="sl-r" style={{ gap: 14, flexWrap: 'wrap', paddingTop: 8, marginTop: 4, borderTop: '1px solid var(--sl-line)' }}>
+                  {canEdit && slug && <a href={`/p/${slug}?section=team-people&grid=open`} className="sl-link" title="Each person's usual working days, in Team, People">Working days grid</a>}
+                  {canEdit && slug && <a href={`/v4/practice/${slug}?tab=buddy-cover`} className="sl-link" title="How cover is shared out: open Buddy rules in Settings">Buddy rules</a>}
+                  {canEdit && !past && <button type="button" className="sl-link" onClick={() => toggleClosedDay(dateKey, 'Bank Holiday')}>Mark closed</button>}
+                </span>}
+                </div>
+              </Panel>
+
+              <Panel
+                title="Buddy allocations"
+                sub={`${selectedDay}. Workload balanced across the people who are in`}
                 right={<>
                   {/* Cover works itself out whenever attendance moves, so this
                       is only the way out for a day that somehow has nothing. */}
@@ -815,70 +991,52 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
                             ? 'Cover appears here once a practice manager or partner has set who is in.'
                             : presentClinicians.length > 0
                               ? 'Cover fills in on its own once attendance is set. Generate works it out now.'
-                              : 'Nobody is set as in. Set who is in under Attendance and cover is worked out.'}
+                              : 'Nobody is set as in. Set who is in under attendance and cover is worked out.'}
                       </div>
                     </div>
                   </div>
-                ) : awayRows.length === 0 ? (
-                  <div className="sl-d" style={{ padding: '18px 20px' }}>Everyone is in, so nobody needs their results covered.</div>
                 ) : (
-                  <>
-                  {/* Phone: one block a person, so who covers them is never
-                      off the side of the screen. */}
-                  <ul className="md:hidden" style={{ listStyle: 'none', margin: 0, padding: '2px 14px 6px' }}>
-                    {awayRows.map((row) => {
-                      const reason = chipFor(row.c, row.live === 'absent' ? 'absent' : 'dayoff');
-                      return (
-                        <li key={row.c.id} className="sl-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-                          <span className="sl-sb" style={{ alignItems: 'flex-start' }}>
-                            <span className="sl-r min-w-0" style={{ gap: 8 }}>
-                              <Sq size={30} colour={colourOf(row.c)}>{row.c.initials || '??'}</Sq>
-                              <b style={{ fontWeight: 600, color: 'var(--g-text-max)', overflowWrap: 'anywhere' }}>{row.c.name}</b>
-                            </span>
-                            <Chip tone={reason.tone} style={{ flex: 'none', whiteSpace: 'normal', textAlign: 'right' }}>{reason.label}</Chip>
-                          </span>
-                          <span className="sl-r" style={{ gap: 8, flexWrap: 'wrap' }}>
-                            <span className="sl-d" style={{ fontSize: 13, flex: 'none' }}>{row.live === 'absent' ? 'File and action:' : 'View only:'}</span>
-                            {coverCell(row)}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <div className="hidden md:block" style={{ padding: '4px 20px 8px', overflowX: 'auto' }}>
-                    <table className="sl-table" style={{ minWidth: 560 }}>
+                  <div className="px-3 md:px-5" style={{ paddingTop: 4, paddingBottom: 10, overflowX: 'auto' }}>
+                    <table className="sl-table" style={{ minWidth: 300 }}>
                       <thead><tr>
-                        <th scope="col" style={{ width: '27%' }}>Not in</th>
-                        <th scope="col" style={{ width: '19%' }}>Reason</th>
-                        <th scope="col" style={{ width: '27%' }}>File and action</th>
-                        <th scope="col" style={{ width: '27%' }}>View only</th>
+                        <th scope="col" style={{ width: '40%' }}>Covering</th>
+                        <th scope="col" style={{ width: '30%' }}><span style={{ color: 'var(--sl-short-fg)' }}>File and action</span><span className="hidden md:inline"> (away)</span></th>
+                        <th scope="col" style={{ width: '30%' }}><span style={{ color: 'var(--sl-tight-fg)' }}>View only</span><span className="hidden md:inline"> (day off)</span></th>
                       </tr></thead>
                       <tbody>
-                        {awayRows.map((row) => {
-                          const reason = chipFor(row.c, row.live === 'absent' ? 'absent' : 'dayoff');
-                          return (
-                            <tr key={row.c.id}>
-                              <th scope="row">
-                                <span className="sl-r" tabIndex={0} style={{ gap: 8, cursor: 'help' }} {...hoverProps(row.c)}>
-                                  <Sq size={30} colour={colourOf(row.c)}>{row.c.initials || '??'}</Sq>
-                                  <b style={{ fontWeight: 600, color: 'var(--g-text-max)' }}>{row.c.name}</b>
+                        {covererRows.map((r) => (
+                          <tr key={r.b.id} style={r.absent.length + r.dayOff.length === 0 ? { opacity: 0.55 } : undefined}>
+                            <th scope="row">
+                              <span className="sl-r" style={{ gap: 10 }}>
+                                <Sq size={32} colour={colourOf(r.b)}>{r.b.initials || '??'}</Sq>
+                                <span style={{ lineHeight: 1.3 }}>
+                                  <b style={{ display: 'block', fontWeight: 600, color: 'var(--g-text-max)' }}>{r.b.name}</b>
+                                  {r.b.role && <span className="sl-d hidden md:block" style={{ fontSize: 13, fontWeight: 400 }}>{r.b.role}</span>}
                                 </span>
-                              </th>
-                              <td><Chip tone={reason.tone}>{reason.label}</Chip></td>
-                              <td>{row.live === 'absent' ? coverCell(row) : <span className="sl-d">Not needed</span>}</td>
-                              <td>{row.live === 'dayOff' ? coverCell(row) : <span className="sl-d">Not needed</span>}</td>
-                            </tr>
-                          );
-                        })}
+                              </span>
+                            </th>
+                            <td>{r.absent.length ? <span className="flex flex-wrap" style={{ gap: 6 }}>{r.absent.map((x) => coveredChip(x, 'absent'))}</span> : <span className="sl-d" aria-label="Nobody">&ndash;</span>}</td>
+                            <td>{r.dayOff.length ? <span className="flex flex-wrap" style={{ gap: 6 }}>{r.dayOff.map((x) => coveredChip(x, 'dayOff'))}</span> : <span className="sl-d" aria-label="Nobody">&ndash;</span>}</td>
+                          </tr>
+                        ))}
+                        {uncovered.length > 0 && (
+                          <tr>
+                            <th scope="row"><Chip tone="short" title="Nobody who is in has been given these people. Cover is worked out again whenever attendance changes.">No cover</Chip></th>
+                            <td><span className="flex flex-wrap" style={{ gap: 6 }}>{uncovered.filter((r) => r.live === 'absent').map((r) => coveredChip(r.c, 'absent'))}</span></td>
+                            <td><span className="flex flex-wrap" style={{ gap: 6 }}>{uncovered.filter((r) => r.live === 'dayOff').map((r) => coveredChip(r.c, 'dayOff'))}</span></td>
+                          </tr>
+                        )}
                       </tbody>
                     </table>
+                    {awayRows.length === 0 && <div className="sl-d" style={{ padding: '10px 0 4px' }}>Everyone is in, so nobody needs their results covered.</div>}
                   </div>
-                  </>
                 )}
               </Panel>
-            )}
+            </>
+          )}
+        </div>
 
-            <div className="sl-grid sl-stack-md" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', alignItems: 'start' }}>
+        <div className="flex flex-col min-w-0" style={{ gap: 14 }}>
               {/* Check against EMIS: where the board and the upload disagree. */}
               <section className="sl-panel" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8, ...(issueCount > 0 ? { borderColor: 'color-mix(in srgb, var(--sl-tight) 45%, transparent)' } : {}) }}>
                 <span className="sl-r">
@@ -1029,102 +1187,6 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
                   </span>
                 ) : null}
               </section>
-            </div>
-          </div>
-
-          {!closed && (
-            <Panel
-              title="Attendance"
-              right={<span>{[`${presentClinicians.length} in`, notInBreakdown(absentClinicians.length, dayOffClinicians.length)].filter(Boolean).join(' \u00b7 ')}</span>}
-            >
-              <div style={{ padding: '10px 16px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span className="sl-d" style={{ fontSize: 13 }}>{past ? 'Past days cannot be changed.' : canEdit ? 'Select a person to change them: in, day off, away.' : 'Only practice managers and partners can change who is in.'}</span>
-                {siteGroups.map((grp) => (
-                  <div key={grp.name} className="flex flex-col" style={{ gap: 6 }}>
-                    <span className="sl-r" style={{ gap: 8, paddingTop: 4 }}>
-                      <span aria-hidden="true" style={{ width: 4, height: 16, borderRadius: 2, background: grp.colour || 'var(--g-text-mid)' }} />
-                      <span className="sl-k" style={grp.colour ? { color: `color-mix(in srgb, ${grp.colour} 70%, var(--g-text-max))` } : undefined}>{grp.name}</span>
-                    </span>
-                    {grp.people.map((c) => {
-                      const status = getClinicianStatus(c.id, selectedDay);
-                      const chip = chipFor(c, status);
-                      const hasPlanned = hasPlannedAbsence(c.id, dateKey);
-                      const isOverridden = overriddenIds.has(c.id);
-                      const hasCsvFlag = csvMismatches.presentNoCSV.has(c.id) || csvMismatches.absentHasCSV.has(c.id);
-                      const wd = windDownFor(c, dateKey);
-                      const cov = findCoveringAbsence(data, c.id, dateKey);
-                      const halfDay = (cov?.session === 'am' || cov?.session === 'pm') ? cov.session : null;
-                      const pattern = dayPatternLabels[c.id] && dayPatternLabels[c.id] !== 'Not in' ? dayPatternLabels[c.id] : null;
-                      const until = cov?.endDate && cov.endDate !== dateKey ? `to ${shortDate(cov.endDate)}` : null;
-                      // The chip already names the reason for anyone who is not in,
-                      // so the line under the name only adds what the chip cannot.
-                      const reasonShown = status !== 'present' && !isOverridden;
-                      const notes = [
-                        pattern,
-                        halfDay ? (halfDay === 'pm' ? 'PM off, in AM' : 'AM off, in PM') : null,
-                        hasPlanned && !wd && !halfDay ? (reasonShown ? (until ? `Leave ${until}` : null) : [tidyReason(getPlannedAbsenceReason(c.id, dateKey)), until].filter(Boolean).join(' ')) : null,
-                        halfDay && cov?.reason ? tidyReason(cov.reason) : null,
-                      ].filter(Boolean);
-                      const editable = canEdit && !past;
-                      const stateLine = `${c.name}: ${chip.state}${chip.label !== chip.state ? `, ${chip.label}` : ''}`;
-                      return (
-                        <div key={c.id} className="sl-in sl-r" onMouseEnter={showWhy(c)} onMouseLeave={hideWhy(c)}
-                          onClick={editable ? () => togglePresence(c.id, selectedDay) : undefined}
-                          style={{ minHeight: 48, padding: '4px 10px', cursor: editable ? 'pointer' : 'help' }}>
-                          <Sq size={28} colour={colourOf(c)}>{c.initials || '??'}</Sq>
-                          <span className="min-w-0" style={{ flex: 1, lineHeight: 1.3 }}>
-                            <span className="sl-r" style={{ gap: 6 }}>
-                              <span title={c.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: wd ? 'var(--g-text-mid)' : undefined }}>{c.name}</span>
-                              {isOverridden && dot('tight', '!', 'Changed by hand')}
-                              {hasCsvFlag && dot('over', '?', 'Does not match EMIS')}
-                            </span>
-                            {(notes.length > 0 || wd) && (
-                              <span className="sl-r sl-d" style={{ gap: 6, fontSize: 12, flexWrap: 'wrap' }}>
-                                {notes.length > 0 && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={notes.join(' \u00b7 ')}>{notes.join(' \u00b7 ')}</span>}
-                                {wd && (canEdit ? (
-                                  <span className="relative" onKeyDown={(e) => { if (e.key === 'Escape' && wdMenuOpen === c.id) { e.stopPropagation(); setWdMenuOpen(null); } }}>
-                                    <button type="button" className="sl-link" style={{ fontSize: 12 }} aria-haspopup="menu" aria-expanded={wdMenuOpen === c.id}
-                                      title="Change the end date or undo this status"
-                                      onClick={(e) => { e.stopPropagation(); setHovered(null); setWdMenuOpen((m) => (m === c.id ? null : c.id)); }}>{windDownLabel(wd)}</button>
-                                    {wdMenuOpen === c.id && (
-                                      <span role="menu" className="absolute left-0 top-full z-20 flex flex-col sl-in" style={{ marginTop: 4, minWidth: 180, overflow: 'hidden', background: 'var(--g-panel)', boxShadow: 'var(--sl-shadow)' }} onClick={(e) => e.stopPropagation()}>
-                                        <button type="button" role="menuitem" onClick={() => adjustWindDown(c.id)} className="text-left" style={{ minHeight: 40, padding: '0 12px', fontSize: 14, background: 'none', border: 0, borderBottom: '1px solid var(--sl-line)', color: 'var(--g-text-hi)', cursor: 'pointer' }}>Change end date</button>
-                                        <button type="button" role="menuitem" onClick={() => undoWindDown(c.id)} className="text-left" style={{ minHeight: 40, padding: '0 12px', fontSize: 14, background: 'none', border: 0, color: 'var(--sl-short-fg)', cursor: 'pointer' }}>Undo status</button>
-                                      </span>
-                                    )}
-                                  </span>
-                                ) : <span>{windDownLabel(wd)}</span>)}
-                              </span>
-                            )}
-                          </span>
-                          {editable ? (
-                            <button type="button" title="Change: in, day off, away" aria-label={`${stateLine}. Change`} onFocus={showWhy(c)} onBlur={hideWhy(c)}
-                              onClick={(e) => { e.stopPropagation(); togglePresence(c.id, selectedDay); }}
-                              className={`sl-chip sl-chip-${chip.tone}`} style={{ border: 0, cursor: 'pointer', fontSize: 12, fontWeight: 600, minHeight: 28, flex: 'none' }}>{chip.label}</button>
-                          ) : (
-                            <span tabIndex={0} aria-label={stateLine} onFocus={showWhy(c)} onBlur={hideWhy(c)} className={`sl-chip sl-chip-${chip.tone}`} style={{ fontSize: 12, fontWeight: 600, flex: 'none' }}>{chip.label}</span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ))}
-
-                {(overriddenIds.size > 0 || hasCsvMismatches) && (
-                  <span className="sl-r sl-d" style={{ gap: 14, fontSize: 12, flexWrap: 'wrap', paddingTop: 6 }}>
-                    {overriddenIds.size > 0 && <span className="sl-r" style={{ gap: 6 }}>{dot('tight', '!', 'Changed by hand')}Changed by hand</span>}
-                    {hasCsvMismatches && <span className="sl-r" style={{ gap: 6 }}>{dot('over', '?', 'Does not match EMIS')}Does not match EMIS</span>}
-                  </span>
-                )}
-
-                {canEdit && <span className="sl-r" style={{ gap: 14, flexWrap: 'wrap', paddingTop: 8, marginTop: 4, borderTop: '1px solid var(--sl-line)' }}>
-                  {canEdit && slug && <a href={`/p/${slug}?section=team-people&grid=open`} className="sl-link" title="Each person's usual working days, in Team, People">Working days grid</a>}
-                  {canEdit && slug && <a href={`/v4/practice/${slug}?tab=buddy-cover`} className="sl-link" title="How cover is shared out: open Buddy rules in Settings">Buddy rules</a>}
-                  {canEdit && !past && <button type="button" className="sl-link" onClick={() => toggleClosedDay(dateKey, 'Bank Holiday')}>Mark closed</button>}
-                </span>}
-              </div>
-            </Panel>
-          )}
         </div>
       </div>
 
