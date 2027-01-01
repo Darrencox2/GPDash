@@ -172,7 +172,14 @@ export default function StaffChanges({ data, saveData }) {
 
   // The goal, in sessions a week for the roles on view. A date goal is
   // worked out from the same people as the chart, so it follows the filter.
-  const levelOn = (date) => Math.round(people.reduce((n, p) => n + (sessionsOn(p, plan.events, date, { today }) || 0), 0) * 10) / 10;
+  // Read off the chart's own timeline, so a goal date is counted exactly as
+  // the line is: someone on long leave that day counts for nothing.
+  const levelOn = (date) => {
+    const { steps } = capacityTimeline(people, plan.events, [date.slice(0, 7)], { today });
+    let at = steps[0];
+    for (const st of steps) if (st.date <= date) at = st;
+    return Math.round((at?.value ?? 0) * 10) / 10;
+  };
   const goalDef = plan.goal || null;
   const goalSessions = !goalDef ? null : goalDef.kind === 'date' ? levelOn(goalDef.date) : Number(goalDef.sessions) || null;
   const goalLabel = !goalDef ? '' : `${goalDef.kind === 'date' ? `what we had on ${fmtDate(goalDef.date)}` : 'a set number'}${goalDef.note ? ` (${goalDef.note})` : ''}`;
