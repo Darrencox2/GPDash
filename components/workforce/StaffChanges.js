@@ -36,7 +36,6 @@ const ROLE_FILTER_KEY = 'gpdash-staff-changes-roles';
 const HALF_COLS = 'minmax(190px, 2.1fr) repeat(6, minmax(0, 1fr))';
 const cap = (w) => `${String(w).charAt(0).toUpperCase()}${String(w).slice(1)}`;
 const dayOf = (iso) => Number(String(iso || '').slice(8, 10)) || '';
-const TYPE_WORD = { join: 'Joins', leave: 'Leaves', temp_leave: 'Away', change: 'Sessions' };
 const Chevron = ({ dir = 'right', open = false }) => (
   <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
     style={{ flex: 'none', transform: open ? 'rotate(90deg)' : dir === 'left' ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}><path d="M9 6l6 6-6 6" /></svg>
@@ -68,8 +67,6 @@ export default function StaffChanges({ data, saveData }) {
   const [editor, setEditor] = useState(null);          // { personRef, month }
   const [addOpen, setAddOpen] = useState(false);
   const [plannedEdit, setPlannedEdit] = useState(null);   // { id, name, role }
-  const [showUpcoming, setShowUpcoming] = useState(false);
-  const [showPast, setShowPast] = useState(false);
   const [justAdded, setJustAdded] = useState(null);
   const [newPerson, setNewPerson] = useState({ name: '', role: 'Salaried GP' });
   const [fromPeople, setFromPeople] = useState(false);   // arrived by "Plan a new starter" on People
@@ -464,36 +461,6 @@ export default function StaffChanges({ data, saveData }) {
   // What Buddy cover and this page hand each other.
   const weeksAway = (a) => Math.floor((new Date(`${today}T12:00:00`) - new Date(`${a.startDate}T12:00:00`)) / (7 * 86400000));
 
-  const rows = runningChanges.map(({ ev, state, from }) => ({ key: `e|${ev.id}`, state, from, ev }));
-  const active = rows.filter(r => r.state === 'active').sort((x, y) => x.from.localeCompare(y.from));
-  const upcoming = rows.filter(r => r.state === 'upcoming').sort((x, y) => x.from.localeCompare(y.from));
-  const past = rows.filter(r => r.state === 'past').sort((x, y) => y.from.localeCompare(x.from));
-  const renderRow = (row) => {
-    const onBoard = row.ev.absenceId || row.ev.absenceStart;
-    return (
-      <div key={row.key} className="sl-row" style={{ padding: '10px 20px', alignItems: 'flex-start' }}>
-        <Chip tone={EVENT_TONE[row.ev.type]?.tone || 'mute'} style={{ minWidth: 76, justifyContent: 'center', flex: 'none' }}>{TYPE_WORD[row.ev.type] || row.ev.type}</Chip>
-        <div style={{ flex: 1, minWidth: 0, lineHeight: 1.45 }}>
-          <b style={{ color: 'var(--g-text-max)', marginRight: 10 }}>{nameOfRef(row.ev.personRef)}</b>
-          <span>{eventTitle(row.ev)}</span>
-          {(row.ev.by || onBoard || row.ev.note) && (
-            <div className="sl-d" style={{ fontSize: 13 }}>
-              {[row.ev.note, row.ev.by ? `Added by ${row.ev.by}` : '', onBoard ? 'Sent to Buddy cover' : ''].filter(Boolean).join(' · ')}
-            </div>
-          )}
-        </div>
-        {canEdit && <button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)', flex: 'none', minHeight: 24 }} aria-label={`Remove: ${nameOfRef(row.ev.personRef)}, ${eventTitle(row.ev)}`} onClick={() => removeEvent(row.ev.id)}>Remove</button>}
-      </div>
-    );
-  };
-  const fold = (label, n, open, toggle) => (
-    <button type="button" onClick={toggle} aria-expanded={open} className="sl-d"
-      style={{ width: '100%', textAlign: 'left', padding: '0 20px', minHeight: 44, display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, background: 'none', border: 0, borderTop: '1px solid var(--sl-line)', cursor: 'pointer' }}>
-      <Chevron open={open} />
-      {label} <span className="sl-m">{n}</span>
-    </button>
-  );
-
   return (
     <div>
       <PageTop
@@ -618,27 +585,14 @@ export default function StaffChanges({ data, saveData }) {
             </div>
           </Panel>
 
-          {/* Every change on one list, so there is one place to answer "what
-              has been recorded, by whom, and is it still to come". Removing
-              here undoes the buddy-board side too. */}
-          <Panel title="Recorded changes" sub={`${runningChanges.length} recorded`} right="Leave and temporary leave also drive Buddy cover">
-            {rows.length === 0 ? (
-              <div className="sl-d" style={{ padding: '20px', fontSize: 14 }}>
-                Nothing recorded yet. {canEdit ? 'Use Add a change, or choose a square in the grid, to add a join, a leaver, temporary leave or a change to sessions.' : ''}
-              </div>
-            ) : (
-              <div>
-                <div className="sl-k" style={{ padding: '12px 20px 4px', color: 'var(--sl-tight-fg)' }}>Active now</div>
-                {active.length > 0
-                  ? active.map(renderRow)
-                  : <div className="sl-d" style={{ padding: '4px 20px 12px', fontSize: 14 }}>Nothing running today.</div>}
-                {upcoming.length > 0 && fold('Upcoming', upcoming.length, showUpcoming, () => setShowUpcoming(v => !v))}
-                {showUpcoming && upcoming.map(renderRow)}
-                {past.length > 0 && fold('Past', past.length, showPast, () => setShowPast(v => !v))}
-                {showPast && past.map(renderRow)}
-              </div>
-            )}
-          </Panel>
+          {/* Changes and absences on one list: what has been recorded, by
+              whom, whether it is still to come, and the way to change it. */}
+          <div id="absences" style={{ scrollMarginTop: 80 }}>
+            <Absences changes={runningChanges} absences={data?.plannedAbsences || []} events={plan.events || []} suggestions={suggestions}
+              people={absencePeople} nameOf={nameOfRef} today={today} canEdit={canEdit} monthLabel={monthLabel} navigate={navigate}
+              onAdd={addAbsence} onChangeDates={changeAbsenceDates} onDelete={removeBoardAbsence}
+              onRemoveEvent={removeEvent} onAcceptSuggestion={(sg) => addEvent(sg, { skipSync: true })} />
+          </div>
         </div>
 
         {/* ── right: the level by month, and the hand-over with Buddy cover ── */}
@@ -690,16 +644,6 @@ export default function StaffChanges({ data, saveData }) {
           </Panel>
 
         </div>
-      </div>
-
-      {/* Every absence in one place. This took over from the "From the buddy
-          board" panel, which only knew about long absences and repeated a
-          person once for each thing it held. */}
-      <div id="absences" style={{ marginTop: 14, scrollMarginTop: 80 }}>
-        <Absences absences={data?.plannedAbsences || []} events={plan.events || []} suggestions={suggestions}
-          people={absencePeople} nameOf={nameOfRef} today={today} canEdit={canEdit} monthLabel={monthLabel} navigate={navigate}
-          onAdd={addAbsence} onChangeDates={changeAbsenceDates} onDelete={removeBoardAbsence}
-          onRemoveEvent={removeEvent} onAcceptSuggestion={(sg) => addEvent(sg, { skipSync: true })} />
       </div>
 
       {/* choose who a new change is for */}
