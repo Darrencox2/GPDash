@@ -84,12 +84,12 @@ test.describe('locationMatchesSite', () => {
 
 test.describe('isClinicianRole', () => {
   test('GPs and advanced practitioners are clinicians', () => {
-    for (const r of ['GP Partner', 'Salaried GP', 'Associate Partner', 'Locum GP', 'Locum', 'locum', 'GP Registrar', 'ANP', 'ACP', 'Advanced Nurse Practitioner', 'Paramedic', 'Physician Associate', 'Nurse Practitioner']) {
+    for (const r of ['GP Partner', 'Salaried GP', 'Associate Partner', 'Locum GP', 'Locum', 'locum', 'GP Registrar', 'ANP', 'ACP', 'Advanced Nurse Practitioner', 'Paramedic', 'Physician Associate', 'Nurse Practitioner', 'Pharmacist', 'Clinical Pharmacist', 'Physiotherapist', 'First Contact Physiotherapist']) {
       expect(isClinicianRole(r), r).toBe(true);
     }
   });
   test('nurses, HCAs and non-clinical roles are not', () => {
-    for (const r of ['Practice Nurse', 'HCA', 'Nursing Associate', 'Pharmacist', 'Receptionist', 'Practice Manager', '', null]) {
+    for (const r of ['Practice Nurse', 'HCA', 'Nursing Associate', 'Nurse Associate', 'Medical Student', 'Social Prescriber', 'Receptionist', 'Practice Manager', '', null]) {
       expect(isClinicianRole(r), String(r)).toBe(false);
     }
   });

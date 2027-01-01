@@ -132,11 +132,13 @@ export default function StaffChanges({ data, saveData }) {
   // Clinicians - GPs and the advanced practitioners who offer appointments
   // like them - is the practice's standard measure, so the page starts on
   // it. Once, per browser: after that the filter is whatever was last chosen.
+  // (The key carries a number because the group grew to take in pharmacists
+  // and physiotherapists; a browser that had the first default gets the new one.)
   useEffect(() => {
     if (!rolesLoaded || roleIds.length === 0) return;
     try {
-      if (localStorage.getItem('gpdash-staff-changes-clinician-default') === '1') return;
-      localStorage.setItem('gpdash-staff-changes-clinician-default', '1');
+      if (localStorage.getItem('gpdash-staff-changes-clinician-default-2') === '1') return;
+      localStorage.setItem('gpdash-staff-changes-clinician-default-2', '1');
     } catch { return; }
     const clinicians = roleIds.filter(isClinicianRole);
     if (clinicians.length > 0 && clinicians.length < roleIds.length) setRolesPersisted(clinicians);
