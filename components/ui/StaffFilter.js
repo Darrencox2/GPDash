@@ -82,8 +82,8 @@ export default function StaffFilter({
     const inGroup = (g) => (options || []).filter((o) => o.group === g).map((o) => o.id);
     const clinicians = (options || []).filter((o) => isClinicianRole(o.id)).map((o) => o.id);
     return [
-      // The people who work sessions: GPs, advanced practitioners, locums
-      // (see isClinicianRole). Only offered when it is more than the GPs alone.
+      // The people the practice plans its sessions around: GPs, advanced
+      // practitioners, locums - not registrars (see isClinicianRole). Only offered when it is more than the GPs alone.
       ...(clinicians.length > inGroup('gp').length ? [{ label: 'Clinicians', ids: clinicians }] : []),
       { label: 'GPs', ids: inGroup('gp') },
       { label: 'GPs + nursing', ids: [...inGroup('gp'), ...inGroup('nursing')] },

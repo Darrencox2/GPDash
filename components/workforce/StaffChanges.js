@@ -137,8 +137,8 @@ export default function StaffChanges({ data, saveData }) {
   useEffect(() => {
     if (!rolesLoaded || roleIds.length === 0) return;
     try {
-      if (localStorage.getItem('gpdash-staff-changes-clinician-default-3') === '1') return;
-      localStorage.setItem('gpdash-staff-changes-clinician-default-3', '1');
+      if (localStorage.getItem('gpdash-staff-changes-clinician-default-4') === '1') return;
+      localStorage.setItem('gpdash-staff-changes-clinician-default-4', '1');
     } catch { return; }
     const clinicians = roleIds.filter(isClinicianRole);
     if (clinicians.length > 0 && clinicians.length < roleIds.length) setRolesPersisted(clinicians);
