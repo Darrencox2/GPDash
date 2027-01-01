@@ -1,6 +1,6 @@
 'use client';
 import { confirmDialog, promptDialog } from '@/components/ui';
-import { PageTop, Panel, Sq, Chip } from '@/components/ui/slate';
+import { PageTop, Panel, Sq, Chip, useShell } from '@/components/ui/slate';
 import { buddyHeadline, notInBreakdown } from '@/lib/headline';
 import { useState, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,6 +16,7 @@ import { usualSites, siteByClinician, groupBySite } from './buddy-sites';
 
 export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSelectedWeek, selectedDay, setSelectedDay, syncStatus, helpers, huddleData, onRevertChange }) {
   const canEdit = canEditPracticeData(data);
+  const shell = useShell();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const { ensureArray, getDateKey, getDateKeyForDay, isPastDate, isToday, isClosedDay, getClosedReason, toggleClosedDay, hasPlannedAbsence, getPlannedAbsenceReason, getPresentClinicians, getAbsentClinicians, getDayOffClinicians, getClinicianStatus, getDayStatus, emis, togglePresence, getCurrentAllocations, getClinicianById } = helpers;
@@ -801,6 +802,9 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
           </span>
           {/* The sync endpoint refuses anyone outside the management roles. */}
           {canEdit && helpers?.syncTeamNet && <button type="button" className="sl-btn" onClick={() => helpers.syncTeamNet()}>Sync now</button>}
+          {/* Absences are changed in one place; this board only reads them. */}
+          {shell?.navigate && <button type="button" className="sl-btn" title="See and change every absence, on Staff changes"
+            onClick={() => { try { sessionStorage.setItem('gpdash-goto-absences', '1'); } catch { /* private mode */ } shell.navigate('staff-changes'); }}>Absences</button>}
         </>}
       />
 

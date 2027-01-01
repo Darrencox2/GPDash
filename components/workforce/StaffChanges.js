@@ -26,6 +26,8 @@ import {
 import CapacityChart, { EVENT_TONE, GRID_COLS } from '@/components/workforce/CapacityChart';
 import { ADD_PERSON_FLAG } from '@/components/team/people-view';
 import { roleCode, isTemporaryRole, eventTitle, fmtDate } from './staff/labels';
+import Absences from './staff/Absences';
+import { absenceDateProblem, absenceLabel, isTeamnetAbsence, isCoverAbsence } from '@/lib/absences';
 import { CellEditor, PlannedPersonEditor, AddPersonDialog, PickPersonDialog } from './staff/Editors';
 
 export { roleCode, eventTitle };
@@ -55,7 +57,14 @@ export default function StaffChanges({ data, saveData }) {
   const { navigate } = useShell();
   const [per1000, setPer1000] = useState(false);
   const [chartView, setChartView] = useState('level');
-  const [absEdit, setAbsEdit] = useState(null);       // { key, start, end }: a board absence whose dates are being changed
+  // Arriving from the Absences button on Buddy cover: go straight to them.
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem('gpdash-goto-absences') !== '1') return;
+      sessionStorage.removeItem('gpdash-goto-absences');
+      requestAnimationFrame(() => document.getElementById('absences')?.scrollIntoView({ block: 'start' }));
+    } catch { /* private mode */ }
+  }, []);
   const [editor, setEditor] = useState(null);          // { personRef, month }
   const [addOpen, setAddOpen] = useState(false);
   const [plannedEdit, setPlannedEdit] = useState(null);   // { id, name, role }
@@ -182,7 +191,7 @@ export default function StaffChanges({ data, saveData }) {
     const isReal = realPeople.some(p => p.id === event.personRef);
     if (tKey && isReal && !opts.skipSync) {
       try {
-        const before = (payload.plannedAbsences || []).length;
+        const had = new Set((payload.plannedAbsences || []).map(a => a.id));
         // temp leave carries its own end date. A LEAVE does not: its
         // endDate is the last working day, and passing that as untilDate
         // made applyTransition fall back to one week of cover - Harry,
@@ -194,7 +203,9 @@ export default function StaffChanges({ data, saveData }) {
         });
         // Remember which absence this event created so removing the event
         // can take it back out of the buddy board again.
-        const created = (payload.plannedAbsences || [])[before];
+        // By id, not by position: a re-dated status replaces its old cover,
+        // so the list does not always grow.
+        const created = (payload.plannedAbsences || []).find(a => !had.has(a.id));
         if (created) {
           // The id here is client-side; the database assigns its own on
           // insert, so an id alone never survives a reload. The span does:
@@ -353,57 +364,32 @@ export default function StaffChanges({ data, saveData }) {
       .sort((a, b) => (b.ev.at || b.from).localeCompare(a.ev.at || a.from));
   }, [plan.events, data?.plannedAbsences]);
 
-  // Long-term absences that exist on the buddy board but have no event
-  // here: the ones recorded on the board itself, or before Staff changes
-  // existed. Without them this list claims to be every change and is not —
-  // which is how eight active long-term absences went unnoticed. They get
-  // the same row, marked as coming from the board.
-  const boardAbsences = useMemo(() => {
-    const today = toLocalIso(new Date());
-    const claimed = new Set((plan.events || [])
-      .filter(e => e.absenceStart || e.absenceId)
-      .map(e => `${e.personRef}|${e.absenceStart || e.startDate || `${e.month}-01`}`));
-    const seen = new Set();
-    return (Array.isArray(data?.plannedAbsences) ? data.plannedAbsences : [])
-      .filter(a => /long term absence|wind[ -]?down/i.test(a.reason || ''))
-      .filter(a => a.endDate >= today)
-      .filter(a => !claimed.has(`${a.clinicianId}|${a.startDate}`))
-      .filter(a => {                       // duplicate rows collapse to one
-        const k = `${a.clinicianId}|${a.startDate}|${a.endDate}`;
-        if (seen.has(k)) return false;
-        seen.add(k); return true;
-      })
-      .map(a => ({ a, state: today < a.startDate ? 'upcoming' : 'active' }))
-      .sort((x, y) => x.a.startDate.localeCompare(y.a.startDate));
-  }, [data?.plannedAbsences, plan.events]);
 
   // Removing one here takes the cover off the board and clears any marker
   // that goes with it, the same as removing an event does.
   const removeBoardAbsence = async (a) => {
     if (!(await confirmDialog({
       title: 'Delete this absence?',
-      message: `${nameOfRef(a.clinicianId)}: ${(a.reason || 'long absence').toLowerCase()}, ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)}.\nBuddy cover stops counting them as away on these dates. They stay on Buddy cover, and nothing else recorded for them is changed.`,
+      message: `${nameOfRef(a.clinicianId)}: ${absenceLabel(a).toLowerCase()}, ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)}.\nBuddy cover stops counting them as away on these dates. They stay on Buddy cover, and nothing else recorded for them is changed.`,
       confirmLabel: 'Delete absence', danger: true,
     }))) return;
     const clins = Array.isArray(data.clinicians) ? data.clinicians : Object.values(data.clinicians || {});
     let payload = {
       ...data,
-      plannedAbsences: (data.plannedAbsences || []).filter(x => !(x.clinicianId === a.clinicianId && x.startDate === a.startDate && x.endDate === a.endDate)),
-      clinicians: clins.map(c => (c.id === a.clinicianId && c.windDown && c.windDown.startDate === a.startDate)
+      plannedAbsences: (data.plannedAbsences || []).filter(x => !(x.clinicianId === a.clinicianId && x.startDate === a.startDate && x.endDate === a.endDate && !isTeamnetAbsence(x))),
+      clinicians: clins.map(c => (c.id === a.clinicianId && c.windDown && c.windDown.startDate === a.startDate && isCoverAbsence(a))
         ? { ...c, windDown: null } : c),
     };
-    payload = logEvent(payload, 'staff', `${a.reason || 'Long absence'} from ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)} for ${nameOfRef(a.clinicianId)} deleted from Buddy cover in staff changes by ${whoAmI}`);
+    payload = logEvent(payload, 'staff', `${absenceLabel(a)} from ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)} for ${nameOfRef(a.clinicianId)} deleted in staff changes by ${whoAmI}`);
     saveData(payload);
   };
 
   // Changing the dates of one moves the cover on the board, and the marker
   // with it when the marker is the one that goes with this absence.
-  const saveBoardAbsence = (a) => {
-    const { start, end } = absEdit || {};
-    if (!start || !end || end < start) return;
-    setAbsEdit(null);
+  const changeAbsenceDates = (a, start, end) => {
+    if (absenceDateProblem(data.plannedAbsences, a.clinicianId, start, end, { except: a })) return;
     if (start === a.startDate && end === a.endDate) return;
-    const same = (x) => x.clinicianId === a.clinicianId && x.startDate === a.startDate && x.endDate === a.endDate;
+    const same = (x) => x.clinicianId === a.clinicianId && x.startDate === a.startDate && x.endDate === a.endDate && !isTeamnetAbsence(x);
     const clins = Array.isArray(data.clinicians) ? data.clinicians : Object.values(data.clinicians || {});
     let payload = {
       ...data,
@@ -411,9 +397,23 @@ export default function StaffChanges({ data, saveData }) {
       clinicians: clins.map(c => (c.id === a.clinicianId && c.windDown && c.windDown.startDate === a.startDate && c.windDown.endDate === a.endDate)
         ? { ...c, windDown: { ...c.windDown, startDate: start, endDate: end } } : c),
     };
-    payload = logEvent(payload, 'staff', `${a.reason || 'Long absence'} for ${nameOfRef(a.clinicianId)} changed from ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)}, to ${fmtDate(start)} to ${fmtDate(end)}, in staff changes by ${whoAmI}`);
+    payload = logEvent(payload, 'staff', `${absenceLabel(a)} for ${nameOfRef(a.clinicianId)} changed from ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)}, to ${fmtDate(start)} to ${fmtDate(end)}, in staff changes by ${whoAmI}`);
     saveData(payload);
   };
+
+  const addAbsence = ({ who, kind, start, end }) => {
+    if (!who || absenceDateProblem(data.plannedAbsences, who, start, end)) return;
+    let payload = { ...data, plannedAbsences: [...(data.plannedAbsences || []), { id: `abs-${Date.now()}`, clinicianId: who, startDate: start, endDate: end, reason: kind }] };
+    payload = logEvent(payload, 'staff', `${kind} for ${nameOfRef(who)}, ${fmtDate(start)} to ${fmtDate(end)}, added in staff changes by ${whoAmI}`);
+    saveData(payload);
+  };
+
+  // Anyone still on the register can be given an absence, whether or not
+  // they have sessions.
+  const absencePeople = (Array.isArray(data?.clinicians) ? data.clinicians : Object.values(data?.clinicians || {}))
+    .filter(c => c && c.status !== 'left' && c.status !== 'administrative')
+    .map(c => ({ id: c.id, name: c.name }))
+    .sort((x, y) => String(x.name).localeCompare(String(y.name)));
 
   const cellEvents = (personRef, mk) => (plan.events || []).filter(e => e.personRef === personRef && (e.month === mk || (e.type === 'temp_leave' && mk > e.month && mk <= (e.toMonth || e.month))));
 
@@ -452,26 +452,6 @@ export default function StaffChanges({ data, saveData }) {
 
   // What Buddy cover and this page hand each other.
   const weeksAway = (a) => Math.floor((new Date(`${today}T12:00:00`) - new Date(`${a.startDate}T12:00:00`)) / (7 * 86400000));
-  const pushed = runningChanges.filter(r => (r.ev.absenceId || r.ev.absenceStart) && r.state !== 'past');
-
-  // The panel: everything the board and this page hold for a person, under
-  // that person once. A board absence that is also the person's current
-  // marker carries the offer to record it here, instead of a second entry.
-  const boardGroups = (() => {
-    const byPerson = new Map();
-    const slot = (ref) => { if (!byPerson.has(ref)) byPerson.set(ref, { ref, items: [] }); return byPerson.get(ref); };
-    const offered = new Set();
-    boardAbsences.forEach(({ a, state }) => {
-      const sg = canEdit ? suggestions.find(x => x.personRef === a.clinicianId && x.absenceStart === a.startDate && !offered.has(x)) : null;
-      if (sg) offered.add(sg);
-      slot(a.clinicianId).items.push({ kind: 'board', key: `b|${a.startDate}|${a.endDate}`, from: a.startDate, a, state, sg });
-    });
-    if (canEdit) suggestions.filter(x => !offered.has(x)).forEach(sg => slot(sg.personRef).items.push({ kind: 'suggest', key: `s|${sg.type}|${sg.month}`, from: sg.startDate || `${sg.month}-01`, sg }));
-    pushed.forEach(({ ev, state, from }) => slot(ev.personRef).items.push({ kind: 'event', key: `p|${ev.id}`, from, ev, state }));
-    const groups = [...byPerson.values()];
-    groups.forEach(g => g.items.sort((x, y) => String(x.from).localeCompare(String(y.from))));
-    return groups.sort((x, y) => String(nameOfRef(x.ref)).localeCompare(String(nameOfRef(y.ref))));
-  })();
 
   const rows = runningChanges.map(({ ev, state, from }) => ({ key: `e|${ev.id}`, state, from, ev }));
   const active = rows.filter(r => r.state === 'active').sort((x, y) => x.from.localeCompare(y.from));
@@ -698,69 +678,17 @@ export default function StaffChanges({ data, saveData }) {
             </div>
           </Panel>
 
-          <Panel title="From the buddy board" style={year ? undefined : { flex: 1 }}>
-            <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {/* One card a person, however many things the board holds for
-                  them. Each line says where it comes from and carries its own
-                  actions, so nothing here is a dead end. */}
-              {boardGroups.map((g) => (
-                <div key={g.ref} className="sl-in" style={{ padding: '10px 12px', lineHeight: 1.4 }}>
-                  <b style={{ color: 'var(--g-text-max)' }}>{nameOfRef(g.ref)}</b>
-                  {g.items.map((it) => {
-                    const editing = it.kind === 'board' && absEdit?.key === `${g.ref}|${it.key}`;
-                    const link = { fontSize: 13, minHeight: 24 };
-                    return (
-                      <div key={it.key} style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--sl-line)' }}>
-                        <div className="sl-sb" style={{ alignItems: 'flex-start', gap: 8 }}>
-                          <span style={{ minWidth: 0 }}>
-                            <span style={{ display: 'block', color: 'var(--g-text-hi)' }}>
-                              {it.kind === 'board' ? `${cap(it.a.reason || 'Long absence')}: ${fmtDate(it.a.startDate)} to ${fmtDate(it.a.endDate)}`
-                                : it.kind === 'event' ? cap(eventTitle(it.ev))
-                                : it.sg.type === 'leave' ? `Leaves in ${monthLabel(it.sg.month)}` : `Away ${monthLabel(it.sg.month)} to ${monthLabel(it.sg.toMonth)}`}
-                            </span>
-                            <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>
-                              {it.kind === 'board' ? 'Set on Buddy cover. Not recorded as a change here.'
-                                : it.kind === 'event' ? `Recorded here, ${it.state === 'active' ? 'and Buddy cover is covering them now' : 'and sent to Buddy cover'}.`
-                                : 'Set on Buddy cover. Add it here so the sessions follow.'}
-                            </span>
-                          </span>
-                          {it.kind !== 'suggest' && <Chip tone={it.state === 'active' ? 'tight' : 'mute'} style={{ flex: 'none', fontSize: 12 }}>{it.state === 'active' ? 'Now' : 'To come'}</Chip>}
-                        </div>
-                        {editing ? (
-                          <form onSubmit={(e) => { e.preventDefault(); saveBoardAbsence(it.a); }} className="sl-r" style={{ gap: 8, flexWrap: 'wrap', marginTop: 8, alignItems: 'flex-end' }}>
-                            {[['start', 'From'], ['end', 'To']].map(([k, label]) => (
-                              <label key={k} style={{ display: 'block' }}>
-                                <span className="sl-d" style={{ display: 'block', fontSize: 12, marginBottom: 2 }}>{label}</span>
-                                <input type="date" value={absEdit[k]} onChange={(e) => setAbsEdit({ ...absEdit, [k]: e.target.value })} aria-label={`${nameOfRef(g.ref)}: ${label.toLowerCase()} date`}
-                                  style={{ minHeight: 40, padding: '0 8px', borderRadius: 8, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }} />
-                              </label>
-                            ))}
-                            <button type="submit" className="sl-btn sl-btn-sm" disabled={!absEdit.start || !absEdit.end || absEdit.end < absEdit.start}>Save</button>
-                            <button type="button" className="sl-btn sl-btn-sm" onClick={() => setAbsEdit(null)}>Cancel</button>
-                            {absEdit.start && absEdit.end && absEdit.end < absEdit.start && <span role="alert" style={{ flex: '1 1 100%', fontSize: 13, color: 'var(--sl-short-fg)' }}>The end date is before the start date.</span>}
-                          </form>
-                        ) : canEdit && (
-                          <div className="sl-r" style={{ gap: 14, flexWrap: 'wrap', marginTop: 4 }}>
-                            {it.kind === 'board' && <button type="button" className="sl-link" style={link} aria-label={`Change dates: ${nameOfRef(g.ref)}, ${fmtDate(it.a.startDate)} to ${fmtDate(it.a.endDate)}`} onClick={() => setAbsEdit({ key: `${g.ref}|${it.key}`, start: it.a.startDate, end: it.a.endDate })}>Change dates</button>}
-                            {it.sg && <button type="button" className="sl-link" style={link} title="Record it as a change here as well, so the sessions and the chart follow" onClick={() => addEvent(it.sg, { skipSync: true })}>Add as a change</button>}
-                            {it.kind === 'board' && <button type="button" className="sl-link" style={{ ...link, color: 'var(--sl-short-fg)' }} aria-label={`Delete this absence: ${nameOfRef(g.ref)}, ${fmtDate(it.a.startDate)} to ${fmtDate(it.a.endDate)}`} title="Deletes this one absence, so Buddy cover stops counting them as away on these dates" onClick={() => removeBoardAbsence(it.a)}>Delete this absence</button>}
-                            {it.kind === 'event' && <button type="button" className="sl-link" style={{ ...link, color: 'var(--sl-short-fg)' }} aria-label={`Remove this change: ${nameOfRef(g.ref)}, ${eventTitle(it.ev)}`} title="Removes the change from Staff changes, and the cover it set up on Buddy cover" onClick={() => removeEvent(it.ev.id)}>Remove this change</button>}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-              {boardGroups.length === 0 && (
-                <span className="sl-d" style={{ fontSize: 14, padding: '6px 0' }}>No long absences on Buddy cover.</span>
-              )}
-            </div>
-            <div className="sl-d" style={{ padding: '12px 16px', borderTop: '1px solid var(--sl-line)', fontSize: 13, lineHeight: 1.5 }}>
-              Two things show here, a card for each person. Long absences and leavers set on <button type="button" className="sl-link" onClick={() => navigate?.('buddy-cover')}>Buddy cover</button>, with the dates cover runs for. And leave recorded on this page, which is sent to Buddy cover. Holidays and other day-to-day absence stay on Buddy cover.
-            </div>
-          </Panel>
         </div>
+      </div>
+
+      {/* Every absence in one place. This took over from the "From the buddy
+          board" panel, which only knew about long absences and repeated a
+          person once for each thing it held. */}
+      <div id="absences" style={{ marginTop: 14, scrollMarginTop: 80 }}>
+        <Absences absences={data?.plannedAbsences || []} events={plan.events || []} suggestions={suggestions}
+          people={absencePeople} nameOf={nameOfRef} today={today} canEdit={canEdit} monthLabel={monthLabel} navigate={navigate}
+          onAdd={addAbsence} onChangeDates={changeAbsenceDates} onDelete={removeBoardAbsence}
+          onRemoveEvent={removeEvent} onAcceptSuggestion={(sg) => addEvent(sg, { skipSync: true })} />
       </div>
 
       {/* choose who a new change is for */}
