@@ -55,6 +55,7 @@ export default function StaffChanges({ data, saveData }) {
   const { navigate } = useShell();
   const [per1000, setPer1000] = useState(false);
   const [chartView, setChartView] = useState('level');
+  const [absEdit, setAbsEdit] = useState(null);       // { key, start, end }: a board absence whose dates are being changed
   const [editor, setEditor] = useState(null);          // { personRef, month }
   const [addOpen, setAddOpen] = useState(false);
   const [plannedEdit, setPlannedEdit] = useState(null);   // { id, name, role }
@@ -395,6 +396,25 @@ export default function StaffChanges({ data, saveData }) {
     saveData(payload);
   };
 
+  // Changing the dates of one moves the cover on the board, and the marker
+  // with it when the marker is the one that goes with this absence.
+  const saveBoardAbsence = (a) => {
+    const { start, end } = absEdit || {};
+    if (!start || !end || end < start) return;
+    setAbsEdit(null);
+    if (start === a.startDate && end === a.endDate) return;
+    const same = (x) => x.clinicianId === a.clinicianId && x.startDate === a.startDate && x.endDate === a.endDate;
+    const clins = Array.isArray(data.clinicians) ? data.clinicians : Object.values(data.clinicians || {});
+    let payload = {
+      ...data,
+      plannedAbsences: (data.plannedAbsences || []).map(x => (same(x) ? { ...x, startDate: start, endDate: end } : x)),
+      clinicians: clins.map(c => (c.id === a.clinicianId && c.windDown && c.windDown.startDate === a.startDate && c.windDown.endDate === a.endDate)
+        ? { ...c, windDown: { ...c.windDown, startDate: start, endDate: end } } : c),
+    };
+    payload = logEvent(payload, 'staff', `${a.reason || 'Long absence'} for ${nameOfRef(a.clinicianId)} changed from ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)}, to ${fmtDate(start)} to ${fmtDate(end)}, in staff changes by ${whoAmI}`);
+    saveData(payload);
+  };
+
   const cellEvents = (personRef, mk) => (plan.events || []).filter(e => e.personRef === personRef && (e.month === mk || (e.type === 'temp_leave' && mk > e.month && mk <= (e.toMonth || e.month))));
 
   // The square shows the MOVE. A join still names the level it starts at
@@ -433,6 +453,25 @@ export default function StaffChanges({ data, saveData }) {
   // What Buddy cover and this page hand each other.
   const weeksAway = (a) => Math.floor((new Date(`${today}T12:00:00`) - new Date(`${a.startDate}T12:00:00`)) / (7 * 86400000));
   const pushed = runningChanges.filter(r => (r.ev.absenceId || r.ev.absenceStart) && r.state !== 'past');
+
+  // The panel: everything the board and this page hold for a person, under
+  // that person once. A board absence that is also the person's current
+  // marker carries the offer to record it here, instead of a second entry.
+  const boardGroups = (() => {
+    const byPerson = new Map();
+    const slot = (ref) => { if (!byPerson.has(ref)) byPerson.set(ref, { ref, items: [] }); return byPerson.get(ref); };
+    const offered = new Set();
+    boardAbsences.forEach(({ a, state }) => {
+      const sg = canEdit ? suggestions.find(x => x.personRef === a.clinicianId && x.absenceStart === a.startDate && !offered.has(x)) : null;
+      if (sg) offered.add(sg);
+      slot(a.clinicianId).items.push({ kind: 'board', key: `b|${a.startDate}|${a.endDate}`, from: a.startDate, a, state, sg });
+    });
+    if (canEdit) suggestions.filter(x => !offered.has(x)).forEach(sg => slot(sg.personRef).items.push({ kind: 'suggest', key: `s|${sg.type}|${sg.month}`, from: sg.startDate || `${sg.month}-01`, sg }));
+    pushed.forEach(({ ev, state, from }) => slot(ev.personRef).items.push({ kind: 'event', key: `p|${ev.id}`, from, ev, state }));
+    const groups = [...byPerson.values()];
+    groups.forEach(g => g.items.sort((x, y) => String(x.from).localeCompare(String(y.from))));
+    return groups.sort((x, y) => String(nameOfRef(x.ref)).localeCompare(String(nameOfRef(y.ref))));
+  })();
 
   const rows = runningChanges.map(({ ev, state, from }) => ({ key: `e|${ev.id}`, state, from, ev }));
   const active = rows.filter(r => r.state === 'active').sort((x, y) => x.from.localeCompare(y.from));
@@ -661,45 +700,64 @@ export default function StaffChanges({ data, saveData }) {
 
           <Panel title="From the buddy board" style={year ? undefined : { flex: 1 }}>
             <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {/* Long absences that sit on the board with no change here: the
-                  ones recorded on the board itself, or before this page
-                  existed. Without them this page claims to be every change
-                  and is not. */}
-              {boardAbsences.map(({ a, state }) => (
-                <div key={`b|${a.clinicianId}|${a.startDate}`} className="sl-in" style={{ padding: '10px 12px', lineHeight: 1.4, borderColor: 'var(--sl-tight)' }}>
-                  <b style={{ color: 'var(--g-text-max)' }}>
-                    {state === 'upcoming'
-                      ? `${nameOfRef(a.clinicianId)} is away from ${fmtDate(a.startDate)}`
-                      : weeksAway(a) >= 1
-                        ? `${nameOfRef(a.clinicianId)} has been absent for ${weeksAway(a)} ${weeksAway(a) === 1 ? 'week' : 'weeks'}`
-                        : `${nameOfRef(a.clinicianId)} has been absent since ${fmtDate(a.startDate)}`}
-                  </b><br />
-                  <span className="sl-d" style={{ fontSize: 13 }}>
-                    From Buddy cover: {(a.reason || 'long absence').toLowerCase()}, {fmtDate(a.startDate)} to {fmtDate(a.endDate)}. Not recorded as a change here.
-                  </span>
-                  {canEdit && <><br /><button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)' }} onClick={() => removeBoardAbsence(a)}>Remove from Buddy cover</button></>}
+              {/* One card a person, however many things the board holds for
+                  them. Each line says where it comes from and carries its own
+                  actions, so nothing here is a dead end. */}
+              {boardGroups.map((g) => (
+                <div key={g.ref} className="sl-in" style={{ padding: '10px 12px', lineHeight: 1.4 }}>
+                  <b style={{ color: 'var(--g-text-max)' }}>{nameOfRef(g.ref)}</b>
+                  {g.items.map((it) => {
+                    const editing = it.kind === 'board' && absEdit?.key === `${g.ref}|${it.key}`;
+                    const link = { fontSize: 13, minHeight: 24 };
+                    return (
+                      <div key={it.key} style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--sl-line)' }}>
+                        <div className="sl-sb" style={{ alignItems: 'flex-start', gap: 8 }}>
+                          <span style={{ minWidth: 0 }}>
+                            <span style={{ display: 'block', color: 'var(--g-text-hi)' }}>
+                              {it.kind === 'board' ? `${cap(it.a.reason || 'Long absence')}: ${fmtDate(it.a.startDate)} to ${fmtDate(it.a.endDate)}`
+                                : it.kind === 'event' ? cap(eventTitle(it.ev))
+                                : it.sg.type === 'leave' ? `Leaves in ${monthLabel(it.sg.month)}` : `Away ${monthLabel(it.sg.month)} to ${monthLabel(it.sg.toMonth)}`}
+                            </span>
+                            <span className="sl-d" style={{ display: 'block', fontSize: 13 }}>
+                              {it.kind === 'board' ? 'Set on Buddy cover. Not recorded as a change here.'
+                                : it.kind === 'event' ? `Recorded here, ${it.state === 'active' ? 'and Buddy cover is covering them now' : 'and sent to Buddy cover'}.`
+                                : 'Set on Buddy cover. Add it here so the sessions follow.'}
+                            </span>
+                          </span>
+                          {it.kind !== 'suggest' && <Chip tone={it.state === 'active' ? 'tight' : 'mute'} style={{ flex: 'none', fontSize: 12 }}>{it.state === 'active' ? 'Now' : 'To come'}</Chip>}
+                        </div>
+                        {editing ? (
+                          <form onSubmit={(e) => { e.preventDefault(); saveBoardAbsence(it.a); }} className="sl-r" style={{ gap: 8, flexWrap: 'wrap', marginTop: 8, alignItems: 'flex-end' }}>
+                            {[['start', 'From'], ['end', 'To']].map(([k, label]) => (
+                              <label key={k} style={{ display: 'block' }}>
+                                <span className="sl-d" style={{ display: 'block', fontSize: 12, marginBottom: 2 }}>{label}</span>
+                                <input type="date" value={absEdit[k]} onChange={(e) => setAbsEdit({ ...absEdit, [k]: e.target.value })} aria-label={`${nameOfRef(g.ref)}: ${label.toLowerCase()} date`}
+                                  style={{ minHeight: 40, padding: '0 8px', borderRadius: 8, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }} />
+                              </label>
+                            ))}
+                            <button type="submit" className="sl-btn sl-btn-sm" disabled={!absEdit.start || !absEdit.end || absEdit.end < absEdit.start}>Save</button>
+                            <button type="button" className="sl-btn sl-btn-sm" onClick={() => setAbsEdit(null)}>Cancel</button>
+                            {absEdit.start && absEdit.end && absEdit.end < absEdit.start && <span role="alert" style={{ flex: '1 1 100%', fontSize: 13, color: 'var(--sl-short-fg)' }}>The end date is before the start date.</span>}
+                          </form>
+                        ) : canEdit && (
+                          <div className="sl-r" style={{ gap: 14, flexWrap: 'wrap', marginTop: 4 }}>
+                            {it.kind === 'board' && <button type="button" className="sl-link" style={link} aria-label={`Change dates: ${nameOfRef(g.ref)}, ${fmtDate(it.a.startDate)} to ${fmtDate(it.a.endDate)}`} onClick={() => setAbsEdit({ key: `${g.ref}|${it.key}`, start: it.a.startDate, end: it.a.endDate })}>Change dates</button>}
+                            {it.sg && <button type="button" className="sl-link" style={link} title="Record it as a change here as well, so the sessions and the chart follow" onClick={() => addEvent(it.sg, { skipSync: true })}>Add as a change</button>}
+                            {it.kind === 'board' && <button type="button" className="sl-link" style={{ ...link, color: 'var(--sl-short-fg)' }} aria-label={`Remove from Buddy cover: ${nameOfRef(g.ref)}, ${fmtDate(it.a.startDate)} to ${fmtDate(it.a.endDate)}`} onClick={() => removeBoardAbsence(it.a)}>Remove</button>}
+                            {it.kind === 'event' && <button type="button" className="sl-link" style={{ ...link, color: 'var(--sl-short-fg)' }} aria-label={`Remove: ${nameOfRef(g.ref)}, ${eventTitle(it.ev)}`} onClick={() => removeEvent(it.ev.id)}>Remove</button>}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
-              {/* Wind-downs set on the board that could be a change here. */}
-              {canEdit && suggestions.map((sg, i) => (
-                <div key={`s${i}`} className="sl-in" style={{ padding: '10px 12px', lineHeight: 1.4, borderColor: 'var(--sl-tight)' }}>
-                  <b style={{ color: 'var(--g-text-max)' }}>{sg.personName} {sg.type === 'leave' ? `leaves in ${monthLabel(sg.month)}` : `is away ${monthLabel(sg.month)} to ${monthLabel(sg.toMonth)}`}</b><br />
-                  <span className="sl-d" style={{ fontSize: 13 }}>Already recorded on the buddy board. Add it here so the sessions follow.</span><br />
-                  <button type="button" className="sl-btn sl-btn-sm" style={{ marginTop: 6 }} onClick={() => addEvent(sg, { skipSync: true })}>Add as a change</button>
-                </div>
-              ))}
-              {pushed.map(({ ev, state }) => (
-                <div key={`p${ev.id}`} className="sl-in" style={{ padding: '10px 12px', lineHeight: 1.4 }}>
-                  <b style={{ color: 'var(--g-text-max)' }}>{nameOfRef(ev.personRef)}</b><br />
-                  <span className="sl-d" style={{ fontSize: 13 }}>{eventTitle(ev)}. Recorded here, {state === 'active' ? 'and Buddy cover is covering them now' : 'and Buddy cover will pick it up'}.</span>
-                </div>
-              ))}
-              {boardAbsences.length === 0 && pushed.length === 0 && (!canEdit || suggestions.length === 0) && (
+              {boardGroups.length === 0 && (
                 <span className="sl-d" style={{ fontSize: 14, padding: '6px 0' }}>No long absences on Buddy cover.</span>
               )}
             </div>
             <div className="sl-d" style={{ padding: '12px 16px', borderTop: '1px solid var(--sl-line)', fontSize: 13, lineHeight: 1.5 }}>
-              Long absences marked on <button type="button" className="sl-link" onClick={() => navigate?.('buddy-cover')}>Buddy cover</button> show here, and leave recorded here is sent there. Day-to-day absence stays on Buddy cover.
+              Two things show here, a card for each person. Long absences and leavers set on <button type="button" className="sl-link" onClick={() => navigate?.('buddy-cover')}>Buddy cover</button>, with the dates cover runs for. And leave recorded on this page, which is sent to Buddy cover. Holidays and other day-to-day absence stay on Buddy cover.
             </div>
           </Panel>
         </div>
