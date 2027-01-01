@@ -28,7 +28,7 @@ import { ADD_PERSON_FLAG } from '@/components/team/people-view';
 import { roleCode, isTemporaryRole, eventTitle, fmtDate } from './staff/labels';
 import Absences from './staff/Absences';
 import { absenceDateProblem, absenceLabel, isTeamnetAbsence, isCoverAbsence } from '@/lib/absences';
-import { CellEditor, PlannedPersonEditor, AddPersonDialog, PickPersonDialog } from './staff/Editors';
+import { GoalDialog, CellEditor, PlannedPersonEditor, AddPersonDialog, PickPersonDialog } from './staff/Editors';
 
 export { roleCode, eventTitle };
 
@@ -55,7 +55,9 @@ export default function StaffChanges({ data, saveData }) {
   const [pickOpen, setPickOpen] = useState(false);
   const { navigate } = useShell();
   const [per1000, setPer1000] = useState(false);
-  const [chartView, setChartView] = useState('level');
+  // With a goal set, the chart opens measured against it.
+  const [chartView, setChartView] = useState(() => (data?.staffPlan?.goal ? 'goal' : 'level'));
+  const [goalOpen, setGoalOpen] = useState(false);
   // Arriving from the Absences button on Buddy cover: go straight to them.
   useEffect(() => {
     try {
@@ -153,6 +155,13 @@ export default function StaffChanges({ data, saveData }) {
   const suggestions = useMemo(() => suggestedEventsFromWindDowns(realPeople, plan.events)
     .filter(sg => !(plan.events || []).some(e => e.personRef === sg.personRef && e.type === sg.type && sg.absenceStart && (e.absenceStart || e.startDate) === sg.absenceStart)),
   [realPeople, plan.events]);
+
+  // The goal, in sessions a week for the roles on view. A date goal is
+  // worked out from the same people as the chart, so it follows the filter.
+  const levelOn = (date) => Math.round(people.reduce((n, p) => n + (sessionsOn(p, plan.events, date, { today }) || 0), 0) * 10) / 10;
+  const goalDef = plan.goal || null;
+  const goalSessions = !goalDef ? null : goalDef.kind === 'date' ? levelOn(goalDef.date) : Number(goalDef.sessions) || null;
+  const goalLabel = !goalDef ? '' : `${goalDef.kind === 'date' ? `what we had on ${fmtDate(goalDef.date)}` : 'a set number'}${goalDef.note ? ` (${goalDef.note})` : ''}`;
 
   const whoAmI = data?._v4?.linkedClinicianName || data?._v4?.userEmail || 'someone';
   // Fall back to the raw register: wind-downs are precisely about people
@@ -500,7 +509,9 @@ export default function StaffChanges({ data, saveData }) {
                     and the two scroll together. It needs the year's 13 months. */}
                 {year && (
                   <CapacityChart months={months} todayMk={todayMk} timeline={timeline}
-                    per1000={per1000} listSizeAt={listSizeAt} view={chartView} onViewChange={setChartView} />
+                    per1000={per1000} listSizeAt={listSizeAt} view={chartView} onViewChange={setChartView}
+                    goal={goalSessions} goalLabel={goalLabel}
+                    goalAction={canEdit ? <button type="button" className="sl-link" style={{ fontSize: 12.5, minHeight: 24 }} onClick={() => setGoalOpen(true)}>{goalDef ? 'Change goal' : 'Set a goal'}</button> : null} />
                 )}
                 <div style={{ display: 'grid', gridTemplateColumns: cols, borderBottom: '1px solid var(--sl-line)' }}>
                   <div className="sl-k" style={{ position: 'sticky', left: 0, zIndex: 1, background: 'var(--g-panel)', padding: year ? '12px 12px' : '12px 12px 12px 0' }}>Person</div>
@@ -647,6 +658,19 @@ export default function StaffChanges({ data, saveData }) {
         </div>
       </div>
 
+      {goalOpen && (
+        <GoalDialog goal={goalDef} levelOn={levelOn} today={today} unitNote={roles.length > 0 ? ' for the roles chosen' : ''}
+          onClose={() => setGoalOpen(false)}
+          onSave={(g) => {
+            savePlan({ ...plan, goal: { ...g, by: whoAmI, at: new Date().toISOString() } }, `Sessions goal set to ${g.kind === 'date' ? `the level on ${fmtDate(g.date)}` : `${g.sessions} a week`} in staff changes by ${whoAmI}`);
+            setGoalOpen(false); setChartView('goal');
+          }}
+          onRemove={() => {
+            const rest = { ...plan }; delete rest.goal;
+            savePlan(rest, `Sessions goal removed in staff changes by ${whoAmI}`);
+            setGoalOpen(false); if (chartView === 'goal') setChartView('level');
+          }} />
+      )}
       {/* choose who a new change is for */}
       {pickOpen && (
         <PickPersonDialog people={allPeople} onClose={() => setPickOpen(false)}

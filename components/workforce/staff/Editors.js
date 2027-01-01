@@ -36,6 +36,56 @@ function Modal({ title, kicker, onClose, onSubmit, width = 440, children }) {
   );
 }
 
+// The sessions goal: what the chart is measured against. Either the level
+// on a date ("what we had before Alex left"), which follows the role filter
+// because it is worked out from the same people, or a plain number.
+export function GoalDialog({ goal, levelOn, today, unitNote, onSave, onRemove, onClose }) {
+  const [kind, setKind] = useState(goal?.kind || 'date');
+  const [date, setDate] = useState(goal?.date || today);
+  const [sessions, setSessions] = useState(goal?.sessions != null ? String(goal.sessions) : '');
+  const [note, setNote] = useState(goal?.note || '');
+  const onDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? levelOn(date) : null;
+  const n = Number(sessions);
+  const ok = kind === 'date' ? onDate != null : sessions !== '' && Number.isFinite(n) && n > 0;
+  const radio = (id, label) => (
+    <label className="sl-r" style={{ gap: 8, cursor: 'pointer' }}>
+      <input type="radio" name="goal-kind" checked={kind === id} onChange={() => setKind(id)} />
+      <span style={{ color: 'var(--g-text-hi)' }}>{label}</span>
+    </label>
+  );
+  return (
+    <Modal title="Sessions goal" onClose={onClose} width={460}
+      onSubmit={() => { if (ok) onSave(kind === 'date' ? { kind: 'date', date, note: note.trim() } : { kind: 'number', sessions: n, note: note.trim() }); }}>
+      <p className="sl-d" style={NOTE}>The number of sessions a week you want to be at. The chart shows it as a line, and Against goal measures every month from it.</p>
+      {radio('date', 'Match what we had on a date')}
+      {kind === 'date' && (
+        <>
+          <Labelled label="Date">
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ ...FIELD, width: '100%' }} />
+          </Labelled>
+          <p className="sl-d" style={NOTE}>{onDate != null ? `That was ${onDate} sessions a week${unitNote}. The goal follows the role filter, so it always compares like with like.` : 'Choose a date.'}</p>
+        </>
+      )}
+      {radio('number', 'A set number of sessions a week')}
+      {kind === 'number' && (
+        <Labelled label="Sessions a week">
+          <input type="number" min="0" step="0.5" value={sessions} onChange={(e) => setSessions(e.target.value)} style={{ ...FIELD, width: '100%' }} />
+        </Labelled>
+      )}
+      <Labelled label="What it stands for (optional)">
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Before Alex left" autoComplete="off" style={{ ...FIELD, width: '100%' }} />
+      </Labelled>
+      <div className="sl-sb" style={{ flexWrap: 'wrap' }}>
+        {goal ? <button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)' }} onClick={onRemove}>Remove the goal</button> : <span />}
+        <span className="sl-r" style={{ gap: 8 }}>
+          <button type="button" className="sl-btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="sl-btn sl-btn-primary" disabled={!ok}>Save goal</button>
+        </span>
+      </div>
+    </Modal>
+  );
+}
+
 // Who is the new change for? Then the change itself, in the month dialog.
 export function PickPersonDialog({ people, onPick, onNewPerson, onClose }) {
   const [id, setId] = useState('');

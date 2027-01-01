@@ -62,7 +62,7 @@ function niceTicks(lo, hi, integer) {
 }
 
 export default function CapacityChart({
-  months, todayMk, timeline, per1000, listSizeAt, view, onViewChange,
+  months, todayMk, timeline, per1000, listSizeAt, view, onViewChange, goal = null, goalLabel = '', goalAction = null,
 }) {
   const plotRef = useRef(null);
   const [W, setW] = useState(760);
@@ -105,16 +105,24 @@ export default function CapacityChart({
     () => steps.map((s) => ({ ...s, v: val(s.value, s.date) })).filter((s) => s.v != null),
     [steps, val]
   );
-  const isDelta = view === 'delta';
+  // The goal is a number of sessions a week the practice wants to be at.
+  // It is drawn on every view, and "Against goal" makes it the zero line,
+  // so the gap is the thing the eye lands on.
+  const goalV = goal == null ? null : val(goal, todayIso);
+  const mode = view === 'goal' && goalV != null ? 'goal' : view === 'delta' ? 'delta' : 'level';
+  const isDelta = mode !== 'level';
   const startValue = series[0]?.v ?? 0;
-  const base = isDelta ? startValue : 0;
+  const base = mode === 'goal' ? goalV : mode === 'delta' ? startValue : 0;
+  const goalY = goalV == null ? null : Math.round((goalV - base) * 10) / 10;
+  const nowV = val(nowValue, todayIso);
+  const gap = goalV == null || nowV == null ? null : Math.round((nowV - goalV) * 10) / 10;
   const startLabel = `the start of ${monthLabel(months[0])}`;
   const plotted = series.map((s) => ({ ...s, y: Math.round((s.v - base) * 10) / 10 }));
 
   const vals = plotted.map((s) => s.y);
   const empty = vals.length === 0;
-  const rawLo = empty ? 0 : Math.min(...vals, isDelta ? 0 : Infinity);
-  const rawHi = empty ? 1 : Math.max(...vals, isDelta ? 0 : -Infinity);
+  const rawLo = empty ? 0 : Math.min(...vals, isDelta ? 0 : Infinity, goalY ?? Infinity);
+  const rawHi = empty ? 1 : Math.max(...vals, isDelta ? 0 : -Infinity, goalY ?? -Infinity);
   const pad = Math.max((rawHi - rawLo) * 0.22, per1000 ? 0.3 : 2);
   const lo = rawLo - pad, hi = rawHi + pad;
 
@@ -177,9 +185,9 @@ export default function CapacityChart({
             </span>
           ))}
           <div className="sl-seg" role="group" aria-label="What the line shows" style={{ padding: 2, borderRadius: 9, width: 'fit-content' }}>
-            {[['level', 'Sessions'], ['delta', 'Change']].map(([k, label]) => (
-              <button key={k} type="button" onClick={() => onViewChange(k)} aria-pressed={isDelta === (k === 'delta')}
-                title={k === 'delta' ? `Sessions a week above or below ${startLabel}, which is the zero line` : 'Total sessions a week'}
+            {[['level', 'Sessions'], ['delta', 'Change'], ...(goalV != null ? [['goal', 'Against goal']] : [])].map(([k, label]) => (
+              <button key={k} type="button" onClick={() => onViewChange(k)} aria-pressed={mode === k}
+                title={k === 'goal' ? `Sessions a week above or below the goal of ${goalV}${unit}, which is the zero line` : k === 'delta' ? `Sessions a week above or below ${startLabel}, which is the zero line` : 'Total sessions a week'}
                 style={{ minHeight: 32, padding: '0 8px', fontSize: 12.5, borderRadius: 7 }}>{label}</button>
             ))}
           </div>
@@ -219,6 +227,20 @@ export default function CapacityChart({
               <div className="sl-k">
                 {per1000 ? 'Per 1,000 patients' : 'Sessions a week'}
               </div>
+              {/* The goal and how far off it today is - the comparison the
+                  chart exists to make, said in words as well as drawn. */}
+              {goalV != null ? (
+                <div style={{ fontSize: 12.5, lineHeight: 1.5 }} title={goalLabel ? `The goal is ${goalLabel}` : undefined}>
+                  <div className="flex justify-between gap-2 sl-d"><span>Goal</span><span className="sl-m" style={{ color: 'var(--g-text-hi)', fontWeight: 700 }}>{goalV}</span></div>
+                  <div className="flex justify-between gap-2 sl-d"><span>Today</span><span className="sl-m" style={{ color: 'var(--g-text-hi)', fontWeight: 700 }}>{nowV ?? '–'}</span></div>
+                  {gap != null && (
+                    <div className="sl-m" style={{ fontWeight: 700, color: gap < 0 ? 'var(--sl-short-fg)' : 'var(--sl-ok-fg)' }}>
+                      {gap === 0 ? 'On the goal' : `${Math.abs(gap)} ${gap < 0 ? 'below' : 'above'} goal`}
+                    </div>
+                  )}
+                  {goalAction}
+                </div>
+              ) : goalAction}
               {/* The split today (or at the start of a paged-away year), which
                   the line itself cannot show: it is what says a dip is GPs
                   rather than the practice as a whole. */}
@@ -243,7 +265,7 @@ export default function CapacityChart({
           ) : (
           <svg width={W} height={H} style={{ display: 'block' }} role="img"
             aria-label={isDelta
-              ? `Sessions a week above or below the ${startValue} at ${startLabel}, across ${monthLabel(months[0])} to ${monthLabel(months[months.length - 1])}`
+              ? `Sessions a week above or below ${mode === 'goal' ? `the goal of ${goalV}` : `the ${startValue} at ${startLabel}`}, across ${monthLabel(months[0])} to ${monthLabel(months[months.length - 1])}`
               : `Total sessions a week from ${monthLabel(months[0])} to ${monthLabel(months[12])}, currently ${val(nowValue, todayIso)}`}>
             <defs>
               <clipPath id="cc-up"><rect x="0" y="0" width={W} height={Math.max(Y(0), 0)} /></clipPath>
@@ -270,7 +292,7 @@ export default function CapacityChart({
                 <path d={areaPath} fill="var(--sl-ok-soft)" clipPath="url(#cc-up)" />
                 <path d={areaPath} fill="var(--sl-short-soft)" clipPath="url(#cc-down)" />
                 <line x1="0" x2={W} y1={Y(0)} y2={Y(0)} stroke="var(--g-text-mid)" strokeWidth="1.5" />
-                <text x="6" y={Y(0) - 5} fontSize="12" fill="var(--g-text-mid)">0 = {startValue}{unit} at {startLabel}</text>
+                <text x="6" y={Y(0) - 5} fontSize="12" fill="var(--g-text-mid)">{mode === 'goal' ? `0 = the goal of ${goalV}${unit}` : `0 = ${startValue}${unit} at ${startLabel}`}</text>
               </>
             ) : null}
 
@@ -279,6 +301,12 @@ export default function CapacityChart({
             <path d={linePath} fill="none" strokeWidth="2.5" strokeLinejoin="round" strokeDasharray="5 4"
               stroke={isDelta ? 'var(--g-text-hi)' : 'var(--accent-2)'} clipPath="url(#cc-future)" />
 
+            {goalY != null && mode !== 'goal' && (
+              <>
+                <line x1="0" x2={W} y1={Y(goalY)} y2={Y(goalY)} stroke="var(--sl-ok)" strokeWidth="1.5" strokeDasharray="6 5" />
+                <text x="6" y={Y(goalY) - 5} fontSize="12" fill="var(--sl-ok-fg)" stroke="var(--g-panel)" strokeWidth="3.5" paintOrder="stroke">Goal {goalV}{unit}</text>
+              </>
+            )}
             {todayInWindow && (
               <>
                 <line x1={todayX} x2={todayX} y1="0" y2={H} stroke="var(--sl-ok)" strokeOpacity="0.6" />
