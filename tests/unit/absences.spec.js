@@ -83,3 +83,12 @@ test('a different status keeps the earlier cover', () => {
   d = applyTransition(d, 'n', 'left_winddown', { startDate: '2027-06-01' });
   expect(d.plannedAbsences.map((a) => a.startDate)).toEqual(['2026-10-07', '2027-06-01']);
 });
+
+test('a leaver comes off the list eight weeks after the leaving date, whatever the cover says', () => {
+  const o = (start) => ({ absences: [abs('n', start, '2027-12-31', 'Leaving - wind down cover', { source: 'winddown' }), abs('l', start, '2027-12-31', 'Long term absence')] });
+  expect(run(o('2026-11-06')).map((g) => g.name)).toEqual(['Laura', 'Nicola']);
+  expect(run(o('2026-11-05')).map((g) => g.name)).toEqual(['Laura']);
+  const ev = (d) => ({ events: [{ id: 'e', type: 'leave', personRef: 'n', month: d.slice(0, 7), startDate: d, absenceStart: d }], absences: [abs('n', d, '2027-12-31', 'Leaving - wind down cover', { source: 'winddown' })] });
+  expect(run(ev('2026-11-06'))).toHaveLength(1);
+  expect(run(ev('2026-11-05'))).toEqual([]);
+});

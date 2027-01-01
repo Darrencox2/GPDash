@@ -14,7 +14,7 @@ const link = { fontSize: 13, minHeight: 24 };
 const span = (from, to) => (from === to ? fmtDate(from) : `${fmtDate(from)} to ${fmtDate(to)}`);
 
 export default function Absences({ absences, events, suggestions, people, nameOf, today, canEdit, onAdd, onChangeDates, onDelete, onRemoveEvent, onAcceptSuggestion, monthLabel, navigate }) {
-  const [show, setShow] = useState('all');
+  const [show, setShow] = useState('long');
   const [open, setOpen] = useState({});        // person -> every line shown
   const [edit, setEdit] = useState(null);      // { key, start, end }
   const [adding, setAdding] = useState(null);  // { who, kind, start, end }
@@ -46,7 +46,7 @@ export default function Absences({ absences, events, suggestions, people, nameOf
   return (
     <Panel title="Absences" sub={`${lines} current or to come, ${groups.length} ${groups.length === 1 ? 'person' : 'people'}`}
       right={<span className="sl-r" style={{ gap: 10, flexWrap: 'wrap' }}>
-        <Seg small label="Show" value={show} onChange={setShow} options={[{ id: 'all', label: 'Everyone' }, { id: 'now', label: 'Away now' }, { id: 'long', label: 'Long absences and leavers' }]} />
+        <Seg small label="Show" value={show} onChange={setShow} options={[{ id: 'long', label: 'Long absences and leavers' }, { id: 'now', label: 'Away now' }, { id: 'all', label: 'Everyone' }]} />
         {canEdit && !adding && <button type="button" className="sl-btn sl-btn-sm" onClick={() => setAdding({ who: '', kind: ABSENCE_KINDS[0].id, start: today, end: today })}>Add an absence</button>}
       </span>}>
       {adding && (
@@ -137,7 +137,7 @@ export default function Absences({ absences, events, suggestions, people, nameOf
         )}
       </div>
       <div className="sl-d" style={{ padding: '12px 20px', borderTop: '1px solid var(--sl-line)', fontSize: 13, lineHeight: 1.5 }}>
-        Every absence GPDash knows about, from today onwards. <button type="button" className="sl-link" onClick={() => navigate?.('buddy-cover')}>Buddy cover</button>, Today and the briefing all read from this list. Leave from TeamNet is changed in TeamNet and arrives here at the next sync. Marking someone in or away for a single day is still done on Buddy cover.
+        Every absence GPDash knows about, from today onwards. Someone who has left comes off the list eight weeks after their leaving date. <button type="button" className="sl-link" onClick={() => navigate?.('buddy-cover')}>Buddy cover</button>, Today and the briefing all read from this list. Leave from TeamNet is changed in TeamNet and arrives here at the next sync. Marking someone in or away for a single day is still done on Buddy cover.
       </div>
     </Panel>
   );
