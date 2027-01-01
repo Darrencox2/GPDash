@@ -16,7 +16,7 @@ import { PageTop, Panel, Chip, Seg, useShell } from '@/components/ui/slate';
 import { confirmDialog } from '@/components/ui';
 import { applyTransition, coverReplaced, dropReplacedEvents } from '@/lib/status-transitions';
 import { logEvent, toLocalIso } from '@/lib/data';
-import { classifyStaffRole } from '@/lib/site-staffing';
+import { classifyStaffRole, isClinicianRole } from '@/lib/site-staffing';
 import {
   monthKey, monthLabel, addMonths, aprilStart, monthRange,
   derivePeople, totalsByMonth, per1000ByMonth, planSummary,
@@ -128,7 +128,19 @@ export default function StaffChanges({ data, saveData }) {
   // Remembered per screen by the shared hook; empty means everyone, which
   // is also where a stored role that has since left the register lands.
   const roleIds = useMemo(() => roleOptions.map(o => o.id), [roleOptions]);
-  const [roles, setRolesPersisted] = usePersistedRoles(ROLE_FILTER_KEY, { available: roleIds });
+  const [roles, setRolesPersisted, rolesLoaded] = usePersistedRoles(ROLE_FILTER_KEY, { available: roleIds });
+  // Clinicians - GPs and the advanced practitioners who offer appointments
+  // like them - is the practice's standard measure, so the page starts on
+  // it. Once, per browser: after that the filter is whatever was last chosen.
+  useEffect(() => {
+    if (!rolesLoaded || roleIds.length === 0) return;
+    try {
+      if (localStorage.getItem('gpdash-staff-changes-clinician-default') === '1') return;
+      localStorage.setItem('gpdash-staff-changes-clinician-default', '1');
+    } catch { return; }
+    const clinicians = roleIds.filter(isClinicianRole);
+    if (clinicians.length > 0 && clinicians.length < roleIds.length) setRolesPersisted(clinicians);
+  }, [rolesLoaded, roleIds, setRolesPersisted]);
 
   const people = useMemo(
     () => (roles.length === 0 ? allPeople : allPeople.filter(p => roles.includes(p.role || 'Unspecified'))),
@@ -462,6 +474,8 @@ export default function StaffChanges({ data, saveData }) {
     endLabel: `${monthLabel(lastMk)} ${lastMk.slice(0, 4)}`, lowLabel: `${monthLabel(summary.lowMk)} ${summary.lowMk.slice(0, 4)}`,
   });
   const allGps = people.length > 0 && people.every(p => p.group === 'gp');
+  const allClinicians = !allGps && roles.length > 0 && people.length > 0 && people.every(p => isClinicianRole(p.role));
+  const measureWord = allGps ? 'GP sessions' : allClinicians ? 'Clinician sessions' : 'Sessions';
   const unit = per1000 ? 'per 1,000 patients' : 'a week';
   const monthValue = (mk) => (per1000 ? perK[mk] : totals[mk]);
   const barMax = Math.max(1, ...months.map(mk => monthValue(mk) || 0));
@@ -510,7 +524,7 @@ export default function StaffChanges({ data, saveData }) {
                 {year && (
                   <CapacityChart months={months} todayMk={todayMk} timeline={timeline}
                     per1000={per1000} listSizeAt={listSizeAt} view={chartView} onViewChange={setChartView}
-                    goal={goalSessions} goalLabel={goalLabel}
+                    goal={goalSessions} goalLabel={goalLabel} measure={measureWord}
                     goalAction={canEdit ? <button type="button" className="sl-link" style={{ fontSize: 12.5, minHeight: 24 }} onClick={() => setGoalOpen(true)}>{goalDef ? 'Change goal' : 'Set a goal'}</button> : null} />
                 )}
                 <div style={{ display: 'grid', gridTemplateColumns: cols, borderBottom: '1px solid var(--sl-line)' }}>
@@ -610,7 +624,7 @@ export default function StaffChanges({ data, saveData }) {
         {/* ── right: the level by month, and the hand-over with Buddy cover ── */}
         <div className={year ? 'sl-grid sl-stack-md' : undefined}
           style={year ? { gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', alignItems: 'start' } : { display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
-          <Panel title={per1000 ? `${allGps ? 'GP sessions' : 'Sessions'} per 1,000` : allGps ? 'GP sessions a week' : 'Sessions a week'} sub={`Now ${monthValue(todayMk) ?? (per1000 ? '–' : summary.now)}`}
+          <Panel title={per1000 ? `${measureWord} per 1,000` : `${measureWord} a week`} sub={`Now ${monthValue(todayMk) ?? (per1000 ? '–' : summary.now)}`}
             right={<span title="Per 1,000 divides the sessions by the practice list size: NHS-published monthly sizes where known, the registered size otherwise">
               <Seg small label="Measure" value={per1000 ? 'k' : 'wk'} onChange={(v) => setPer1000(v === 'k')} options={[{ id: 'wk', label: 'A week' }, { id: 'k', label: 'Per 1,000' }]} />
             </span>}>

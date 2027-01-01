@@ -15,7 +15,7 @@
 // Selecting nothing means everyone: an empty filter is not an empty screen.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import MultiSelect from '@/components/ui/MultiSelect';
-import { classifyStaffRole } from '@/lib/site-staffing';
+import { classifyStaffRole, isClinicianRole } from '@/lib/site-staffing';
 
 // Build the option list from whatever the caller has: the staff register,
 // or anything else carrying { role }. Each option counts its people so the
@@ -80,11 +80,15 @@ export default function StaffFilter({
   // that selects nothing.
   const presets = useMemo(() => {
     const inGroup = (g) => (options || []).filter((o) => o.group === g).map((o) => o.id);
+    const clinicians = (options || []).filter((o) => isClinicianRole(o.id)).map((o) => o.id);
     return [
+      // GPs and the advanced practitioners who offer appointments the same
+      // way. Only offered when it is more than the GPs alone.
+      ...(clinicians.length > inGroup('gp').length ? [{ label: 'Clinicians', ids: clinicians }] : []),
       { label: 'GPs', ids: inGroup('gp') },
       { label: 'GPs + nursing', ids: [...inGroup('gp'), ...inGroup('nursing')] },
       { label: 'Everyone', ids: [] },
-    ].filter((p, i) => i === 2 || p.ids.length > 0);
+    ].filter((p) => p.label === 'Everyone' || p.ids.length > 0);
   }, [options]);
 
   return (

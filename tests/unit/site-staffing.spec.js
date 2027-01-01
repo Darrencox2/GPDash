@@ -6,6 +6,7 @@ import { test, expect } from '@playwright/test';
 import {
   rowSessionOf, staffingState, locationMatchesSite,
   classifyStaffRole, initialsFor, computeTotalEntry,
+  isClinicianRole,
 } from '../../lib/site-staffing.js';
 
 test.describe('rowSessionOf — EMIS session buckets', () => {
@@ -78,6 +79,19 @@ test.describe('locationMatchesSite', () => {
     expect(locationMatchesSite('Winscombe', '')).toBe(false);
     expect(locationMatchesSite(null, null)).toBe(false);
     expect(locationMatchesSite('   ', 'Winscombe')).toBe(false);
+  });
+});
+
+test.describe('isClinicianRole', () => {
+  test('GPs and advanced practitioners are clinicians', () => {
+    for (const r of ['GP Partner', 'Salaried GP', 'Associate Partner', 'Locum GP', 'Locum', 'locum', 'GP Registrar', 'ANP', 'ACP', 'Advanced Nurse Practitioner', 'Paramedic', 'Physician Associate', 'Nurse Practitioner']) {
+      expect(isClinicianRole(r), r).toBe(true);
+    }
+  });
+  test('nurses, HCAs and non-clinical roles are not', () => {
+    for (const r of ['Practice Nurse', 'HCA', 'Nursing Associate', 'Pharmacist', 'Receptionist', 'Practice Manager', '', null]) {
+      expect(isClinicianRole(r), String(r)).toBe(false);
+    }
   });
 });
 

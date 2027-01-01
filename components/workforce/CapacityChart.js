@@ -62,7 +62,7 @@ function niceTicks(lo, hi, integer) {
 }
 
 export default function CapacityChart({
-  months, todayMk, timeline, per1000, listSizeAt, view, onViewChange, goal = null, goalLabel = '', goalAction = null,
+  months, todayMk, timeline, per1000, listSizeAt, view, onViewChange, goal = null, goalLabel = '', goalAction = null, measure = 'Sessions',
 }) {
   const plotRef = useRef(null);
   const [W, setW] = useState(760);
@@ -225,7 +225,7 @@ export default function CapacityChart({
               {/* What the axis is counting - it had no unit anywhere except
                   the end-of-line label. */}
               <div className="sl-k">
-                {per1000 ? 'Per 1,000 patients' : 'Sessions a week'}
+                {per1000 ? `${measure} per 1,000 patients` : `${measure} a week`}
               </div>
               {/* The goal and how far off it today is - the comparison the
                   chart exists to make, said in words as well as drawn. */}
