@@ -8,7 +8,7 @@
 //
 // Leave synced from TeamNet is shown but not changed here: the sync
 // rewrites its own rows, so an edit would be undone by the next one.
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Panel, Chip, Seg } from '@/components/ui/slate';
 import { absenceGroups, absenceDateProblem, isLongAbsence, ABSENCE_KINDS } from '@/lib/absences';
 import { EVENT_TONE } from '@/components/workforce/CapacityChart';
@@ -18,6 +18,7 @@ const TYPE_WORD = { join: 'Joins', leave: 'Leaves', temp_leave: 'Away', change: 
 const field = { minHeight: 40, padding: '0 8px', borderRadius: 8, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' };
 const link = { fontSize: 13, minHeight: 24, flex: 'none' };
 const danger = { ...link, color: 'var(--sl-short-fg)' };
+
 const span = (from, to) => (from === to ? fmtDate(from) : `${fmtDate(from)} to ${fmtDate(to)}`);
 const Chevron = ({ open }) => (
   <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ transform: open ? 'rotate(90deg)' : 'none' }}><path d="M6 3.5 10.5 8 6 12.5" /></svg>
@@ -29,6 +30,21 @@ export default function Absences({ changes, absences, events, suggestions, peopl
   const [openPast, setOpenPast] = useState(false);
   const [edit, setEdit] = useState(null);      // { key, a, start, end }
   const [adding, setAdding] = useState(null);  // { who, kind, start, end }
+
+  // When a row is removed the ones below move up, and the next Remove lands
+  // under a cursor that has not moved. A second quick click then took out a
+  // different person's record (Nicola's leaving date went this way, four
+  // seconds after Laura's). So removing rests for a moment after each one.
+  const restUntil = useRef(0);
+  const [resting, setResting] = useState(false);
+  const guarded = async (fn) => {
+    if (Date.now() < restUntil.current) return;
+    const done = await fn();
+    if (done === false) return;
+    restUntil.current = Date.now() + 2000;
+    setResting(true);
+    setTimeout(() => setResting(false), 2000);
+  };
 
   const rows = useMemo(() => {
     const groups = absenceGroups({ absences, events, suggestions, nameOf, today, canEdit });
@@ -76,7 +92,7 @@ export default function Absences({ changes, absences, events, suggestions, peopl
             {detail && <div className="sl-d" style={{ fontSize: 13 }}>{detail}</div>}
           </div>
           {canEdit && <button type="button" className="sl-link" style={danger} aria-label={`Remove this change: ${r.name}, ${eventTitle(r.ev)}`}
-            title={onBoard ? 'Removes the change, and the cover it set up on Buddy cover' : 'Removes the change'} onClick={() => onRemoveEvent(r.ev.id)}>Remove</button>}
+            title={onBoard ? 'Removes the change, and the cover it set up on Buddy cover' : 'Removes the change'} disabled={resting} onClick={() => guarded(() => onRemoveEvent(r.ev.id))}>Remove</button>}
         </div>
       );
     }
@@ -109,7 +125,7 @@ export default function Absences({ changes, absences, events, suggestions, peopl
         {canEdit && it.editable && !editing && (
           <span className="sl-r" style={{ gap: 14, flex: 'none' }}>
             <button type="button" className="sl-link" style={link} aria-label={`Change dates: ${r.name}, ${it.label}, ${span(it.from, it.to)}`} onClick={() => setEdit({ key: r.key, a: it.a, start: it.from, end: it.to })}>Change dates</button>
-            <button type="button" className="sl-link" style={danger} aria-label={`Delete this absence: ${r.name}, ${it.label}, ${span(it.from, it.to)}`} title="Deletes this absence, so Buddy cover stops counting them as away on these dates" onClick={() => onDelete(it.a)}>Delete</button>
+            <button type="button" className="sl-link" style={danger} aria-label={`Delete this absence: ${r.name}, ${it.label}, ${span(it.from, it.to)}`} title="Deletes this absence, so Buddy cover stops counting them as away on these dates" disabled={resting} onClick={() => guarded(() => onDelete(it.a))}>Delete</button>
           </span>
         )}
         {editing && (

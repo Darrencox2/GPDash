@@ -380,7 +380,7 @@ export default function StaffChanges({ data, saveData }) {
       title: 'Delete this absence?',
       message: `${nameOfRef(a.clinicianId)}: ${absenceLabel(a).toLowerCase()}, ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)}.\nBuddy cover stops counting them as away on these dates. They stay on Buddy cover, and nothing else recorded for them is changed.`,
       confirmLabel: 'Delete absence', danger: true,
-    }))) return;
+    }))) return false;
     const clins = Array.isArray(data.clinicians) ? data.clinicians : Object.values(data.clinicians || {});
     let payload = {
       ...data,
@@ -390,6 +390,7 @@ export default function StaffChanges({ data, saveData }) {
     };
     payload = logEvent(payload, 'staff', `${absenceLabel(a)} from ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)} for ${nameOfRef(a.clinicianId)} deleted in staff changes by ${whoAmI}`);
     saveData(payload);
+    return true;
   };
 
   // Changing the dates of one moves the cover on the board, and the marker
