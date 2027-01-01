@@ -381,9 +381,9 @@ export default function StaffChanges({ data, saveData }) {
   // that goes with it, the same as removing an event does.
   const removeBoardAbsence = async (a) => {
     if (!(await confirmDialog({
-      title: 'Remove from Buddy cover?',
-      message: `${nameOfRef(a.clinicianId)}: ${(a.reason || 'long absence').toLowerCase()}, ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)}.\nBuddy cover stops covering them for these dates.`,
-      confirmLabel: 'Remove', danger: true,
+      title: 'Delete this absence?',
+      message: `${nameOfRef(a.clinicianId)}: ${(a.reason || 'long absence').toLowerCase()}, ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)}.\nBuddy cover stops counting them as away on these dates. They stay on Buddy cover, and nothing else recorded for them is changed.`,
+      confirmLabel: 'Delete absence', danger: true,
     }))) return;
     const clins = Array.isArray(data.clinicians) ? data.clinicians : Object.values(data.clinicians || {});
     let payload = {
@@ -392,7 +392,7 @@ export default function StaffChanges({ data, saveData }) {
       clinicians: clins.map(c => (c.id === a.clinicianId && c.windDown && c.windDown.startDate === a.startDate)
         ? { ...c, windDown: null } : c),
     };
-    payload = logEvent(payload, 'staff', `${a.reason || 'Long absence'} from ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)} for ${nameOfRef(a.clinicianId)} removed from the buddy board in staff changes by ${whoAmI}`);
+    payload = logEvent(payload, 'staff', `${a.reason || 'Long absence'} from ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)} for ${nameOfRef(a.clinicianId)} deleted from Buddy cover in staff changes by ${whoAmI}`);
     saveData(payload);
   };
 
@@ -743,8 +743,8 @@ export default function StaffChanges({ data, saveData }) {
                           <div className="sl-r" style={{ gap: 14, flexWrap: 'wrap', marginTop: 4 }}>
                             {it.kind === 'board' && <button type="button" className="sl-link" style={link} aria-label={`Change dates: ${nameOfRef(g.ref)}, ${fmtDate(it.a.startDate)} to ${fmtDate(it.a.endDate)}`} onClick={() => setAbsEdit({ key: `${g.ref}|${it.key}`, start: it.a.startDate, end: it.a.endDate })}>Change dates</button>}
                             {it.sg && <button type="button" className="sl-link" style={link} title="Record it as a change here as well, so the sessions and the chart follow" onClick={() => addEvent(it.sg, { skipSync: true })}>Add as a change</button>}
-                            {it.kind === 'board' && <button type="button" className="sl-link" style={{ ...link, color: 'var(--sl-short-fg)' }} aria-label={`Remove from Buddy cover: ${nameOfRef(g.ref)}, ${fmtDate(it.a.startDate)} to ${fmtDate(it.a.endDate)}`} onClick={() => removeBoardAbsence(it.a)}>Remove</button>}
-                            {it.kind === 'event' && <button type="button" className="sl-link" style={{ ...link, color: 'var(--sl-short-fg)' }} aria-label={`Remove: ${nameOfRef(g.ref)}, ${eventTitle(it.ev)}`} onClick={() => removeEvent(it.ev.id)}>Remove</button>}
+                            {it.kind === 'board' && <button type="button" className="sl-link" style={{ ...link, color: 'var(--sl-short-fg)' }} aria-label={`Delete this absence: ${nameOfRef(g.ref)}, ${fmtDate(it.a.startDate)} to ${fmtDate(it.a.endDate)}`} title="Deletes this one absence, so Buddy cover stops counting them as away on these dates" onClick={() => removeBoardAbsence(it.a)}>Delete this absence</button>}
+                            {it.kind === 'event' && <button type="button" className="sl-link" style={{ ...link, color: 'var(--sl-short-fg)' }} aria-label={`Remove this change: ${nameOfRef(g.ref)}, ${eventTitle(it.ev)}`} title="Removes the change from Staff changes, and the cover it set up on Buddy cover" onClick={() => removeEvent(it.ev.id)}>Remove this change</button>}
                           </div>
                         )}
                       </div>
