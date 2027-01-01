@@ -63,6 +63,24 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
     document.addEventListener('click', close);
     return () => document.removeEventListener('click', close);
   }, [wdMenuOpen]);
+  // A click on someone who is not in sets them in: that is the only thing it
+  // can mean. A click on someone who is in cannot know whether they are now
+  // on a day off (cover only views) or away (cover files and actions), so it
+  // asks. askFor is the id of the person being asked about.
+  const [askFor, setAskFor] = useState(null);
+  useEffect(() => {
+    if (!askFor) return undefined;
+    const close = () => setAskFor(null);
+    const onKey = (e) => { if (e.key === 'Escape') setAskFor(null); };
+    document.addEventListener('click', close);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('click', close); document.removeEventListener('keydown', onKey); };
+  }, [askFor]);
+  const changeStatus = (e, c, status) => {
+    e.stopPropagation();
+    if (status === 'present') { setHovered(null); setWdMenuOpen(null); setAskFor((id) => (id === c.id ? null : c.id)); }
+    else { setAskFor(null); togglePresence(c.id, selectedDay, 'present'); }
+  };
   const presentClinicians = cliniciansList.filter(c => presentIds.includes(c.id));
   const absentClinicians = cliniciansList.filter(c => absentIds.includes(c.id));
   const dayOffClinicians = cliniciansList.filter(c => dayOffIds.includes(c.id));
@@ -971,8 +989,8 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
                           ) : <span className="sl-d" style={{ fontSize: 12, flex: 'none' }}>{windDownLabel(wd)}</span>);
                           return (
                             <div key={c.id} className="sl-in sl-r" onMouseEnter={showWhy(c)} onMouseLeave={hideWhy(c)}
-                              onClick={editable ? () => togglePresence(c.id, selectedDay) : undefined}
-                              style={{ height: slim ? 46 : 56, padding: '0 12px', gap: 10, cursor: editable ? 'pointer' : 'help', overflow: wdMenuOpen === c.id ? 'visible' : undefined }}>
+                              onClick={editable ? (e) => changeStatus(e, c, status) : undefined}
+                              style={{ height: slim ? 46 : 56, padding: '0 12px', gap: 10, cursor: editable ? 'pointer' : 'help', overflow: wdMenuOpen === c.id || askFor === c.id ? 'visible' : undefined }}>
                               <span style={{ flex: 'none', display: 'inline-flex', opacity: slim ? 0.6 : 1 }}><Sq size={slim ? 26 : 32} colour={colourOf(c)}>{c.initials || '??'}</Sq></span>
                               <span style={slim ? { flex: '0 1 auto', minWidth: 96, lineHeight: 1.3 } : { flex: 1, minWidth: 0, lineHeight: 1.3 }}>
                                 <span className="sl-r" style={{ gap: 6 }}>
@@ -985,9 +1003,23 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
                               {slim && <span className="sl-d" title={reason || chip.state} style={{ fontSize: 12, ...one, flex: '1 1 0', minWidth: 0, textAlign: 'right' }}>{reason || chip.state}</span>}
                               {slim && wdControl}
                               {editable ? (
-                                <button type="button" title="Change: in, day off, away" aria-label={`${stateLine}. Change`} onFocus={showWhy(c)} onBlur={hideWhy(c)}
-                                  onClick={(e) => { e.stopPropagation(); togglePresence(c.id, selectedDay); }}
-                                  className={`sl-chip sl-chip-${chip.tone}`} style={{ border: 0, cursor: 'pointer', fontSize: 12, fontWeight: 600, minHeight: 28, flex: 'none', opacity: slim ? 0.75 : 1 }}>{chip.state}</button>
+                                <span className="relative" style={{ flex: 'none' }}>
+                                  <button type="button" title={status === 'present' ? 'Set as a day off or away' : 'Set as in'} aria-label={`${stateLine}. ${status === 'present' ? 'Set as a day off or away' : 'Set as in'}`}
+                                    aria-haspopup={status === 'present' ? 'menu' : undefined} aria-expanded={status === 'present' ? askFor === c.id : undefined}
+                                    onFocus={showWhy(c)} onBlur={hideWhy(c)} onClick={(e) => changeStatus(e, c, status)}
+                                    className={`sl-chip sl-chip-${chip.tone}`} style={{ border: 0, cursor: 'pointer', fontSize: 12, fontWeight: 600, minHeight: 28, opacity: slim ? 0.75 : 1 }}>{chip.state}</button>
+                                  {askFor === c.id && status === 'present' && (
+                                    <span role="menu" aria-label={`${c.name} is not in`} className="absolute right-0 top-full z-20 flex flex-col sl-in" style={{ marginTop: 4, minWidth: 210, overflow: 'hidden', background: 'var(--g-panel)', boxShadow: 'var(--sl-shadow)' }} onClick={(e) => e.stopPropagation()}>
+                                      {[['dayoff', 'Day off', 'Not a working day. Cover only views.', 'var(--g-text-hi)'], ['absent', 'Away', 'Leave or sickness. Cover files and actions.', 'var(--sl-short-fg)']].map(([to, label, sub, colour], i) => (
+                                        <button key={to} type="button" role="menuitem" autoFocus={i === 0} onClick={() => { setAskFor(null); togglePresence(c.id, selectedDay, to); }} className="text-left"
+                                          style={{ padding: '8px 12px', minHeight: 44, background: 'none', border: 0, borderBottom: i === 0 ? '1px solid var(--sl-line)' : 0, cursor: 'pointer', lineHeight: 1.3 }}>
+                                          <span style={{ display: 'block', fontSize: 14, fontWeight: 600, color: colour }}>{label}</span>
+                                          <span className="sl-d" style={{ display: 'block', fontSize: 12 }}>{sub}</span>
+                                        </button>
+                                      ))}
+                                    </span>
+                                  )}
+                                </span>
                               ) : (
                                 <span tabIndex={0} aria-label={stateLine} onFocus={showWhy(c)} onBlur={hideWhy(c)} className={`sl-chip sl-chip-${chip.tone}`} style={{ fontSize: 12, fontWeight: 600, flex: 'none', opacity: slim ? 0.75 : 1 }}>{chip.state}</span>
                               )}
@@ -1292,7 +1324,7 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
         />
       )}
 
-      <StatusHoverTooltip hovered={wdMenuOpen ? null : hovered} explainStatus={explainStatus} getClinicianById={getClinicianById} />
+      <StatusHoverTooltip hovered={wdMenuOpen || askFor ? null : hovered} explainStatus={explainStatus} getClinicianById={getClinicianById} />
       {slotTip && (
         <div className="fixed z-50 pointer-events-none" style={{ left: slotTip.x, top: slotTip.y - 8, transform: 'translate(-50%, -100%)' }}>
           <div className="sl-in sl-page" role="tooltip" style={{ padding: 12, minWidth: 210, maxWidth: 280, background: 'var(--g-panel)', borderColor: 'var(--sl-edge)', boxShadow: '0 20px 50px -14px rgba(0,0,0,0.55)' }}>
