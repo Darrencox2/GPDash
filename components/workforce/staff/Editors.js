@@ -62,6 +62,32 @@ export function PickPersonDialog({ people, onPick, onNewPerson, onClose }) {
 // A form, not loose inputs: pressing Enter after typing a name did nothing
 // at all, which read as the button being broken. `onBack` is there when
 // the dialog was opened from People, and goes back to it.
+// A real list to choose from. This was a text box with suggestions, which
+// only offers the suggestions that match what is already typed - and it
+// opened holding "Salaried GP", so that was the only one ever offered.
+// A role that is not on the list can still be typed, behind "Another role".
+function RoleField({ value, onChange, roleOptions }) {
+  const ids = roleOptions.map((o) => o.id);
+  const [other, setOther] = useState(() => !!value && !ids.includes(value));
+  return (
+    <>
+      <Labelled label="Role">
+        <select value={other ? '__other' : value} style={{ ...FIELD, width: '100%' }}
+          onChange={(e) => { if (e.target.value === '__other') { setOther(true); onChange(''); } else { setOther(false); onChange(e.target.value); } }}>
+          {!other && !ids.includes(value) && <option value={value}>{value || 'Choose a role'}</option>}
+          {ids.map((id) => <option key={id} value={id}>{id}</option>)}
+          <option value="__other">Another role</option>
+        </select>
+      </Labelled>
+      {other && (
+        <Labelled label="Name of the role">
+          <input autoFocus value={value} onChange={(e) => onChange(e.target.value)} placeholder="Locum GP" autoComplete="off" style={{ ...FIELD, width: '100%' }} />
+        </Labelled>
+      )}
+    </>
+  );
+}
+
 export function AddPersonDialog({ person, onChange, roleOptions, onAdd, onClose, onBack }) {
   return (
     <Modal title="Plan a new starter" onClose={onClose} onSubmit={onAdd} width={440}>
@@ -72,13 +98,7 @@ export function AddPersonDialog({ person, onChange, roleOptions, onAdd, onClose,
         <input autoFocus value={person.name} onChange={(e) => onChange({ ...person, name: e.target.value })}
           placeholder="Dr Patel, or New salaried GP" autoComplete="off" style={{ ...FIELD, width: '100%' }} />
       </Labelled>
-      <Labelled label="Role">
-        <input value={person.role} list="staff-changes-roles" onChange={(e) => onChange({ ...person, role: e.target.value })}
-          placeholder="Salaried GP, Locum" autoComplete="off" style={{ ...FIELD, width: '100%' }} />
-      </Labelled>
-      <datalist id="staff-changes-roles">
-        {roleOptions.map((o) => <option key={o.id} value={o.id} />)}
-      </datalist>
+      <RoleField value={person.role} onChange={(role) => onChange({ ...person, role })} roleOptions={roleOptions} />
       <p className="sl-d" style={NOTE}>Next you choose the date they start and their sessions a week. A planned person is drawn in italics until they are on EMIS, when they can be linked to their real entry from their row.</p>
       <div className="sl-sb" style={{ flexWrap: 'wrap' }}>
         {onBack ? <button type="button" className="sl-link" onClick={onBack}>Back to People</button> : <span />}
@@ -98,13 +118,7 @@ export function PlannedPersonEditor({ edit, onChange, roleOptions, candidates, o
       <Labelled label="Name">
         <input autoFocus value={edit.name} onChange={(e) => onChange({ ...edit, name: e.target.value })} autoComplete="off" style={{ ...FIELD, width: '100%' }} />
       </Labelled>
-      <Labelled label="Role">
-        <input value={edit.role} list="staff-changes-roles-edit" onChange={(e) => onChange({ ...edit, role: e.target.value })}
-          placeholder="Salaried GP, Locum" autoComplete="off" style={{ ...FIELD, width: '100%' }} />
-      </Labelled>
-      <datalist id="staff-changes-roles-edit">
-        {roleOptions.map((o) => <option key={o.id} value={o.id} />)}
-      </datalist>
+      <RoleField value={edit.role} onChange={(role) => onChange({ ...edit, role })} roleOptions={roleOptions} />
       <p className="sl-d" style={NOTE}>
         The role shows on the row as {roleCode(edit.role)}, in {isTemporaryRole(edit.role) ? 'amber for temporary cover' : 'green for a permanent appointment'}.
       </p>

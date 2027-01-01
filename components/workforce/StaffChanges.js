@@ -298,6 +298,10 @@ export default function StaffChanges({ data, saveData }) {
     if (!clean) return;
     const r = role.trim() || 'Planned';
     const was = (plan.plannedPeople || []).find(p => p.id === id);
+    // A changed role must not take the person out of view: with a role
+    // filter on, a role it does not include hid the row at once, which
+    // read as the record having been deleted.
+    if (roles.length > 0 && !roles.includes(r)) setRolesPersisted([...roles, r]);
     savePlan(
       { ...plan, plannedPeople: (plan.plannedPeople || []).map(p => p.id === id ? { ...p, name: clean, role: r, group: classifyStaffRole(r) } : p) },
       `${was?.name || clean} edited in staff changes by ${whoAmI}${was && was.name !== clean ? ` - now ${clean}` : ''}${was && was.role !== r ? ` - role now ${r}` : ''}`
