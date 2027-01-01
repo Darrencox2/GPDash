@@ -36,51 +36,64 @@ function Modal({ title, kicker, onClose, onSubmit, width = 440, children }) {
   );
 }
 
-// The sessions goal: what the chart is measured against. Either the level
-// on a date ("what we had before Alex left"), which follows the role filter
-// because it is worked out from the same people, or a plain number.
-export function GoalDialog({ goal, levelOn, today, unitNote, onSave, onRemove, onClose }) {
-  const [kind, setKind] = useState(goal?.kind || 'date');
-  const [date, setDate] = useState(goal?.date || today);
-  const [sessions, setSessions] = useState(goal?.sessions != null ? String(goal.sessions) : '');
-  const [note, setNote] = useState(goal?.note || '');
-  const onDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? levelOn(date) : null;
+// The sessions goal: a number of sessions a week, in force from a date.
+// A new goal never overwrites the old one - each is kept with the date it
+// started, so past months stay measured against the goal of their time.
+export function GoalDialog({ goals, levelOn, today, fmtDate, onSave, onRemove, onClose }) {
+  const current = goals.length ? goals.filter((g) => g.from <= today).pop() || goals[0] : null;
+  const [sessions, setSessions] = useState(current ? String(current.sessions) : '');
+  const [from, setFrom] = useState(today);
+  const [note, setNote] = useState('');
+  const [asOn, setAsOn] = useState('');
   const n = Number(sessions);
-  const ok = kind === 'date' ? onDate != null : sessions !== '' && Number.isFinite(n) && n > 0;
-  const radio = (id, label) => (
-    <label className="sl-r" style={{ gap: 8, cursor: 'pointer' }}>
-      <input type="radio" name="goal-kind" checked={kind === id} onChange={() => setKind(id)} />
-      <span style={{ color: 'var(--g-text-hi)' }}>{label}</span>
-    </label>
-  );
+  const dated = /^\d{4}-\d{2}-\d{2}$/.test(from);
+  const ok = dated && sessions !== '' && Number.isFinite(n) && n > 0;
+  const replaces = goals.find((g) => g.from === from);
+  const onDate = /^\d{4}-\d{2}-\d{2}$/.test(asOn) ? levelOn(asOn) : null;
   return (
-    <Modal title="Sessions goal" onClose={onClose} width={460}
-      onSubmit={() => { if (ok) onSave(kind === 'date' ? { kind: 'date', date, note: note.trim() } : { kind: 'number', sessions: n, note: note.trim() }); }}>
-      <p className="sl-d" style={NOTE}>The number of sessions a week you want to be at. The chart shows it as a line, and Against goal measures every month from it.</p>
-      {radio('date', 'Match what we had on a date')}
-      {kind === 'date' && (
-        <>
-          <Labelled label="Date">
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ ...FIELD, width: '100%' }} />
-          </Labelled>
-          <p className="sl-d" style={NOTE}>{onDate != null ? `That was ${onDate} sessions a week${unitNote}. The goal follows the role filter, so it always compares like with like.` : 'Choose a date.'}</p>
-        </>
-      )}
-      {radio('number', 'A set number of sessions a week')}
-      {kind === 'number' && (
+    <Modal title={goals.length ? 'Change the sessions goal' : 'Set a sessions goal'} onClose={onClose} width={480}
+      onSubmit={() => { if (ok) onSave({ from, sessions: n, note: note.trim() }); }}>
+      <p className="sl-d" style={NOTE}>The number of clinician sessions a week you want to be at.{goals.length ? ' The goals before this one are kept: each month is measured against the goal in force at the time.' : ''}</p>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
         <Labelled label="Sessions a week">
           <input type="number" min="0" step="0.5" value={sessions} onChange={(e) => setSessions(e.target.value)} style={{ ...FIELD, width: '100%' }} />
         </Labelled>
-      )}
-      <Labelled label="What it stands for (optional)">
-        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Before Alex left" autoComplete="off" style={{ ...FIELD, width: '100%' }} />
+        <Labelled label="From">
+          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} style={{ ...FIELD, width: '100%' }} />
+        </Labelled>
+      </div>
+      <Labelled label="Why (optional)">
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="List size has grown" autoComplete="off" style={{ ...FIELD, width: '100%' }} />
       </Labelled>
-      <div className="sl-sb" style={{ flexWrap: 'wrap' }}>
-        {goal ? <button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)' }} onClick={onRemove}>Remove the goal</button> : <span />}
-        <span className="sl-r" style={{ gap: 8 }}>
-          <button type="button" className="sl-btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="sl-btn sl-btn-primary" disabled={!ok}>Save goal</button>
-        </span>
+      <p className="sl-d" style={NOTE}>
+        {replaces ? `This corrects the goal of ${replaces.sessions} already set from ${fmtDate(from)}.`
+          : current && dated ? `The goal of ${current.sessions} stays on record for the time before ${fmtDate(from)}.` : ' '}
+      </p>
+      <details>
+        <summary className="sl-link" style={{ fontSize: 13, cursor: 'pointer' }}>Work it out from a date</summary>
+        <div className="sl-r" style={{ gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+          <input type="date" aria-label="What we had on" value={asOn} onChange={(e) => setAsOn(e.target.value)} style={FIELD} />
+          <span className="sl-d" style={{ fontSize: 13 }}>{onDate != null ? `${onDate} sessions a week on that day` : 'Choose a day to see what you had then'}</span>
+          {onDate != null && onDate > 0 && <button type="button" className="sl-btn sl-btn-sm" onClick={() => setSessions(String(onDate))}>Use {onDate}</button>}
+        </div>
+      </details>
+      {goals.length > 0 && (
+        <div>
+          <div className="sl-k" style={{ marginBottom: 4 }}>Goal history</div>
+          {goals.slice().reverse().map((g) => (
+            <div key={g.from} className="sl-sb" style={{ padding: '6px 0', borderTop: '1px solid var(--sl-line)', gap: 10 }}>
+              <span style={{ fontSize: 13.5, minWidth: 0 }}>
+                <b className="sl-m" style={{ color: 'var(--g-text-max)' }}>{g.sessions}</b>
+                <span className="sl-d"> from {fmtDate(g.from)}{g === current ? ', in force now' : ''}{g.note ? ` · ${g.note}` : ''}{g.by ? ` · set by ${g.by}` : ''}</span>
+              </span>
+              <button type="button" className="sl-link" style={{ color: 'var(--sl-short-fg)', flex: 'none' }} onClick={() => onRemove(g)}>Remove</button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="sl-r" style={{ gap: 8, justifyContent: 'flex-end' }}>
+        <button type="button" className="sl-btn" onClick={onClose}>Cancel</button>
+        <button type="submit" className="sl-btn sl-btn-primary" disabled={!ok}>{replaces ? 'Save correction' : goals.length ? 'Save new goal' : 'Save goal'}</button>
       </div>
     </Modal>
   );

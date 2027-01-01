@@ -62,7 +62,7 @@ function niceTicks(lo, hi, integer) {
 }
 
 export default function CapacityChart({
-  months, todayMk, timeline, per1000, listSizeAt, view, onViewChange, goal = null, goalLabel = '', goalAction = null, measure = 'Sessions',
+  months, todayMk, timeline, per1000, listSizeAt, view, onViewChange, goalAt = null, goalDates = [], goalLabel = '', goalAction = null, measure = 'Sessions',
 }) {
   const plotRef = useRef(null);
   const [W, setW] = useState(760);
@@ -101,28 +101,46 @@ export default function CapacityChart({
     return { nowValue: at?.value ?? 0, nowGroups: at?.byGroup || {} };
   }, [steps, todayIso]);
 
-  const series = useMemo(
-    () => steps.map((s) => ({ ...s, v: val(s.value, s.date) })).filter((s) => s.v != null),
-    [steps, val]
-  );
-  // The goal is a number of sessions a week the practice wants to be at.
-  // It is drawn on every view, and "Against goal" makes it the zero line,
-  // so the gap is the thing the eye lands on.
-  const goalV = goal == null ? null : val(goal, todayIso);
+  // The goal in force on a date, in the unit on view. It can change over
+  // the year, so it is a function of the date and not one number.
+  const goalOn = useMemo(() => (date) => {
+    const g = goalAt ? goalAt(date) : null;
+    return g == null ? null : val(g, date);
+  }, [goalAt, val]);
+  const goalV = goalOn(todayIso);
   const mode = view === 'goal' && goalV != null ? 'goal' : view === 'delta' ? 'delta' : 'level';
   const isDelta = mode !== 'level';
+
+  // In the goal view the line is measured from the goal, so a day the goal
+  // changes is a day the line moves, and needs a point of its own.
+  const winStart = `${months[0]}-01`;
+  const goalSteps = useMemo(() => (goalDates || []).filter((d) => d > winStart && d.slice(0, 7) <= months[months.length - 1]), [goalDates, winStart, months]);
+  const series = useMemo(() => {
+    const out = steps.map((s) => ({ ...s, v: val(s.value, s.date) })).filter((s) => s.v != null);
+    if (mode !== 'goal') return out;
+    for (const d of goalSteps) {
+      if (out.some((s) => s.date === d)) continue;
+      let at = null;
+      for (const s of steps) if (s.date <= d) at = s;
+      const v = at ? val(at.value, d) : null;
+      if (v != null) out.push({ ...at, date: d, x: monthFraction(d, months), v });
+    }
+    return out.sort((x, y) => x.date.localeCompare(y.date));
+  }, [steps, val, mode, goalSteps, months]);
   const startValue = series[0]?.v ?? 0;
-  const base = mode === 'goal' ? goalV : mode === 'delta' ? startValue : 0;
-  const goalY = goalV == null ? null : Math.round((goalV - base) * 10) / 10;
+  const baseAt = (date) => (mode === 'goal' ? (goalOn(date) ?? 0) : mode === 'delta' ? startValue : 0);
+  const r1 = (n) => Math.round(n * 10) / 10;
+  // The goal as a stepped line, for the views where it is not the zero line.
+  const goalLine = goalV == null || mode === 'goal' ? [] : [winStart, ...goalSteps].map((d) => ({ x: d === winStart ? 0 : monthFraction(d, months), y: r1(goalOn(d) - baseAt(d)), v: goalOn(d) })).filter((p) => Number.isFinite(p.y));
   const nowV = val(nowValue, todayIso);
-  const gap = goalV == null || nowV == null ? null : Math.round((nowV - goalV) * 10) / 10;
+  const gap = goalV == null || nowV == null ? null : r1(nowV - goalV);
   const startLabel = `the start of ${monthLabel(months[0])}`;
-  const plotted = series.map((s) => ({ ...s, y: Math.round((s.v - base) * 10) / 10 }));
+  const plotted = series.map((s) => ({ ...s, y: r1(s.v - baseAt(s.date)) }));
 
   const vals = plotted.map((s) => s.y);
   const empty = vals.length === 0;
-  const rawLo = empty ? 0 : Math.min(...vals, isDelta ? 0 : Infinity, goalY ?? Infinity);
-  const rawHi = empty ? 1 : Math.max(...vals, isDelta ? 0 : -Infinity, goalY ?? -Infinity);
+  const rawLo = empty ? 0 : Math.min(...vals, isDelta ? 0 : Infinity, ...goalLine.map((p) => p.y));
+  const rawHi = empty ? 1 : Math.max(...vals, isDelta ? 0 : -Infinity, ...goalLine.map((p) => p.y));
   const pad = Math.max((rawHi - rawLo) * 0.22, per1000 ? 0.3 : 2);
   const lo = rawLo - pad, hi = rawHi + pad;
 
@@ -184,11 +202,11 @@ export default function CapacityChart({
               {isDelta && t > 0 ? `+${t}` : String(t).replace('-', MINUS)}
             </span>
           ))}
-          <div className="sl-seg" role="group" aria-label="What the line shows" style={{ padding: 2, borderRadius: 9, width: 'fit-content' }}>
+          <div className="sl-seg" role="group" aria-label="What the line shows" style={{ padding: 2, borderRadius: 9, width: 'fit-content', gap: goalV != null ? 0 : undefined }}>
             {[['level', 'Sessions'], ['delta', 'Change'], ...(goalV != null ? [['goal', 'Goal']] : [])].map(([k, label]) => (
               <button key={k} type="button" onClick={() => onViewChange(k)} aria-pressed={mode === k}
                 title={k === 'goal' ? `Sessions a week above or below the goal of ${goalV}${unit}, which is the zero line` : k === 'delta' ? `Sessions a week above or below ${startLabel}, which is the zero line` : 'Total sessions a week'}
-                style={{ minHeight: 32, padding: goalV != null ? '0 6px' : '0 8px', fontSize: 12.5, borderRadius: 7 }}>{label}</button>
+                style={{ minHeight: 32, padding: goalV != null ? '0 4px' : '0 8px', fontSize: goalV != null ? 11.5 : 12.5, letterSpacing: goalV != null ? '-0.01em' : undefined, borderRadius: 7, flex: 'none' }}>{label}</button>
             ))}
           </div>
           {/* Hovering swaps this panel to that month's detail. The readout
@@ -292,7 +310,7 @@ export default function CapacityChart({
                 <path d={areaPath} fill="var(--sl-ok-soft)" clipPath="url(#cc-up)" />
                 <path d={areaPath} fill="var(--sl-short-soft)" clipPath="url(#cc-down)" />
                 <line x1="0" x2={W} y1={Y(0)} y2={Y(0)} stroke="var(--g-text-mid)" strokeWidth="1.5" />
-                <text x="6" y={Y(0) - 5} fontSize="12" fill="var(--g-text-mid)">{mode === 'goal' ? `0 = the goal of ${goalV}${unit}` : `0 = ${startValue}${unit} at ${startLabel}`}</text>
+                <text x="6" y={Y(0) - 5} fontSize="12" fill="var(--g-text-mid)">{mode === 'goal' ? (goalSteps.length ? '0 = the goal in force at the time' : `0 = the goal of ${goalV}${unit}`) : `0 = ${startValue}${unit} at ${startLabel}`}</text>
               </>
             ) : null}
 
@@ -301,10 +319,13 @@ export default function CapacityChart({
             <path d={linePath} fill="none" strokeWidth="2.5" strokeLinejoin="round" strokeDasharray="5 4"
               stroke={isDelta ? 'var(--g-text-hi)' : 'var(--accent-2)'} clipPath="url(#cc-future)" />
 
-            {goalY != null && mode !== 'goal' && (
+            {goalLine.length > 0 && (
               <>
-                <line x1="0" x2={W} y1={Y(goalY)} y2={Y(goalY)} stroke="var(--sl-ok)" strokeWidth="1.5" strokeDasharray="6 5" />
-                <text x="6" y={Y(goalY) - 5} fontSize="12" fill="var(--sl-ok-fg)" stroke="var(--g-panel)" strokeWidth="3.5" paintOrder="stroke">Goal {goalV}{unit}</text>
+                <path d={goalLine.map((p, i) => `${i ? `L ${X(p.x)} ${Y(goalLine[i - 1].y)} L` : 'M'} ${X(p.x)} ${Y(p.y)}`).join(' ') + ` L ${W} ${Y(goalLine[goalLine.length - 1].y)}`}
+                  fill="none" stroke="var(--sl-ok)" strokeWidth="1.5" strokeDasharray="6 5" />
+                {goalLine.map((p, i) => (
+                  <text key={p.x} x={X(p.x) + 6} y={Y(p.y) - 5} fontSize="12" fill="var(--sl-ok-fg)" stroke="var(--g-panel)" strokeWidth="3.5" paintOrder="stroke">{i ? `Goal ${p.v}` : `Goal ${p.v}${unit}`}</text>
+                ))}
               </>
             )}
             {todayInWindow && (

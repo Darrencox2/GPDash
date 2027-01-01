@@ -21,7 +21,7 @@ import {
   monthKey, monthLabel, addMonths, aprilStart, monthRange,
   derivePeople, totalsByMonth, per1000ByMonth, planSummary,
   suggestedEventsFromWindDowns, eventTransitionKey, monthEndDate, capacityTimeline, listSizeLookup,
-  changeDeltas, signedSessions, sessionsOn, stampFromSessions,
+  changeDeltas, signedSessions, sessionsOn, stampFromSessions, goalHistory, goalOn, withGoal,
 } from '@/lib/staff-plan';
 import CapacityChart, { EVENT_TONE, GRID_COLS } from '@/components/workforce/CapacityChart';
 import { ADD_PERSON_FLAG } from '@/components/team/people-view';
@@ -56,7 +56,7 @@ export default function StaffChanges({ data, saveData }) {
   const { navigate } = useShell();
   const [per1000, setPer1000] = useState(false);
   // With a goal set, the chart opens measured against it.
-  const [chartView, setChartView] = useState(() => (data?.staffPlan?.goal ? 'goal' : 'level'));
+  const [chartView, setChartView] = useState(() => (goalHistory(data?.staffPlan).length ? 'goal' : 'level'));
   const [goalOpen, setGoalOpen] = useState(false);
   // Arriving from the Absences button on Buddy cover: go straight to them.
   useEffect(() => {
@@ -180,9 +180,17 @@ export default function StaffChanges({ data, saveData }) {
     for (const st of steps) if (st.date <= date) at = st;
     return Math.round((at?.value ?? 0) * 10) / 10;
   };
-  const goalDef = plan.goal || null;
-  const goalSessions = !goalDef ? null : goalDef.kind === 'date' ? levelOn(goalDef.date) : Number(goalDef.sessions) || null;
-  const goalLabel = !goalDef ? '' : `${goalDef.kind === 'date' ? `what we had on ${fmtDate(goalDef.date)}` : 'a set number'}${goalDef.note ? ` (${goalDef.note})` : ''}`;
+  // Goals are plain numbers with the date each came into force, so nothing
+  // but a deliberate edit can move one. They count clinician sessions, so
+  // they are only drawn when clinicians are what is on view - a goal of 72
+  // against everyone, or against GPs alone, would be a false comparison.
+  const goals = useMemo(() => goalHistory(data?.staffPlan), [data?.staffPlan]);
+  const clinicianRoles = useMemo(() => roleIds.filter(isClinicianRole), [roleIds]);
+  const goalFits = roles.length === 0 ? clinicianRoles.length === roleIds.length
+    : roles.length === clinicianRoles.length && roles.every(r => clinicianRoles.includes(r));
+  const goalAt = useMemo(() => (goals.length && goalFits ? (date) => goalOn(goals, date)?.sessions ?? null : null), [goals, goalFits]);
+  const goalNow = goalOn(goals, today);
+  const goalLabel = goalNow ? `${goalNow.sessions} sessions a week from ${fmtDate(goalNow.from)}${goalNow.note ? ` (${goalNow.note})` : ''}` : '';
 
   const whoAmI = data?._v4?.linkedClinicianName || data?._v4?.userEmail || 'someone';
   // Fall back to the raw register: wind-downs are precisely about people
@@ -557,8 +565,10 @@ export default function StaffChanges({ data, saveData }) {
                 {year && (
                   <CapacityChart months={months} todayMk={todayMk} timeline={timeline}
                     per1000={per1000} listSizeAt={listSizeAt} view={chartView} onViewChange={setChartView}
-                    goal={goalSessions} goalLabel={goalLabel} measure={measureWord}
-                    goalAction={canEdit ? <button type="button" className="sl-link" style={{ fontSize: 12.5, minHeight: 24 }} onClick={() => setGoalOpen(true)}>{goalDef ? 'Change goal' : 'Set a goal'}</button> : null} />
+                    goalAt={goalAt} goalDates={goals.slice(1).map(g => g.from)} goalLabel={goalLabel} measure={measureWord}
+                    goalAction={goals.length && !goalFits
+                      ? <button type="button" className="sl-link" style={{ fontSize: 12.5, minHeight: 24, textAlign: 'left' }} title="The goal counts clinician sessions, so it is only shown against clinicians" onClick={() => setRolesPersisted(clinicianRoles)}>Goal {goalNow.sessions}: show clinicians</button>
+                      : canEdit ? <button type="button" className="sl-link" style={{ fontSize: 12.5, minHeight: 24 }} onClick={() => setGoalOpen(true)}>{goals.length ? 'Change goal' : 'Set a goal'}</button> : null} />
                 )}
                 <div style={{ display: 'grid', gridTemplateColumns: cols, borderBottom: '1px solid var(--sl-line)' }}>
                   <div className="sl-k" style={{ position: 'sticky', left: 0, zIndex: 1, background: 'var(--g-panel)', padding: year ? '12px 12px' : '12px 12px 12px 0' }}>Person</div>
@@ -706,16 +716,20 @@ export default function StaffChanges({ data, saveData }) {
       </div>
 
       {goalOpen && (
-        <GoalDialog goal={goalDef} levelOn={levelOn} today={today} unitNote={roles.length > 0 ? ' for the roles chosen' : ''}
+        <GoalDialog goals={goals} levelOn={levelOn} today={today} fmtDate={fmtDate}
           onClose={() => setGoalOpen(false)}
           onSave={(g) => {
-            savePlan({ ...plan, goal: { ...g, by: whoAmI, at: new Date().toISOString() } }, `Sessions goal set to ${g.kind === 'date' ? `the level on ${fmtDate(g.date)}` : `${g.sessions} a week`} in staff changes by ${whoAmI}`);
+            const was = goals.find(x => x.from === g.from);
+            savePlan({ ...plan, goals: withGoal(goals, { ...g, by: whoAmI, at: new Date().toISOString() }) },
+              was ? `Sessions goal from ${fmtDate(g.from)} corrected from ${was.sessions} to ${g.sessions} a week in staff changes by ${whoAmI}`
+                : `Sessions goal set to ${g.sessions} a week from ${fmtDate(g.from)}${goalNow ? `, after ${goalNow.sessions}` : ''}, in staff changes by ${whoAmI}`);
             setGoalOpen(false); setChartView('goal');
           }}
-          onRemove={() => {
-            const rest = { ...plan }; delete rest.goal;
-            savePlan(rest, `Sessions goal removed in staff changes by ${whoAmI}`);
-            setGoalOpen(false); if (chartView === 'goal') setChartView('level');
+          onRemove={async (g) => {
+            if (!(await confirmDialog({ title: 'Remove this goal?', message: `${g.sessions} sessions a week from ${fmtDate(g.from)}.\n${goals.length > 1 ? 'The months it covered are measured against the goal before it.' : 'The chart goes back to having no goal.'}`, confirmLabel: 'Remove goal', danger: true }))) return;
+            const rest = goals.filter(x => x.from !== g.from);
+            savePlan({ ...plan, goals: rest }, `Sessions goal of ${g.sessions} a week from ${fmtDate(g.from)} removed in staff changes by ${whoAmI}`);
+            if (!rest.length) { setGoalOpen(false); if (chartView === 'goal') setChartView('level'); }
           }} />
       )}
       {/* choose who a new change is for */}

@@ -1,6 +1,6 @@
 // Unit tests for lib/staff-plan.js — the timeline maths under Staff Changes.
 import { test, expect } from '@playwright/test';
-import { monthKey, addMonths, aprilStart, monthRange, derivePeople, sessionsByMonth, totalsByMonth, per1000ByMonth, planSummary, suggestedEventsFromWindDowns, monthEndDate, capacityTimeline, absenceCode, monthFraction, listSizeLookup, changeDeltas, signedSessions, startingSessions, sessionsOn, stampFromSessions } from '../../lib/staff-plan.js';
+import { monthKey, addMonths, aprilStart, monthRange, derivePeople, sessionsByMonth, totalsByMonth, per1000ByMonth, planSummary, suggestedEventsFromWindDowns, monthEndDate, capacityTimeline, absenceCode, monthFraction, listSizeLookup, changeDeltas, signedSessions, startingSessions, sessionsOn, stampFromSessions, goalHistory, goalOn, withGoal } from '../../lib/staff-plan.js';
 
 const P = { id: 'a', name: 'Dr A', sessions: 6, kind: 'real' };
 const MONTHS = monthRange('2026-04', 13);
@@ -439,5 +439,27 @@ test.describe('the rota figure is anchored at today, not at the window start', (
     expect(by.kept).toBe(1);           // a typed from stands
     expect(by.leave).toBeUndefined();  // only changes carry one
     expect(out[0]).toBe(evs[0]);       // untouched events are the same objects
+  });
+});
+
+test.describe('the sessions goal keeps its history', () => {
+  const plan = { goals: [{ from: '2028-01-01', sessions: 76, note: 'List grew' }, { from: '2027-01-01', sessions: '72' }, { from: 'soon', sessions: 80 }, { from: '2027-06-01', sessions: 0 }] };
+  test('reads goals in date order and drops the unusable', () => {
+    expect(goalHistory(plan).map((g) => [g.from, g.sessions])).toEqual([['2027-01-01', 72], ['2028-01-01', 76]]);
+    expect(goalHistory({})).toEqual([]);
+  });
+  test('each date is held to the goal in force then', () => {
+    const g = goalHistory(plan);
+    expect(goalOn(g, '2027-06-30').sessions).toBe(72);
+    expect(goalOn(g, '2027-12-31').sessions).toBe(72);
+    expect(goalOn(g, '2028-01-01').sessions).toBe(76);
+    // Before the first goal there was no other goal to hold that time to.
+    expect(goalOn(g, '2026-04-01').sessions).toBe(72);
+    expect(goalOn([], '2027-01-01')).toBe(null);
+  });
+  test('a new date adds to the history, the same date corrects it', () => {
+    const g = goalHistory(plan);
+    expect(withGoal(g, { from: '2029-01-01', sessions: 80 }).map((x) => x.sessions)).toEqual([72, 76, 80]);
+    expect(withGoal(g, { from: '2028-01-01', sessions: 78 }).map((x) => x.sessions)).toEqual([72, 78]);
   });
 });
