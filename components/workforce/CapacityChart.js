@@ -6,8 +6,10 @@
 // filter leaves in), and a ribbon naming the person behind every step:
 //
 //   level — where capacity sits, on a scale with numbers on it
-//   delta — the same series minus today, so "how far down am I in November"
-//           is one glance and zero is a fact rather than a choice
+//   delta — the same series minus where the period on view STARTS, so zero
+//           is "what we began the year with" and every point reads as up
+//           or down on that. It used to be minus today, which put the start
+//           of the year at +6 and left nobody sure what zero was.
 //
 // It renders INSIDE the grid's scroll container, on the grid's own column
 // track (200px gutter + 13 equal months), so a step in the line sits directly
@@ -103,8 +105,10 @@ export default function CapacityChart({
     () => steps.map((s) => ({ ...s, v: val(s.value, s.date) })).filter((s) => s.v != null),
     [steps, val]
   );
-  const isDelta = view === 'delta' && todayInWindow;
-  const base = isDelta ? val(nowValue, todayIso) ?? 0 : 0;
+  const isDelta = view === 'delta';
+  const startValue = series[0]?.v ?? 0;
+  const base = isDelta ? startValue : 0;
+  const startLabel = `the start of ${monthLabel(months[0])}`;
   const plotted = series.map((s) => ({ ...s, y: Math.round((s.v - base) * 10) / 10 }));
 
   const vals = plotted.map((s) => s.y);
@@ -175,9 +179,8 @@ export default function CapacityChart({
           <div className="sl-seg" role="group" aria-label="What the line shows" style={{ padding: 2, borderRadius: 9, width: 'fit-content' }}>
             {[['level', 'Sessions'], ['delta', 'Change']].map(([k, label]) => (
               <button key={k} type="button" onClick={() => onViewChange(k)} aria-pressed={isDelta === (k === 'delta')}
-                disabled={k === 'delta' && !todayInWindow}
-                title={k === 'delta' ? (todayInWindow ? 'Sessions a week above or below today' : 'Today is outside the year on view') : 'Total sessions a week'}
-                style={{ minHeight: 32, padding: '0 8px', fontSize: 12.5, borderRadius: 7, opacity: k === 'delta' && !todayInWindow ? 0.45 : 1 }}>{label}</button>
+                title={k === 'delta' ? `Sessions a week above or below ${startLabel}, which is the zero line` : 'Total sessions a week'}
+                style={{ minHeight: 32, padding: '0 8px', fontSize: 12.5, borderRadius: 7 }}>{label}</button>
             ))}
           </div>
           {/* Hovering swaps this panel to that month's detail. The readout
@@ -240,7 +243,7 @@ export default function CapacityChart({
           ) : (
           <svg width={W} height={H} style={{ display: 'block' }} role="img"
             aria-label={isDelta
-              ? `Sessions a week above or below today's ${val(nowValue, todayIso)}, across ${monthLabel(months[0])} to ${monthLabel(months[12])}`
+              ? `Sessions a week above or below the ${startValue} at ${startLabel}, across ${monthLabel(months[0])} to ${monthLabel(months[months.length - 1])}`
               : `Total sessions a week from ${monthLabel(months[0])} to ${monthLabel(months[12])}, currently ${val(nowValue, todayIso)}`}>
             <defs>
               <clipPath id="cc-up"><rect x="0" y="0" width={W} height={Math.max(Y(0), 0)} /></clipPath>
@@ -267,6 +270,7 @@ export default function CapacityChart({
                 <path d={areaPath} fill="var(--sl-ok-soft)" clipPath="url(#cc-up)" />
                 <path d={areaPath} fill="var(--sl-short-soft)" clipPath="url(#cc-down)" />
                 <line x1="0" x2={W} y1={Y(0)} y2={Y(0)} stroke="var(--g-text-mid)" strokeWidth="1.5" />
+                <text x="6" y={Y(0) - 5} fontSize="12" fill="var(--g-text-mid)">0 = {startValue}{unit} at {startLabel}</text>
               </>
             ) : null}
 

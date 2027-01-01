@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 import { DAYS, getActiveWeekStart, addWeeks, formatWeekRange, getCurrentDay, generateBuddyAllocations, groupAllocationsByCovering, DEFAULT_SETTINGS, toHuddleDateStr, matchesStaffMember, computeDayStatus, logEvent, findCoveringAbsence, isCpdOn, getScheduledSessions } from '@/lib/data';
 import { getCliniciansForDate, parseHuddleDateStr, getSlotRowsForClinicianDate, getSiteColour } from '@/lib/huddle';
 import { getEffectivePattern, patternDayLabel } from '@/lib/session-patterns';
-import { STATUS_TRANSITIONS, applyTransition, undoTransition, adjustTransition, getWindDownAlerts } from '@/lib/status-transitions';
+import { STATUS_TRANSITIONS, recordStatusChange, undoTransition, adjustTransition, getWindDownAlerts } from '@/lib/status-transitions';
 import { canEditPracticeData } from '@/lib/permissions';
 import { createClient } from '@/utils/supabase/client';
 import BuddyOverrideModal from './BuddyOverrideModal';
@@ -364,7 +364,9 @@ export default function BuddyDaily({ data, saveData, toast, selectedWeek, setSel
   const confirmTransition = (clinicianId) => {
     const t = STATUS_TRANSITIONS[transitionOpen?.key];
     if (!t) return;
-    const next = applyTransition(data, clinicianId, t.key, {
+    // Through the shared path, so the change is recorded on Staff changes
+    // too and replaces any earlier record of the same absence.
+    const next = recordStatusChange(data, clinicianId, t.key, {
       untilDate: transitionUntil || undefined,
       by: me,
     });

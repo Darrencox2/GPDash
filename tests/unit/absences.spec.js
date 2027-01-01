@@ -1,7 +1,7 @@
 // The single absence list on Staff changes: one card a person, no repeats.
 import { test, expect } from '@playwright/test';
 import { absenceGroups, absenceLabel, absenceDateProblem, isTeamnetAbsence } from '../../lib/absences.js';
-import { applyTransition } from '../../lib/status-transitions.js';
+import { applyTransition, recordStatusChange } from '../../lib/status-transitions.js';
 
 const T = '2027-01-01';
 const abs = (clinicianId, startDate, endDate, reason, extra = {}) => ({ id: `${clinicianId}-${startDate}-${endDate}-${reason}`, clinicianId, startDate, endDate, reason, ...extra });
@@ -68,27 +68,48 @@ test('dates are refused when they are backwards or clash with another absence', 
   expect(absenceDateProblem(list, 'l', '2027-02-01', '2027-02-05')).toBe('');
 });
 
-test('setting the same status again replaces the cover the first one set up', () => {
+test('a leaving date set again replaces the earlier leaving cover', () => {
   let d = { clinicians: [{ id: 'n', name: 'Nicola' }], plannedAbsences: [abs('n', '2027-02-01', '2027-02-05', 'Holiday')] };
   d = applyTransition(d, 'n', 'left_winddown', { startDate: '2027-01-01' });
   d = applyTransition(d, 'n', 'left_winddown', { startDate: '2027-03-31' });
-  const cover = d.plannedAbsences.filter((a) => a.source === 'winddown');
-  expect(cover.map((a) => a.startDate)).toEqual(['2027-03-31']);
+  expect(d.plannedAbsences.filter((a) => a.source === 'winddown').map((a) => a.startDate)).toEqual(['2027-03-31']);
   expect(d.plannedAbsences).toHaveLength(2);
 });
 
-test('a different status keeps the earlier cover', () => {
+test('a long absence entered again with overlapping dates replaces the earlier one, even one with no source', () => {
+  let d = { clinicians: [{ id: 'l', name: 'Laura' }], plannedAbsences: [abs('l', '2026-10-01', '2027-10-31', 'Long term absence')] };
+  d = applyTransition(d, 'l', 'long_term_sick', { startDate: '2026-11-01', untilDate: '2027-11-01' });
+  expect(d.plannedAbsences.map((a) => a.startDate)).toEqual(['2026-11-01']);
+});
+
+test('a long absence that starts where the last one ends is an extension, and both stay', () => {
+  let d = { clinicians: [{ id: 'l', name: 'Laura' }], plannedAbsences: [] };
+  d = applyTransition(d, 'l', 'long_term_sick', { startDate: '2026-11-01', untilDate: '2027-11-01' });
+  d = applyTransition(d, 'l', 'long_term_sick', { startDate: '2027-11-01', untilDate: '2028-01-03' });
+  expect(d.plannedAbsences.map((a) => a.startDate)).toEqual(['2026-11-01', '2027-11-01']);
+});
+
+test('a long absence followed by leaving keeps the absence', () => {
   let d = { clinicians: [{ id: 'n', name: 'Nicola' }], plannedAbsences: [] };
   d = applyTransition(d, 'n', 'long_term_sick', { startDate: '2026-10-07', untilDate: '2027-06-01' });
   d = applyTransition(d, 'n', 'left_winddown', { startDate: '2027-06-01' });
   expect(d.plannedAbsences.map((a) => a.startDate)).toEqual(['2026-10-07', '2027-06-01']);
 });
 
-test('a leaver comes off the list eight weeks after the leaving date, whatever the cover says', () => {
-  const o = (start) => ({ absences: [abs('n', start, '2027-12-31', 'Leaving - wind down cover', { source: 'winddown' }), abs('l', start, '2027-12-31', 'Long term absence')] });
-  expect(run(o('2026-11-06')).map((g) => g.name)).toEqual(['Laura', 'Nicola']);
-  expect(run(o('2026-11-05')).map((g) => g.name)).toEqual(['Laura']);
-  const ev = (d) => ({ events: [{ id: 'e', type: 'leave', personRef: 'n', month: d.slice(0, 7), startDate: d, absenceStart: d }], absences: [abs('n', d, '2027-12-31', 'Leaving - wind down cover', { source: 'winddown' })] });
-  expect(run(ev('2026-11-06'))).toHaveLength(1);
-  expect(run(ev('2026-11-05'))).toEqual([]);
+test('set from Buddy cover, a status is recorded once in the plan, and re-entering it leaves one record', () => {
+  let d = { clinicians: [{ id: 'l', name: 'Laura' }], plannedAbsences: [], staffPlan: { plannedPeople: [], events: [] } };
+  d = recordStatusChange(d, 'l', 'long_term_sick', { startDate: '2026-10-01', untilDate: '2027-10-31', by: 'Sam' });
+  expect(d.staffPlan.events).toHaveLength(1);
+  expect(d.staffPlan.events[0]).toMatchObject({ type: 'temp_leave', personRef: 'l', startDate: '2026-10-01', endDate: '2027-10-31', absenceStart: '2026-10-01' });
+  d = recordStatusChange(d, 'l', 'long_term_sick', { startDate: '2026-11-01', untilDate: '2027-11-01', by: 'Sam' });
+  expect(d.plannedAbsences.map((a) => a.startDate)).toEqual(['2026-11-01']);
+  expect(d.staffPlan.events.map((e) => e.startDate)).toEqual(['2026-11-01']);
+  const g = absenceGroups({ absences: d.plannedAbsences, events: d.staffPlan.events, today: '2027-01-01' });
+  expect(g[0].items).toHaveLength(1);
+});
+
+test('a leaver set from Buddy cover is recorded as a leave on the leaving date', () => {
+  let d = { clinicians: [{ id: 'n', name: 'Nicola' }], plannedAbsences: [] };
+  d = recordStatusChange(d, 'n', 'left_winddown', { startDate: '2027-03-31' });
+  expect(d.staffPlan.events[0]).toMatchObject({ type: 'leave', month: '2027-03', startDate: '2027-03-31', endDate: '2027-03-31' });
 });

@@ -14,7 +14,7 @@ import { canEditPracticeData } from '@/lib/permissions';
 import StaffFilter, { staffRoleOptions, usePersistedRoles } from '@/components/ui/StaffFilter';
 import { PageTop, Panel, Chip, Seg, useShell } from '@/components/ui/slate';
 import { confirmDialog } from '@/components/ui';
-import { applyTransition } from '@/lib/status-transitions';
+import { applyTransition, coverReplaced, dropReplacedEvents } from '@/lib/status-transitions';
 import { logEvent, toLocalIso } from '@/lib/data';
 import { classifyStaffRole } from '@/lib/site-staffing';
 import {
@@ -192,6 +192,7 @@ export default function StaffChanges({ data, saveData }) {
     if (tKey && isReal && !opts.skipSync) {
       try {
         const had = new Set((payload.plannedAbsences || []).map(a => a.id));
+        const beforeSync = payload;
         // temp leave carries its own end date. A LEAVE does not: its
         // endDate is the last working day, and passing that as untilDate
         // made applyTransition fall back to one week of cover - Harry,
@@ -206,6 +207,12 @@ export default function StaffChanges({ data, saveData }) {
         // By id, not by position: a re-dated status replaces its old cover,
         // so the list does not always grow.
         const created = (payload.plannedAbsences || []).find(a => !had.has(a.id));
+        // Cover this change replaced takes its old entry in the plan with
+        // it, so the same leave is not listed twice.
+        const replaced = coverReplaced(beforeSync, payload);
+        if (replaced.length) {
+          payload.staffPlan = { ...payload.staffPlan, events: [...dropReplacedEvents(payload.staffPlan.events.filter(e => e.id !== event.id), event.personRef, event.type, replaced), event] };
+        }
         if (created) {
           // The id here is client-side; the database assigns its own on
           // insert, so an id alone never survives a reload. The span does:
