@@ -118,3 +118,12 @@ test('leave added by hand for four weeks or more counts as a long absence', () =
   const g = run({ absences: [abs('l', '2026-11-01', '2028-01-01', 'Other leave'), abs('n', '2027-02-01', '2027-02-05', 'Holiday'), abs('e', '2027-02-01', '2027-02-28', 'Maternity leave')] });
   expect(g.map((x) => [x.name, x.long])).toEqual([['Elaine', true], ['Laura', true], ['Nicola', false]]);
 });
+
+test('a change that follows a hand-entered absence is not listed beside it', () => {
+  const a = abs('l', '2026-11-01', '2028-01-01', 'Maternity leave');
+  const ev = { id: 'f', type: 'temp_leave', personRef: 'l', month: '2026-11', toMonth: '2028-01', startDate: '2026-11-01', endDate: '2028-01-01', absenceStart: '2026-11-01', absenceId: a.id, linked: 'absence' };
+  const g = run({ absences: [a], events: [ev], canEdit: true });
+  expect(g).toHaveLength(1);
+  expect(g[0].items.map((i) => i.kind)).toEqual(['absence']);
+  expect(g[0].items[0].editable).toBe(true);
+});

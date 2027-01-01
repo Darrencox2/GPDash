@@ -27,7 +27,7 @@ import CapacityChart, { EVENT_TONE, GRID_COLS } from '@/components/workforce/Cap
 import { ADD_PERSON_FLAG } from '@/components/team/people-view';
 import { roleCode, isTemporaryRole, eventTitle, fmtDate } from './staff/labels';
 import Absences from './staff/Absences';
-import { absenceDateProblem, absenceLabel, isTeamnetAbsence, isCoverAbsence } from '@/lib/absences';
+import { absenceDateProblem, absenceLabel, isTeamnetAbsence, isCoverAbsence, isLongAbsence } from '@/lib/absences';
 import { GoalDialog, CellEditor, PlannedPersonEditor, AddPersonDialog, PickPersonDialog } from './staff/Editors';
 
 export { roleCode, eventTitle };
@@ -108,7 +108,7 @@ export default function StaffChanges({ data, saveData }) {
     return () => { dead = true; };
   }, [data?._v4?.practiceOds]);
 
-  const realPeople = useMemo(() => derivePeople(data), [data]);
+  const realPeople = useMemo(() => derivePeople(data, { withLeavers: true }), [data]);
   const allPeople = useMemo(() => {
     const planned = (plan.plannedPeople || []).map(p => ({ ...p, kind: 'planned', sessions: 0, group: p.group || 'gp', role: p.role || 'Planned' }));
     return [...realPeople, ...planned];
@@ -119,7 +119,7 @@ export default function StaffChanges({ data, saveData }) {
   // The shared filter builds these; the sessions-per-role hint is what
   // makes a role worth ticking or leaving out here.
   const roleOptions = useMemo(
-    () => staffRoleOptions(allPeople, { sessionsOf: (p) => p.sessions }),
+    () => staffRoleOptions(allPeople, { sessionsOf: (p) => (p.left ? 0 : p.sessions) }),
     [allPeople]
   );
 
@@ -275,6 +275,7 @@ export default function StaffChanges({ data, saveData }) {
       || String(a.id || '').startsWith('winddown-')
       || /long term absence|wind.?down/i.test(a.reason || '');
     const linked = (a) => a.id === ev.absenceId
+      || (ev.linked === 'absence' && a.clinicianId === ev.personRef && a.startDate === ev.startDate && !isTeamnetAbsence(a))
       || (ev.absenceStart && a.clinicianId === ev.personRef && a.startDate === ev.absenceStart && looksLikeCover(a));
     if (ev.absenceId || ev.absenceStart) {
       payload.plannedAbsences = (payload.plannedAbsences || []).filter(a => !linked(a));
@@ -385,6 +386,10 @@ export default function StaffChanges({ data, saveData }) {
     const today = toLocalIso(new Date());
     const absList = Array.isArray(data?.plannedAbsences) ? data.plannedAbsences : [];
     return (plan.events || [])
+      // A change that follows a hand-entered absence is shown as that
+      // absence, which has the dates to change - unless the absence has
+      // gone, when the change is listed so it can be removed.
+      .filter(ev => !(ev.linked === 'absence' && absList.some(a => a.clinicianId === ev.personRef && a.startDate === ev.startDate && !isTeamnetAbsence(a))))
       .map(ev => {
         const from = ev.startDate || `${ev.month}-01`;
         let to = ev.endDate || (ev.type === 'temp_leave' ? monthEndDate(ev.toMonth || ev.month) : from);
@@ -405,6 +410,9 @@ export default function StaffChanges({ data, saveData }) {
 
   // Removing one here takes the cover off the board and clears any marker
   // that goes with it, the same as removing an event does.
+  // The change a long hand-entered absence put on the grid (see addAbsence).
+  const follows = (e, a) => e.linked === 'absence' && e.type === 'temp_leave' && e.personRef === a.clinicianId && e.startDate === a.startDate;
+
   const removeBoardAbsence = async (a) => {
     if (!(await confirmDialog({
       title: 'Delete this absence?',
@@ -417,6 +425,8 @@ export default function StaffChanges({ data, saveData }) {
       plannedAbsences: (data.plannedAbsences || []).filter(x => !(x.clinicianId === a.clinicianId && x.startDate === a.startDate && x.endDate === a.endDate && !isTeamnetAbsence(x))),
       clinicians: clins.map(c => (c.id === a.clinicianId && c.windDown && c.windDown.startDate === a.startDate && isCoverAbsence(a))
         ? { ...c, windDown: null } : c),
+      // The change that kept the chart in step with this absence goes with it.
+      staffPlan: { ...plan, events: withFrom((plan.events || []).filter(e => !follows(e, a))), savedAt: new Date().toISOString() },
     };
     payload = logEvent(payload, 'staff', `${absenceLabel(a)} from ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)} for ${nameOfRef(a.clinicianId)} deleted in staff changes by ${whoAmI}`);
     saveData(payload);
@@ -435,6 +445,10 @@ export default function StaffChanges({ data, saveData }) {
       plannedAbsences: (data.plannedAbsences || []).map(x => (same(x) ? { ...x, startDate: start, endDate: end } : x)),
       clinicians: clins.map(c => (c.id === a.clinicianId && c.windDown && c.windDown.startDate === a.startDate && c.windDown.endDate === a.endDate)
         ? { ...c, windDown: { ...c.windDown, startDate: start, endDate: end } } : c),
+      // Its change on the grid moves with it - or goes, if the new dates
+      // are too short to count as a long absence.
+      staffPlan: { ...plan, savedAt: new Date().toISOString(), events: withFrom((plan.events || []).flatMap(e => (!follows(e, a) ? [e]
+        : isLongAbsence(start, end) ? [{ ...e, startDate: start, endDate: end, month: start.slice(0, 7), toMonth: end.slice(0, 7), absenceStart: start }] : []))) },
     };
     payload = logEvent(payload, 'staff', `${absenceLabel(a)} for ${nameOfRef(a.clinicianId)} changed from ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)}, to ${fmtDate(start)} to ${fmtDate(end)}, in staff changes by ${whoAmI}`);
     saveData(payload);
@@ -443,6 +457,16 @@ export default function StaffChanges({ data, saveData }) {
   const addAbsence = ({ who, kind, start, end }) => {
     if (!who || absenceDateProblem(data.plannedAbsences, who, start, end)) return;
     let payload = { ...data, plannedAbsences: [...(data.plannedAbsences || []), { id: `abs-${Date.now()}`, clinicianId: who, startDate: start, endDate: end, reason: kind }] };
+    // A long absence means the person is not working their sessions, so it
+    // goes on the grid too. Without this the chart kept counting someone on
+    // maternity leave until a second, separate change was recorded by hand.
+    // Holidays and training are not that, however long.
+    const reason = /matern|parental/i.test(kind) ? 'maternity' : /sick/i.test(kind) ? 'sickness' : /holiday|training/i.test(kind) ? null : 'leave';
+    const already = (plan.events || []).some(e => e.personRef === who && e.type === 'temp_leave' && (e.startDate || `${e.month}-01`) <= end && (e.endDate || monthEndDate(e.toMonth || e.month)) >= start);
+    if (reason && isLongAbsence(start, end) && !already) {
+      const ev = { id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'temp_leave', month: start.slice(0, 7), toMonth: end.slice(0, 7), startDate: start, endDate: end, reason, personRef: who, absenceStart: start, linked: 'absence', by: whoAmI, at: new Date().toISOString() };
+      payload.staffPlan = { ...plan, events: withFrom([...(plan.events || []), ev]), savedAt: new Date().toISOString() };
+    }
     payload = logEvent(payload, 'staff', `${kind} for ${nameOfRef(who)}, ${fmtDate(start)} to ${fmtDate(end)}, added in staff changes by ${whoAmI}`);
     saveData(payload);
   };
@@ -568,7 +592,7 @@ export default function StaffChanges({ data, saveData }) {
                         ) : (
                           <span className="truncate" title={p.role || undefined} style={{ fontWeight: 600, color: 'var(--g-text-max)', fontStyle: p.kind === 'planned' ? 'italic' : 'normal' }}>{p.name}</span>
                         )}
-                        <span className="sl-m sl-d" style={{ marginLeft: 'auto', fontSize: 12, flex: 'none' }} title={p.kind === 'planned' ? undefined : `${p.sessions} sessions a week on the rota today`}>{p.kind === 'planned' ? '–' : p.sessions}</span>
+                        <span className="sl-m sl-d" style={{ marginLeft: 'auto', fontSize: 12, flex: 'none' }} title={p.kind === 'planned' ? undefined : p.left ? `${p.sessions} sessions a week until they left` : `${p.sessions} sessions a week on the rota today`}>{p.kind === 'planned' ? '–' : p.sessions}</span>
                       </div>
                       {months.map(mk => {
                         const evs = cellEvents(p.id, mk);
@@ -696,7 +720,7 @@ export default function StaffChanges({ data, saveData }) {
       )}
       {/* choose who a new change is for */}
       {pickOpen && (
-        <PickPersonDialog people={allPeople} onClose={() => setPickOpen(false)}
+        <PickPersonDialog people={allPeople.filter(p => !p.left)} onClose={() => setPickOpen(false)}
           onPick={(p) => { setPickOpen(false); openEditor(p, todayMk, today); }}
           onNewPerson={() => { setPickOpen(false); setFromPeople(false); setAddOpen(true); }} />
       )}

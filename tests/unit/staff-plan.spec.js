@@ -107,6 +107,27 @@ test.describe('derivePeople', () => {
     };
     expect(derivePeople(data)).toHaveLength(0);
   });
+  test('withLeavers keeps a leaver who has a leaving date, and counts them only up to it', () => {
+    const data = {
+      clinicians: [
+        { id: 'a', name: 'A', status: 'left', role: 'GP Registrar' },
+        { id: 'c', name: 'C', status: 'left', role: 'GP' },
+      ],
+      sessionRotaDetail: { a: { Monday: { am: 'in', pm: 'in' } }, c: { Monday: { am: 'in' } } },
+      staffPlan: { events: [{ id: 'l', type: 'leave', personRef: 'a', month: '2026-11', startDate: '2026-11-01', endDate: '2026-11-01' }] },
+    };
+    expect(derivePeople(data)).toHaveLength(0);
+    const people = derivePeople(data, { withLeavers: true });
+    // C has no leaving date, so nothing would ever take them off the total.
+    expect(people.map((p) => p.id)).toEqual(['a']);
+    expect(people[0].left).toBe(true);
+    const { steps } = capacityTimeline(people, data.staffPlan.events, MONTHS, { today: '2027-01-04' });
+    const at = (d) => { let v = steps[0]; for (const s of steps) if (s.date <= d) v = s; return v.value; };
+    expect(at('2026-06-30')).toBe(2);
+    expect(at('2026-11-01')).toBe(2);
+    expect(at('2026-11-02')).toBe(0);
+    expect(at('2027-01-04')).toBe(0);
+  });
 });
 
 test.describe('wind-down bridge', () => {
