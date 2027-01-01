@@ -16,6 +16,7 @@ import { canEditPracticeData } from '@/lib/permissions';
 import { inferWeeklyRota } from '@/lib/auto-rota';
 import NhsBenchmarkRibbon from './NhsBenchmarkRibbon';
 import RoutineWaitTime, { useRoutineWaits, formatWait, waitDate } from './RoutineWaitTime';
+import { liveNotices, ringThresholds, ringState } from '@/lib/notices';
 import { DateStepper, SessionCard, MiniStat, WeekBars, Noticeboard, Icon, ICONS, stateOf } from './today/pieces';
 
 // The colours a capacity card can take: the name it is stored under, the
@@ -105,7 +106,27 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
   const [selectedUrgentClinician, setSelectedUrgentClinician] = useState(null);
 
   // Date navigation helpers
-  const realToday = useMemo(() => { const d = new Date(); d.setHours(0,0,0,0); return d; }, []);
+  // Today is state, not a value fixed at load: a tab left open overnight has
+  // to move on to the new day. Checked each minute and whenever the tab is
+  // looked at again. Someone viewing today is carried to the new today;
+  // someone who had stepped to another date stays on it.
+  const [realToday, setRealToday] = useState(() => { const d = new Date(); d.setHours(0,0,0,0); return d; });
+  const realTodayRef = useRef(realToday);
+  useEffect(() => {
+    const check = () => {
+      const now = new Date(); now.setHours(0,0,0,0);
+      const was = realTodayRef.current;
+      if (now.getTime() === was.getTime()) return;
+      realTodayRef.current = now;
+      setRealToday(now);
+      setViewingDate(v => (v.getTime() === was.getTime() ? new Date(now) : v));
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') check(); };
+    const timer = setInterval(check, 60000);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', check);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', check); };
+  }, []);
   const isViewingToday = viewingDate.getTime() === realToday.getTime();
   const maxDate = useMemo(() => { const d = new Date(realToday); d.setDate(d.getDate() + 60); return d; }, [realToday]);
   const minDate = useMemo(() => { const d = new Date(realToday); d.setDate(d.getDate() - 60); return d; }, [realToday]);
@@ -366,24 +387,28 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     readFile(f);
   };
 
-  const addMessage = () => {
+  // What the board shows: notices whose last day has not passed.
+  const shownMessages = useMemo(() => liveNotices(huddleMessages, realToday), [huddleMessages, realToday]);
+  // until: the last day the notice shows (YYYY-MM-DD), or null to stay until
+  // deleted. Notices whose day has passed are dropped from the stored list
+  // whenever it is next written, so it does not grow for ever.
+  const addMessage = (until = null) => {
     if (!canEdit) return;
     if (!newMsg.trim()) return;
     // Author is always the logged-in user — pulled from _v4.userName which
     // resolves to linked clinician name → profile name → email local part.
     const author = data?._v4?.userName || null;
-    const updated = [...huddleMessages, { id: Date.now(), text: newMsg.trim(), author, addedAt: new Date().toISOString() }];
+    const updated = [...liveNotices(huddleMessages, realToday), { id: Date.now(), text: newMsg.trim(), author, addedAt: new Date().toISOString(), ...(until ? { until } : {}) }];
     setHuddleMessages(updated);
     saveData({ ...data, huddleMessages: updated }, false);
     setNewMsg('');
   };
-  const removeMessage = async (i) => {
+  const removeMessage = async (msg) => {
     if (!canEdit) return;
-    const msg = huddleMessages[i];
     if (!msg) return;
     const ok = await confirmDialog({ title: 'Delete this notice?', message: `"${msg.text.length > 140 ? `${msg.text.slice(0, 140)}…` : msg.text}" is removed from the noticeboard for everyone.`, confirmLabel: 'Delete notice', danger: true });
     if (!ok) return;
-    const updated = huddleMessages.filter((_, idx) => idx !== i); setHuddleMessages(updated); saveData({ ...data, huddleMessages: updated }, false);
+    const updated = liveNotices(huddleMessages, realToday).filter((m) => m !== msg); setHuddleMessages(updated); saveData({ ...data, huddleMessages: updated }, false);
   };
 
   const isUploadedToday = data?.huddleCsvUploadedAt ? new Date(data.huddleCsvUploadedAt).toDateString() === realToday.toDateString() : false;
@@ -443,7 +468,9 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
 
   // 8AM daily snapshot — save today's capacity once per day
   useEffect(() => {
-    if (!isViewingToday || !capacity || !displayDate || !huddleData) return;
+    // Only from an export uploaded today: yesterday's export also has rows for
+    // today, but they are yesterday's view of it and no baseline to count from.
+    if (!isViewingToday || !isUploadedToday || !capacity || !displayDate || !huddleData) return;
     const now = new Date();
     if (now.getHours() < 8) return;
     const todayKey = toLocalIso(realToday);
@@ -479,7 +506,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     // WRITES data via saveData, so depending on data or saveData would be a
     // save-render-save loop against the live practice.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isViewingToday, capacity, displayDate, huddleData]);
+  }, [isViewingToday, isUploadedToday, capacity, displayDate, huddleData]);
 
   // Smooth fade transition when changing dates
   const [contentOpacity, setContentOpacity] = useState(1);
@@ -532,6 +559,9 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
   const uploadLine = !uploadedAt ? 'No EMIS export uploaded yet'
     : isUploadedToday ? `EMIS export uploaded ${uploadedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
     : `EMIS export uploaded ${uploadedAt.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+  // The export on screen was uploaded on an earlier day and the day viewed is
+  // today or later: its free and booked counts are as things stood then.
+  const staleExport = !!uploadedAt && !isUploadedToday && viewingDate.getTime() >= realToday.getTime();
   const sub = (
     <>
       {longDate} · {uploadLine}
@@ -571,6 +601,10 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     const pmBand = getBand(urgentPm, expectedPm);
     // 8AM snapshot: what has been added since.
     const snapshot = data.predictionHistory?.[toLocalIso(viewingDate)];
+    // The snapshot is taken when the page is first opened after 8am with that
+    // day's export in, which may be well after 8: say the time it was taken.
+    const snapAt = snapshot?.savedAt ? new Date(snapshot.savedAt) : null;
+    const since = snapAt && !isNaN(snapAt.getTime()) ? snapAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '8am';
     const addedAm = snapshot ? urgentAm - snapshot.urgentAm : 0;
     const addedPm = snapshot ? urgentPm - snapshot.urgentPm : 0;
 
@@ -647,9 +681,20 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
 
     // This week: both sessions of each weekday of the week being viewed,
     // against the same per-session targets and bands as the cards.
+    // The strip looks forward: the five working days starting today, so a
+    // Friday huddle sees Friday and next Monday to Thursday instead of four
+    // days that have gone. A date outside that run (stepped back, or further
+    // ahead) gets the Monday to Friday week it falls in.
+    const fromToday = [];
+    for (const d = new Date(realToday); fromToday.length < 5; d.setDate(d.getDate() + 1)) {
+      if (d.getDay() !== 0 && d.getDay() !== 6) fromToday.push(new Date(d));
+    }
+    const rolling = fromToday.some(d => d.getTime() === viewingDate.getTime());
     const monday = new Date(viewingDate); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-    const weekDays = [0, 1, 2, 3, 4].map(i => {
-      const d = new Date(monday); d.setDate(d.getDate() + i);
+    const stripDates = rolling ? fromToday : [0, 1, 2, 3, 4].map(i => { const d = new Date(monday); d.setDate(d.getDate() + i); return d; });
+    const stripTitle = !rolling ? `Week of ${monday.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
+      : fromToday[0].getDay() === 1 ? 'This week' : 'Next 5 working days';
+    const weekDays = stripDates.map(d => {
       const ds = toHuddleDateStr(d);
       const dn = DAY_NAMES[d.getDay()];
       const cap = huddleData.dates?.includes(ds) ? getHuddleCapacity(huddleData, ds, hs, urgentOverrides) : null;
@@ -709,7 +754,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
             <div style={{ flex: '2 1 420px', minWidth: 0, padding: 14, display: 'flex', flexDirection: 'column', gap: 10, boxShadow: HAIR }}>
               <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, flex: 1 }}>
                 {sessions.map(s => (
-                  <SessionCard key={s.key} label={s.label} slots={s.slots} avail={s.avail} booked={s.booked} added={s.added} target={s.target} band={s.band}
+                  <SessionCard key={s.key} label={s.label} slots={s.slots} avail={s.avail} booked={s.booked} added={s.added} since={since} target={s.target} band={s.band}
                     duty={s.duty} dutyColour={s.duty?.location ? siteCol(s.duty.location) : null}
                     onDuty={() => setSelectedUrgentClinician({ name: s.duty.csvName, accent: s.duty.location ? siteCol(s.duty.location) : '#8b5cf6' })}
                     dutyDiag={s.diag} dutySlotNames={dutySlotNames} />
@@ -726,7 +771,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
 
             {/* Zone 3: the week */}
             <div className="lg:max-w-[340px]" style={{ flex: '1 1 250px', minWidth: 0, padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8, boxShadow: HAIR }}>
-              <div className="sl-sb"><span className="sl-k">This week</span><button type="button" className="sl-link" onClick={() => setActiveSection('huddle-forward')}>Capacity planning</button></div>
+              <div className="sl-sb"><span className="sl-k">{stripTitle}</span><button type="button" className="sl-link" onClick={() => setActiveSection('huddle-forward')}>Capacity planning</button></div>
               <WeekBars days={weekDays} onPick={(d) => { if (d >= minDate && d <= maxDate) setViewingDate(new Date(d)); }} />
             </div>
 
@@ -744,15 +789,6 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                   {capacity.bySlotType.length > 0 && <button type="button" className="sl-link" aria-expanded={openDetail === 'slots'} onClick={() => toggle('slots')}>Slot type breakdown</button>}
                 </span>
               </div>
-              {/* Shown while no per-practice demand settings are in place: the
-                  prediction is list-size-scaled national rates, not this
-                  practice's own pattern. Goes once a calibration has run. */}
-              {pred?.usingFallback && slug && (
-                <p className="sl-d" style={{ margin: '4px 0 2px', lineHeight: 1.5, maxWidth: '80ch' }}>
-                  <b style={{ color: 'var(--sl-tight-fg)' }}>The demand prediction is an estimate.</b> It uses national average rates scaled to your list size of {(data._v4.practiceListSize || 0).toLocaleString('en-GB')}. To base it on your own demand, upload an AskMyGP CSV (12 weeks or more) in{' '}
-                  <a href={`/v4/practice/${slug}?tab=demand`} className="sl-link" style={{ fontSize: 'inherit' }}>Practice settings, Targets and demand</a>.
-                </p>
-              )}
               {openDetail === 'demand' && predTotal > 0 && (
                 <div className="sl-in" style={{ margin: '8px 0 6px', padding: '10px 14px', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div className="sl-sb"><span className="sl-d">A normal {todayDayName}</span><b>{predAvgDay}</b></div>
@@ -761,6 +797,15 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
                   ))}
                   <div className="sl-sb" style={{ paddingTop: 6, borderTop: '1px solid var(--sl-line)' }}><span style={{ fontWeight: 500 }}>Predicted requests</span><b style={{ color: 'var(--g-text-max)' }}>{predTotal}</b></div>
                   {demandNeed > 0 && <div className="sl-sb" title="Set in Practice settings, Targets and demand"><span className="sl-d">Urgent slots that would need, at {Math.round(convRate * 100)}% of requests</span><b>{demandNeed}</b></div>}
+                  {/* While no per-practice demand settings are in place the
+                      prediction is national rates scaled to list size. The
+                      est chip on the figure says so; the how-to lives here. */}
+                  {pred?.usingFallback && slug && (
+                    <p className="sl-d" style={{ margin: '4px 0 0', paddingTop: 6, borderTop: '1px solid var(--sl-line)', lineHeight: 1.5, fontSize: 13 }}>
+                      This is an estimate from national average rates and your list size of {(data._v4.practiceListSize || 0).toLocaleString('en-GB')}. To base it on your own demand, upload an AskMyGP CSV (12 weeks or more) in{' '}
+                      <a href={`/v4/practice/${slug}?tab=demand`} className="sl-link" style={{ fontSize: 'inherit' }}>Practice settings, Targets and demand</a>.
+                    </p>
+                  )}
                 </div>
               )}
               {openDetail === 'slots' && (
@@ -806,18 +851,19 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
     const open28 = routineDays.filter(d => d.available !== null && !d.isWeekend);
     const routineAvail = open28.reduce((s, d) => s + (d.available || 0), 0);
     const routineEmb = open28.reduce((s, d) => s + (d.embargoed || 0), 0);
+    const marks = ringThresholds(hs?.routineRings);
     const rings = [
       { label: '0 to 7 days', start: 0, end: 7 },
       { label: '8 to 14', start: 7, end: 14 },
       { label: '15 to 21', start: 14, end: 21 },
       { label: '22 to 28', start: 21, end: 28 },
-    ].map(({ label, start, end }) => {
+    ].map(({ label, start, end }, i) => {
       const slice = routineDays.slice(start, end).filter(d => d.available !== null && !d.isWeekend);
       const avail = slice.reduce((s, d) => s + (d.available || 0) + (d.embargoed || 0), 0);
       const booked = slice.reduce((s, d) => s + (d.booked || 0), 0);
       const total = avail + booked;
       const pct = total > 0 ? (avail / total) * 100 : 0;
-      return { label, avail, booked, pct, state: pct > 50 ? 'ok' : pct >= 20 ? 'tight' : 'short' };
+      return { label, avail, booked, pct, state: ringState(Math.round(pct), marks[i]), marks: marks[i] };
     });
     // The rings only look forward. This is the backwards half: what each
     // of the last few weeks offered and how full it ended.
@@ -832,7 +878,13 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
           </span>
           <span className="sl-r">
             <button type="button" className="sl-link" onClick={() => setActiveSection('huddle-forward')}>Clinician detail</button>
-            <SlotFilter overrides={routineOverrides} setOverrides={setRoutineOverrides} knownSlotTypes={knownSlotTypes} activeSlotTypes={activeSlotTypes} title="Routine slot types" readOnly={!canEdit} />
+            <SlotFilter overrides={routineOverrides} setOverrides={setRoutineOverrides} knownSlotTypes={knownSlotTypes} activeSlotTypes={activeSlotTypes} title="Routine slot types" readOnly={!canEdit}
+              ringSettings={{
+                windows: rings.map(g => ({ label: g.label, ...g.marks })),
+                isDefault: !Array.isArray(hs?.routineRings),
+                onChange: (idx, patch) => { if (!canEdit) return; saveData({ ...data, huddleSettings: { ...hs, routineRings: ringThresholds(marks.map((m, j) => (j === idx ? { ...m, ...patch } : m))) } }, false); },
+                onReset: () => { if (!canEdit) return; const rest = { ...hs }; delete rest.routineRings; saveData({ ...data, huddleSettings: rest }, false); },
+              }} />
           </span>
         </div>
         {noneSelected ? (
@@ -844,7 +896,7 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4" style={{ padding: '16px 14px', gap: '14px 8px' }}>
               {rings.map(g => (
-                <div key={g.label} title={`${g.avail} available, ${g.booked} booked`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, textAlign: 'center' }}>
+                <div key={g.label} title={`${g.avail} available, ${g.booked} booked. Green from ${g.marks.ok}% free, red below ${g.marks.tight}%: change these in the cog.`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, textAlign: 'center' }}>
                   <Ring pct={g.pct} state={g.state} size={92} />
                   <span style={{ fontWeight: 600 }}>{g.label}</span>
                   <span className="sl-d" style={{ fontSize: 12 }}>{g.avail} free</span>
@@ -956,13 +1008,21 @@ export default function HuddleToday({ data, saveData, toast, huddleData, setHudd
           </section>
         ) : (
           <>
+            {staleExport && (
+              <div role="status" className="sl-panel sl-sb" style={{ padding: '8px 10px 8px 18px', gap: 12, flexWrap: 'wrap', borderColor: 'var(--sl-tight)', background: 'var(--sl-tight-soft)' }}>
+                <p style={{ margin: '4px 0', color: 'var(--sl-tight-fg)', lineHeight: 1.45, flex: '1 1 320px', minWidth: 0 }}>
+                  <b>These figures are not from today.</b> They come from the EMIS export uploaded {uploadedAt.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}, so slots booked or added since then are not counted.
+                </p>
+                {canEdit && <button type="button" className="sl-btn sl-btn-sm" style={{ flex: 'none' }} onClick={() => fileRef.current?.click()}><Icon d={ICONS.upload} size={16} />Upload today&apos;s export</button>}
+              </div>
+            )}
             {urgentPanel()}
 
             <div className="sl-grid sl-stack-lg" style={{ gridTemplateColumns: 'minmax(0, 1.45fr) minmax(0, 1fr)', gap: 16, alignItems: 'stretch' }}>
               <WhosInOut data={data} saveData={saveData} huddleData={huddleData} onNavigate={go} viewingDate={viewingDate} urgent={capacity} urgentOverrides={urgentOverrides} />
               <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
                 {routinePanel()}
-                <Noticeboard messages={huddleMessages} canEdit={canEdit} value={newMsg} setValue={setNewMsg} onAdd={addMessage} onRemove={removeMessage} />
+                <Noticeboard messages={shownMessages} today={realToday} canEdit={canEdit} value={newMsg} setValue={setNewMsg} onAdd={addMessage} onRemove={removeMessage} />
               </div>
             </div>
 

@@ -52,7 +52,31 @@ const boxStyle = { width: 18, height: 18, flex: 'none', cursor: 'pointer', accen
 // `cardSettings` ({ card, palette, onChange, onDelete }, palette being
 // [{ key, label, hex }]) adds the card's own settings above the slot types:
 // title, colour, period, full width, remove.
-export function SlotFilterPanel({ overrides, setOverrides, knownSlotTypes, activeSlotTypes, show, setShow, title, dutyDoctorSlot, setDutyDoctorSlot, cardSettings, readOnly = false }) {
+// A whole-number percentage box that saves when left or on Enter, so a
+// half-typed figure is never saved and the box can be cleared to retype.
+function PctBox({ value, onCommit, label, disabled }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => { setText(String(value)); }, [value]);
+  const commit = () => {
+    const n = Math.round(Number(text));
+    if (text.trim() === '' || !Number.isFinite(n)) { setText(String(value)); return; }
+    const v = Math.min(100, Math.max(0, n));
+    setText(String(v));
+    if (v !== value) onCommit(v);
+  };
+  return (
+    <span className="sl-r" style={{ gap: 4 }}>
+      <input type="number" inputMode="numeric" min="0" max="100" step="1" value={text} disabled={disabled} aria-label={label}
+        onChange={e => setText(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+        style={{ width: 64, minHeight: 40, padding: '0 8px', borderRadius: 8, fontSize: 14, textAlign: 'right', background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }} />
+      <span className="sl-d">%</span>
+    </span>
+  );
+}
+
+// `ringSettings` ({ windows: [{ label, ok, tight }], isDefault, onChange(i,
+// patch), onReset }) adds the colour marks of the routine capacity rings.
+export function SlotFilterPanel({ overrides, setOverrides, knownSlotTypes, activeSlotTypes, show, setShow, title, dutyDoctorSlot, setDutyDoctorSlot, cardSettings, ringSettings, readOnly = false }) {
   const [search, setSearch] = useState('');
 
   if (!show || !overrides) return null;
@@ -81,7 +105,7 @@ export function SlotFilterPanel({ overrides, setOverrides, knownSlotTypes, activ
 
   return (
     <SidePanel open onClose={() => setShow(false)} title={title || 'Slot filter'}
-      subtitle={cardSettings ? 'The card and the slot types it counts' : 'Tick the slot types that count here'} width="md">
+      subtitle={cardSettings ? 'The card and the slot types it counts' : ringSettings ? 'The ring colours and the slot types that count' : 'Tick the slot types that count here'} width="md">
       <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
         {readOnly && (
           <p className="sl-d" style={{ margin: 0, padding: '10px 20px', borderBottom: '1px solid var(--sl-line)', fontSize: 13 }}>You can look at this filter. Only people who can edit the practice can change it.</p>
@@ -132,6 +156,30 @@ export function SlotFilterPanel({ overrides, setOverrides, knownSlotTypes, activ
                 }}>
                 Remove card
               </button>
+            )}
+          </div>
+        )}
+
+        {ringSettings && (
+          <div style={{ ...blockStyle, gap: 8 }}>
+            <div>
+              <div className="sl-k" style={{ marginBottom: 4 }}>Ring colours</div>
+              <p className="sl-d" style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>Each ring is coloured by the share of its routine slots still free: green at or above the first figure, red below the second, amber between. Nearer weeks are always fuller, so each has its own.</p>
+            </div>
+            <div role="group" aria-label="Ring colours" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto auto', gap: '6px 14px', alignItems: 'center' }}>
+              <span />
+              <span className="sl-d" style={{ fontSize: 12 }}>Green from</span>
+              <span className="sl-d" style={{ fontSize: 12 }}>Red below</span>
+              {ringSettings.windows.map((w, i) => (
+                <div key={w.label} style={{ display: 'contents' }}>
+                  <span style={{ color: 'var(--g-text-hi)' }}>{w.label}</span>
+                  <PctBox value={w.ok} disabled={readOnly} label={`${w.label}: green from this percentage free`} onCommit={(v) => ringSettings.onChange(i, { ok: v, tight: Math.min(w.tight, v) })} />
+                  <PctBox value={w.tight} disabled={readOnly} label={`${w.label}: red below this percentage free`} onCommit={(v) => ringSettings.onChange(i, { tight: Math.min(v, w.ok) })} />
+                </div>
+              ))}
+            </div>
+            {!readOnly && !ringSettings.isDefault && (
+              <button type="button" className="sl-link" style={{ alignSelf: 'flex-start' }} onClick={ringSettings.onReset}>Put back the standard figures</button>
             )}
           </div>
         )}
@@ -222,7 +270,7 @@ export function SlotFilterPanel({ overrides, setOverrides, knownSlotTypes, activ
 }
 
 // ── The cog and its panel together ───────────────────────────────────────
-export default function SlotFilter({ overrides, setOverrides, knownSlotTypes, activeSlotTypes, title, initialOverrides, dutyDoctorSlot, setDutyDoctorSlot, readOnly, cardSettings, openRequest }) {
+export default function SlotFilter({ overrides, setOverrides, knownSlotTypes, activeSlotTypes, title, initialOverrides, dutyDoctorSlot, setDutyDoctorSlot, readOnly, cardSettings, ringSettings, openRequest }) {
   const [show, setShow] = useState(false);
   // A nonce from a deep link (Settings, Page settings) opens the panel.
   useEffect(() => { if (openRequest) setShow(true); }, [openRequest]);
@@ -252,6 +300,7 @@ export default function SlotFilter({ overrides, setOverrides, knownSlotTypes, ac
         dutyDoctorSlot={dutyDoctorSlot}
         setDutyDoctorSlot={setDutyDoctorSlotGated}
         cardSettings={cardSettingsGated}
+        ringSettings={ringSettings}
         readOnly={!!readOnly}
       />
     </>

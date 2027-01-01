@@ -5,6 +5,7 @@
 // calculates capacity.
 import { useState, useEffect, useRef } from 'react';
 import { Chip } from '@/components/ui/slate';
+import { noticeUntilOptions, noticeUntilLabel } from '@/lib/notices';
 
 export const BAND_STATE = { Over: 'over', Good: 'ok', Tight: 'tight', Short: 'short' };
 export const stateOf = (band) => BAND_STATE[band?.label] || 'none';
@@ -102,7 +103,7 @@ function DutyDiagnostic({ diag, slotNames }) {
 }
 
 // ─── One session: the count, free against booked, and who is duty ─
-export function SessionCard({ label, slots, avail, booked, added, target, band, duty, dutyColour, onDuty, dutyDiag, dutySlotNames }) {
+export function SessionCard({ label, slots, avail, booked, added, since = '8am', target, band, duty, dutyColour, onDuty, dutyDiag, dutySlotNames }) {
   const state = stateOf(band);
   const gap = target - slots;
   const chip = target <= 0 ? null
@@ -126,7 +127,7 @@ export function SessionCard({ label, slots, avail, booked, added, target, band, 
             {booked > 0 && <div style={{ flex: booked, background: 'var(--state-tight)' }} />}
           </div>
           <span className="sl-d" style={{ fontSize: 12 }}>
-            {avail} free · {booked} booked{added > 0 && <span style={{ color: 'var(--sl-over-fg)' }}> · +{added} since 8am</span>}
+            {avail} free · {booked} booked{added > 0 && <span style={{ color: 'var(--sl-over-fg)' }}> · +{added} since {since}</span>}
           </span>
         </div>
       </div>
@@ -155,7 +156,7 @@ export function MiniStat({ label, badge = null, value, sub, tone = null, title }
   );
 }
 
-// ─── This week: a pair of bars a day, against the session target ──
+// ─── Five working days: a pair of bars a day, against the session target ──
 // days: [{ key, label, date, am, pm, amTarget, pmTarget, amState, pmState,
 //          hasData, closed, selected }]
 export function WeekBars({ days, onPick }) {
@@ -171,7 +172,7 @@ export function WeekBars({ days, onPick }) {
   ].filter(Boolean);
   return (
     <>
-      <svg role="group" aria-label={`Urgent slots each session this week against the target. ${summary}.`} viewBox="0 0 290 136" width="100%" style={{ display: 'block', maxWidth: 340, margin: '0 auto' }}>
+      <svg role="group" aria-label={`Urgent slots each session, day by day, against the target. ${summary}.`} viewBox="0 0 290 136" width="100%" style={{ display: 'block', maxWidth: 340, margin: '0 auto' }}>
         {days.map((d, i) => {
           const x0 = 7 + i * 56;
           const tip = d.closed ? `${d.full}: closed` : !d.hasData ? `${d.full}: no EMIS data` : `${d.full}: morning ${d.am}${d.amTarget ? ` of ${d.amTarget}` : ''}, afternoon ${d.pm}${d.pmTarget ? ` of ${d.pmTarget}` : ''}`;
@@ -220,9 +221,14 @@ const noticeWhen = (iso) => {
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
 };
 
-export function Noticeboard({ messages, canEdit, value, setValue, onAdd, onRemove }) {
+export function Noticeboard({ messages, today, canEdit, value, setValue, onAdd, onRemove }) {
   const [composing, setComposing] = useState(false);
-  const post = () => { if (!value.trim()) return; onAdd(); };
+  // How long a new notice shows. A notice is for today unless told otherwise.
+  const [untilId, setUntilId] = useState('today');
+  const untilOptions = noticeUntilOptions(today || new Date());
+  const chosen = untilOptions.find((o) => o.id === untilId) || untilOptions[0];
+  const todayIso = untilOptions[0].until;
+  const post = () => { if (!value.trim()) return; onAdd(chosen.until); setUntilId('today'); };
   return (
     <section className="sl-panel" aria-label="Noticeboard" style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
       <div className="sl-head">
@@ -239,14 +245,15 @@ export function Noticeboard({ messages, canEdit, value, setValue, onAdd, onRemov
         )}
         {messages.map((msg, i) => {
           const when = noticeWhen(msg.addedAt);
+          const until = msg.until && msg.until > todayIso ? noticeUntilLabel(msg.until) : '';
           return (
             <div key={msg.id || i} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', paddingTop: i > 0 ? 10 : 0, borderTop: i > 0 ? '1px solid var(--sl-line)' : 0 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <p style={{ margin: 0, lineHeight: 1.45, overflowWrap: 'anywhere', color: 'var(--g-text-hi)' }}>{msg.text}</p>
-                <span className="sl-d" style={{ fontSize: 13 }}>{msg.author || 'Unsigned'}{when && ` · ${when}`}</span>
+                <span className="sl-d" style={{ fontSize: 13 }}>{msg.author || 'Unsigned'}{when && ` · ${when}`}{until && ` · shows until ${until}`}</span>
               </div>
               {canEdit && (
-                <button type="button" onClick={() => onRemove(i)} title="Delete this notice" aria-label={`Delete the notice: ${msg.text.slice(0, 60)}`}
+                <button type="button" onClick={() => onRemove(msg)} title="Delete this notice" aria-label={`Delete the notice: ${msg.text.slice(0, 60)}`}
                   className="sl-d hover:text-ink-max" style={{ background: 'none', border: 0, borderRadius: 8, cursor: 'pointer', width: 44, height: 44, margin: '-8px -12px -8px 0', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon d={ICONS.close} size={15} /></button>
               )}
             </div>
@@ -257,6 +264,10 @@ export function Noticeboard({ messages, canEdit, value, setValue, onAdd, onRemov
             <input type="text" autoFocus value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setComposing(false); }}
               placeholder="What should the team know?" aria-label="New notice"
               style={{ flex: '1 1 180px', minWidth: 0, minHeight: 44, padding: '0 12px', borderRadius: 10, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }} />
+            <select value={chosen.id} onChange={(e) => setUntilId(e.target.value)} aria-label="How long the notice shows" title="How long the notice shows"
+              style={{ flex: '0 1 auto', minWidth: 0, minHeight: 44, padding: '0 10px', borderRadius: 10, fontSize: 14, background: 'var(--g-tile)', border: '1px solid var(--sl-btn-bd)', color: 'var(--g-text-max)' }}>
+              {untilOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
             <button type="submit" className="sl-btn" disabled={!value.trim()}>Post notice</button>
           </form>
         )}

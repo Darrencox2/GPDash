@@ -9,6 +9,7 @@ import { getHuddleCapacity, getCliniciansForDate, getClinicianLocationsForDate, 
 import { predictDemand, getWeatherForecast } from '@/lib/demandPredictor';
 import { getSchoolHolidaysForLEA } from '@/lib/school-holidays-by-lea';
 import { labelReason } from '@/lib/briefing';
+import { liveNotices, ringThresholds, ringState } from '@/lib/notices';
 import { GridIcon } from '@/components/GPDashLogo';
 import { Seg } from '@/components/ui/slate';
 import { u, fu, useFit, initialsOf, BAND_STATE, Star, SolidChip, WallSq, LiveClock, WallGauge, WallRing, WallNotices, WallClinicians } from './wall/WallParts';
@@ -131,7 +132,7 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
   // initialization" once the file was minified.)
   const sites = useMemo(() => data?.roomAllocation?.sites || [], [data?.roomAllocation?.sites]);
   const siteCol = (name) => getSiteColour(name, sites);
-  const messages = ensureArray(data?.huddleMessages || []);
+  const messages = liveNotices(ensureArray(data?.huddleMessages || []));
 
   // Fullscreen API — skip in dual mode (use CSS overlay instead)
   const onExitRef = useRef(onExit);
@@ -342,13 +343,15 @@ export default function HuddleFullscreen({ data, huddleData, viewingDate: viewin
   const effectiveRoutineOverrides = saved.routine || allSlotsOverrides;
   const routineDays = useMemo(() => huddleData ? getNDayAvailability(huddleData, hs, 30, effectiveRoutineOverrides) : [], [huddleData, hs, effectiveRoutineOverrides]);
   const routineGauges = useMemo(() => {
-    return [{label:'0–7 days',start:0,end:7},{label:'8–14 days',start:7,end:14},{label:'15–21 days',start:14,end:21},{label:'22–28 days',start:21,end:28}].map(({label,start,end})=>{
+    // The same marks as the rings on Today, so the wall never disagrees.
+    const marks = ringThresholds(hs?.routineRings);
+    return [{label:'0–7 days',start:0,end:7},{label:'8–14 days',start:7,end:14},{label:'15–21 days',start:14,end:21},{label:'22–28 days',start:21,end:28}].map(({label,start,end},i)=>{
       const slice=routineDays.slice(start,end).filter(d=>d.available!==null&&!d.isWeekend);
       const avail=slice.reduce((s,d)=>s+(d.available||0)+(d.embargoed||0),0), booked=slice.reduce((s,d)=>s+(d.booked||0),0), total=avail+booked;
-      const pct=total>0?Math.round((avail/total)*100):0, state=pct>50?'ok':pct>=20?'tight':'short';
+      const pct=total>0?Math.round((avail/total)*100):0, state=ringState(pct, marks[i]);
       return {label,pct,state};
     });
-  }, [routineDays]);
+  }, [routineDays, hs?.routineRings]);
   const routineBarMax = useMemo(() => Math.max(...routineDays.filter(d=>d.available!==null&&!d.isWeekend).map(d=>(d.available||0)+(d.embargoed||0)+(d.booked||0)),1), [routineDays]);
   const capacityCards = hs?.capacityCards || DEFAULT_CAPACITY_CARDS;
   const cardData = useMemo(() => { if(!huddleData) return []; return capacityCards.map(card=>{ const ov=saved[card.id]||allSlotsOverrides; const cardDays=card.days||14; const days=getNDayAvailability(huddleData,hs,cardDays,ov); const w=days.filter(d=>d.available!==null&&!d.isWeekend); return {...card,cardDays,avail:w.reduce((s,d)=>s+(d.available||0),0),emb:w.reduce((s,d)=>s+(d.embargoed||0),0),booked:w.reduce((s,d)=>s+(d.booked||0),0)}; }); }, [huddleData,hs,capacityCards,saved,allSlotsOverrides]);
