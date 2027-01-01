@@ -50,7 +50,7 @@ export default function Absences({ absences, events, suggestions, people, nameOf
         {canEdit && !adding && <button type="button" className="sl-btn sl-btn-sm" onClick={() => setAdding({ who: '', kind: ABSENCE_KINDS[0].id, start: today, end: today })}>Add an absence</button>}
       </span>}>
       {adding && (
-        <form onSubmit={(e) => { e.preventDefault(); if (addProblem) return; onAdd(adding); setAdding(null); }}
+        <form onSubmit={(e) => { e.preventDefault(); if (addProblem) return; onAdd(adding); setAdding(null); if (show === 'now' && adding.start > today) setShow('all'); else if (show === 'long') setShow('all'); }}
           className="sl-r" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', padding: '14px 20px', borderBottom: '1px solid var(--sl-line)' }}>
           <label style={{ display: 'block' }}>
             <span className="sl-d" style={{ display: 'block', fontSize: 12, marginBottom: 2 }}>Who</span>

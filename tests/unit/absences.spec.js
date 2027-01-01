@@ -113,3 +113,8 @@ test('a leaver set from Buddy cover is recorded as a leave on the leaving date',
   d = recordStatusChange(d, 'n', 'left_winddown', { startDate: '2027-03-31' });
   expect(d.staffPlan.events[0]).toMatchObject({ type: 'leave', month: '2027-03', startDate: '2027-03-31', endDate: '2027-03-31' });
 });
+
+test('leave added by hand for four weeks or more counts as a long absence', () => {
+  const g = run({ absences: [abs('l', '2026-11-01', '2028-01-01', 'Other leave'), abs('n', '2027-02-01', '2027-02-05', 'Holiday'), abs('e', '2027-02-01', '2027-02-28', 'Maternity leave')] });
+  expect(g.map((x) => [x.name, x.long])).toEqual([['Elaine', true], ['Laura', true], ['Nicola', false]]);
+});
