@@ -50,8 +50,8 @@ export default function StaffChanges({ data, saveData }) {
   const today = toLocalIso(new Date());
   // Two windows on the same plan: the six months from now (what the page
   // opens on), or the April-to-April year with the day-by-day line above it.
-  const [span, setSpan] = useState('half');
-  const [viewStart, setViewStart] = useState(todayMk);
+  const [span, setSpan] = useState('year');
+  const [viewStart, setViewStart] = useState(() => aprilStart());
   const [rowsMode, setRowsMode] = useState('changes');   // 'changes' | 'all'
   const [pickOpen, setPickOpen] = useState(false);
   const { navigate } = useShell();
