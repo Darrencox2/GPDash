@@ -185,10 +185,10 @@ export default function CapacityChart({
             </span>
           ))}
           <div className="sl-seg" role="group" aria-label="What the line shows" style={{ padding: 2, borderRadius: 9, width: 'fit-content' }}>
-            {[['level', 'Sessions'], ['delta', 'Change'], ...(goalV != null ? [['goal', 'Against goal']] : [])].map(([k, label]) => (
+            {[['level', 'Sessions'], ['delta', 'Change'], ...(goalV != null ? [['goal', 'Goal']] : [])].map(([k, label]) => (
               <button key={k} type="button" onClick={() => onViewChange(k)} aria-pressed={mode === k}
                 title={k === 'goal' ? `Sessions a week above or below the goal of ${goalV}${unit}, which is the zero line` : k === 'delta' ? `Sessions a week above or below ${startLabel}, which is the zero line` : 'Total sessions a week'}
-                style={{ minHeight: 32, padding: '0 8px', fontSize: 12.5, borderRadius: 7 }}>{label}</button>
+                style={{ minHeight: 32, padding: goalV != null ? '0 6px' : '0 8px', fontSize: 12.5, borderRadius: 7 }}>{label}</button>
             ))}
           </div>
           {/* Hovering swaps this panel to that month's detail. The readout
