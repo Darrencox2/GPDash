@@ -1,7 +1,7 @@
 // The single absence list on Staff changes: one card a person, no repeats.
 import { test, expect } from '@playwright/test';
 import { absenceGroups, absenceLabel, absenceDateProblem, isTeamnetAbsence } from '../../lib/absences.js';
-import { applyTransition, recordStatusChange } from '../../lib/status-transitions.js';
+import { applyTransition, recordStatusChange, undoTransition, adjustTransition } from '../../lib/status-transitions.js';
 
 const T = '2027-01-01';
 const abs = (clinicianId, startDate, endDate, reason, extra = {}) => ({ id: `${clinicianId}-${startDate}-${endDate}-${reason}`, clinicianId, startDate, endDate, reason, ...extra });
@@ -126,4 +126,14 @@ test('a change that follows a hand-entered absence is not listed beside it', () 
   expect(g).toHaveLength(1);
   expect(g[0].items.map((i) => i.kind)).toEqual(['absence']);
   expect(g[0].items[0].editable).toBe(true);
+});
+
+test('undoing or moving a long absence on Buddy cover reaches the change on Staff changes', () => {
+  const base = { clinicians: [{ id: 'l', name: 'Laura', status: 'active' }], plannedAbsences: [], staffPlan: { plannedPeople: [], events: [] } };
+  const set = recordStatusChange(base, 'l', 'long_term_sick', { startDate: '2027-02-01', untilDate: '2027-08-01', by: 'T' });
+  expect(set.staffPlan.events).toHaveLength(1);
+  const moved = adjustTransition(set, 'l', '2027-05-01', { by: 'T' });
+  expect(moved.staffPlan.events[0]).toMatchObject({ type: 'temp_leave', startDate: '2027-02-01', endDate: '2027-05-01', toMonth: '2027-05' });
+  const undone = undoTransition(moved, 'l', { by: 'T' });
+  expect(undone.staffPlan.events).toEqual([]);
 });

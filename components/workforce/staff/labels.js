@@ -36,6 +36,7 @@ export function eventTitle(e) {
   const from = e.startDate ? fmtDate(e.startDate) : monthWord(e.month);
   const to = e.endDate ? fmtDate(e.endDate) : monthWord(e.toMonth || e.month);
   switch (e.type) {
+    case 'role': return `Role changes${e.fromRole ? ` from ${e.fromRole}` : ''} to ${e.role || 'no role'} from ${from}`;
     case 'join': return e.sessions != null ? `Joins on ${e.sessions} sessions a week from ${from}` : `Joins on their rota sessions from ${from}`;
     case 'leave': return `Leaves ${e.startDate ? 'on ' : 'in '}${e.startDate ? fmtDate(e.endDate || e.startDate) : monthWord(e.month)}`;
     case 'temp_leave': return `${(e.reason || 'away').charAt(0).toUpperCase()}${(e.reason || 'away').slice(1)} from ${from} to ${to}`;

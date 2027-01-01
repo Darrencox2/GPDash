@@ -8,7 +8,7 @@
 // puts the day-by-day capacity line on top of the same columns. Only events
 // + planned people persist; see lib/staff-plan.js.
 import { staffHeadline } from '@/lib/headline';
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { canEditPracticeData } from '@/lib/permissions';
 import StaffFilter, { staffRoleOptions, usePersistedRoles } from '@/components/ui/StaffFilter';
@@ -22,6 +22,7 @@ import {
   derivePeople, totalsByMonth, per1000ByMonth, planSummary,
   suggestedEventsFromWindDowns, eventTransitionKey, monthEndDate, capacityTimeline, listSizeLookup,
   changeDeltas, signedSessions, sessionsOn, stampFromSessions, goalHistory, goalOn, withGoal,
+  rolesEver, longLeaveFromAbsences, reconcileRegister,
 } from '@/lib/staff-plan';
 import CapacityChart, { EVENT_TONE, GRID_COLS } from '@/components/workforce/CapacityChart';
 import { ADD_PERSON_FLAG } from '@/components/team/people-view';
@@ -108,6 +109,24 @@ export default function StaffChanges({ data, saveData }) {
     return () => { dead = true; };
   }, [data?._v4?.practiceOds]);
 
+  const reconciled = useRef(null);
+  // History for edits made elsewhere (see reconcileRegister): a rota, role or
+  // status changed in settings is recorded here as a dated change, so the
+  // months before it keep the old numbers. Editors only - it is a save.
+  useEffect(() => {
+    if (!data || !canEdit) return;
+    const res = reconcileRegister(data, toLocalIso(new Date()));
+    if (!res) return;
+    // Once per difference: if a save does not land, do not ask again in a loop.
+    const sig = JSON.stringify(res.plan.seen);
+    if (reconciled.current === sig) return;
+    reconciled.current = sig;
+    let payload = { ...data, staffPlan: { ...res.plan, savedAt: new Date().toISOString() } };
+    for (const n of res.notes) payload = logEvent(payload, 'staff', `Automatic: ${n}, recorded in staff changes from the register`);
+    saveData(payload, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.clinicians, data?.sessionRotaDetail, data?.staffPlan?.seen, canEdit]);
+
   const realPeople = useMemo(() => derivePeople(data, { withLeavers: true }), [data]);
   const allPeople = useMemo(() => {
     const planned = (plan.plannedPeople || []).map(p => ({ ...p, kind: 'planned', sessions: 0, group: p.group || 'gp', role: p.role || 'Planned' }));
@@ -145,16 +164,26 @@ export default function StaffChanges({ data, saveData }) {
   }, [rolesLoaded, roleIds, setRolesPersisted]);
 
   const people = useMemo(
-    () => (roles.length === 0 ? allPeople : allPeople.filter(p => roles.includes(p.role || 'Unspecified'))),
-    [allPeople, roles]
+    // Anyone who has EVER held one of the roles chosen: a registrar who is
+    // now a salaried GP still belongs to the months they were a registrar.
+    // The calculation then counts each month by the role held in it.
+    () => (roles.length === 0 ? allPeople : allPeople.filter(p => [...rolesEver(p, plan.events)].some(r => roles.includes(r || 'Unspecified')))),
+    [allPeople, roles, plan.events]
+  );
+  const roleMask = roles.length ? roles : null;
+  // Long leave that exists only in TeamNet counts as away without anyone
+  // recording it twice. It is worked out, never saved.
+  const calcEvents = useMemo(
+    () => [...(plan.events || []), ...longLeaveFromAbsences(data?.plannedAbsences, plan.events)],
+    [plan.events, data?.plannedAbsences]
   );
 
-  const { perPerson, totals } = useMemo(() => totalsByMonth(people, plan.events, months, { today }), [people, plan.events, months, today]);
+  const { perPerson, totals } = useMemo(() => totalsByMonth(people, calcEvents, months, { today, roles: roleMask }), [people, calcEvents, months, today, roleMask]);
   const perK = useMemo(() => per1000ByMonth(totals, months, listSizeByMonth, data?._v4?.practiceListSize), [totals, months, listSizeByMonth, data?._v4?.practiceListSize]);
   const summary = useMemo(() => planSummary(totals, months, todayMk), [totals, months, todayMk]);
   // The chart walks the same events by DATE rather than by month, so a leave
   // starting on the 28th only drops the line on the 28th.
-  const timeline = useMemo(() => capacityTimeline(people, plan.events, months, { today }), [people, plan.events, months, today]);
+  const timeline = useMemo(() => capacityTimeline(people, calcEvents, months, { today, roles: roleMask }), [people, calcEvents, months, today, roleMask]);
   // Signed change per event, so a square can say "+2" rather than "6".
   const deltas = useMemo(() => changeDeltas(people, plan.events, { today }), [people, plan.events, today]);
   // The published sizes are sparse; the nearest earlier one carries forward,
@@ -175,7 +204,7 @@ export default function StaffChanges({ data, saveData }) {
   // Read off the chart's own timeline, so a goal date is counted exactly as
   // the line is: someone on long leave that day counts for nothing.
   const levelOn = (date) => {
-    const { steps } = capacityTimeline(people, plan.events, [date.slice(0, 7)], { today });
+    const { steps } = capacityTimeline(people, calcEvents, [date.slice(0, 7)], { today, roles: roleMask });
     let at = steps[0];
     for (const st of steps) if (st.date <= date) at = st;
     return Math.round((at?.value ?? 0) * 10) / 10;
@@ -191,6 +220,13 @@ export default function StaffChanges({ data, saveData }) {
   const goalAt = useMemo(() => (goals.length && goalFits ? (date) => goalOn(goals, date)?.sessions ?? null : null), [goals, goalFits]);
   const goalNow = goalOn(goals, today);
   const goalLabel = goalNow ? `${goalNow.sessions} sessions a week from ${fmtDate(goalNow.from)}${goalNow.note ? ` (${goalNow.note})` : ''}` : '';
+
+  // Anyone active can be given a change - a locum with no fixed pattern
+  // included, who would otherwise never be countable at all.
+  const pickable = useMemo(() => {
+    const have = new Set(allPeople.map(p => p.id));
+    return [...allPeople.filter(p => !p.left), ...derivePeople(data, { everyone: true }).filter(p => !have.has(p.id))];
+  }, [allPeople, data]);
 
   const whoAmI = data?._v4?.linkedClinicianName || data?._v4?.userEmail || 'someone';
   // Fall back to the raw register: wind-downs are precisely about people
@@ -421,6 +457,16 @@ export default function StaffChanges({ data, saveData }) {
   // The change a long hand-entered absence put on the grid (see addAbsence).
   const follows = (e, a) => e.linked === 'absence' && e.type === 'temp_leave' && e.personRef === a.clinicianId && e.startDate === a.startDate;
 
+  // Holidays and training are not time off the rota in this sense, however
+  // long; and a person already recorded as away for those dates needs no
+  // second record.
+  const followerFor = (who, kind, start, end, events = plan.events || []) => {
+    const reason = /matern|parental/i.test(kind) ? 'maternity' : /sick/i.test(kind) ? 'sickness' : /holiday|training/i.test(kind) ? null : 'leave';
+    const already = events.some(e => e.personRef === who && e.type === 'temp_leave' && (e.startDate || `${e.month}-01`) <= end && (e.endDate || monthEndDate(e.toMonth || e.month)) >= start);
+    if (!reason || !isLongAbsence(start, end) || already) return null;
+    return { id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'temp_leave', month: start.slice(0, 7), toMonth: end.slice(0, 7), startDate: start, endDate: end, reason, personRef: who, absenceStart: start, linked: 'absence', by: whoAmI, at: new Date().toISOString() };
+  };
+
   const removeBoardAbsence = async (a) => {
     if (!(await confirmDialog({
       title: 'Delete this absence?',
@@ -458,6 +504,12 @@ export default function StaffChanges({ data, saveData }) {
       staffPlan: { ...plan, savedAt: new Date().toISOString(), events: withFrom((plan.events || []).flatMap(e => (!follows(e, a) ? [e]
         : isLongAbsence(start, end) ? [{ ...e, startDate: start, endDate: end, month: start.slice(0, 7), toMonth: end.slice(0, 7), absenceStart: start }] : []))) },
     };
+    // An absence that has just BECOME long - two weeks of sickness extended
+    // to three months - goes on the grid now, as if it had been added long.
+    if (!(plan.events || []).some(e => follows(e, a)) && !isCoverAbsence(a)) {
+      const ev = followerFor(a.clinicianId, absenceLabel(a), start, end, payload.staffPlan.events);
+      if (ev) payload.staffPlan = { ...payload.staffPlan, events: withFrom([...payload.staffPlan.events, ev]) };
+    }
     payload = logEvent(payload, 'staff', `${absenceLabel(a)} for ${nameOfRef(a.clinicianId)} changed from ${fmtDate(a.startDate)} to ${fmtDate(a.endDate)}, to ${fmtDate(start)} to ${fmtDate(end)}, in staff changes by ${whoAmI}`);
     saveData(payload);
   };
@@ -469,12 +521,8 @@ export default function StaffChanges({ data, saveData }) {
     // goes on the grid too. Without this the chart kept counting someone on
     // maternity leave until a second, separate change was recorded by hand.
     // Holidays and training are not that, however long.
-    const reason = /matern|parental/i.test(kind) ? 'maternity' : /sick/i.test(kind) ? 'sickness' : /holiday|training/i.test(kind) ? null : 'leave';
-    const already = (plan.events || []).some(e => e.personRef === who && e.type === 'temp_leave' && (e.startDate || `${e.month}-01`) <= end && (e.endDate || monthEndDate(e.toMonth || e.month)) >= start);
-    if (reason && isLongAbsence(start, end) && !already) {
-      const ev = { id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type: 'temp_leave', month: start.slice(0, 7), toMonth: end.slice(0, 7), startDate: start, endDate: end, reason, personRef: who, absenceStart: start, linked: 'absence', by: whoAmI, at: new Date().toISOString() };
-      payload.staffPlan = { ...plan, events: withFrom([...(plan.events || []), ev]), savedAt: new Date().toISOString() };
-    }
+    const ev = followerFor(who, kind, start, end);
+    if (ev) payload.staffPlan = { ...plan, events: withFrom([...(plan.events || []), ev]), savedAt: new Date().toISOString() };
     payload = logEvent(payload, 'staff', `${kind} for ${nameOfRef(who)}, ${fmtDate(start)} to ${fmtDate(end)}, added in staff changes by ${whoAmI}`);
     saveData(payload);
   };
@@ -486,13 +534,14 @@ export default function StaffChanges({ data, saveData }) {
     .map(c => ({ id: c.id, name: c.name }))
     .sort((x, y) => String(x.name).localeCompare(String(y.name)));
 
-  const cellEvents = (personRef, mk) => (plan.events || []).filter(e => e.personRef === personRef && (e.month === mk || (e.type === 'temp_leave' && mk > e.month && mk <= (e.toMonth || e.month))));
+  const cellEvents = (personRef, mk) => calcEvents.filter(e => e.personRef === personRef && (e.month === mk || (e.type === 'temp_leave' && mk > e.month && mk <= (e.toMonth || e.month))));
 
   // The square shows the MOVE. A join still names the level it starts at
   // (starting on 6 is a fact about the person, not a change to them), but a
   // sessions change reads "+2" - the absolute was being read as a workload.
   // The six-month view has room for words; the year view keeps them short.
   const chipText = (e, mk) => {
+    if (e.type === 'role') return year ? 'Role' : `Now ${e.role || 'no role'}`;
     if (e.type === 'join') return year ? `Joins ${e.sessions ?? ''}`.trim() : (e.sessions != null ? `Starts · ${e.sessions}` : 'Starts');
     if (e.type === 'leave') return year ? 'Leaves' : `Leaves ${dayOf(e.endDate || e.startDate)}`.trim();
     if (e.type === 'temp_leave') {
@@ -512,6 +561,8 @@ export default function StaffChanges({ data, saveData }) {
   const rangeLabel = `${monthLabel(viewStart)} ${viewStart.slice(0, 4)} to ${monthLabel(lastMk)} ${lastMk.slice(0, 4)}`;
   const headline = staffHeadline({
     now: summary.now, end: summary.end, low: summary.low,
+    // Paged to a year without today in it, "now" would be a lie.
+    nowWord: months.includes(todayMk) ? 'now' : `in ${monthLabel(months[0])} ${months[0].slice(0, 4)}`,
     endLabel: `${monthLabel(lastMk)} ${lastMk.slice(0, 4)}`, lowLabel: `${monthLabel(summary.lowMk)} ${summary.lowMk.slice(0, 4)}`,
   });
   const allGps = people.length > 0 && people.every(p => p.group === 'gp');
@@ -734,7 +785,7 @@ export default function StaffChanges({ data, saveData }) {
       )}
       {/* choose who a new change is for */}
       {pickOpen && (
-        <PickPersonDialog people={allPeople.filter(p => !p.left)} onClose={() => setPickOpen(false)}
+        <PickPersonDialog people={pickable} onClose={() => setPickOpen(false)}
           onPick={(p) => { setPickOpen(false); openEditor(p, todayMk, today); }}
           onNewPerson={() => { setPickOpen(false); setFromPeople(false); setAddOpen(true); }} />
       )}
