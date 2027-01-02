@@ -321,7 +321,7 @@ export function CellEditor({ editor, onClose, onAdd, onRemove, existing, today, 
 
           <p className="sl-d" style={NOTE}>
             {mode === 'leave' || mode === 'temp_leave'
-              ? (editor.isPlanned ? 'A planned person is not on Buddy cover yet, so these dates only move the sessions here.' : 'These exact dates are sent to Buddy cover, so cover is arranged for the right days.')
+              ? (editor.isPlanned ? 'A planned person is not on Buddy cover yet, so these dates only move the sessions here.' : 'Buddy cover uses these dates.')
               : mode === 'change' && inThePast && suggestedFrom != null
                 ? 'This date has passed, so the rota already shows the new number. Check the from figure: it is what draws the step on the chart and in the months before.'
                 : 'Their sessions count from this date. The totals and the chart follow.'}

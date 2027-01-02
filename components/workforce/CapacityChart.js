@@ -62,8 +62,7 @@ function niceTicks(lo, hi, integer) {
 }
 
 export default function CapacityChart({
-  months, todayMk, timeline, per1000, listSizeAt, view, onViewChange, goalAt = null, goalDates = [], goalLabel = '', goalAction = null, measure = 'Sessions',
-}) {
+  months, todayMk, timeline, per1000, listSizeAt, view, onViewChange, goalAt = null, goalDates = [], goalLabel = '', goalAction = null, measure = 'Sessions', legendElsewhere = false }) {
   const plotRef = useRef(null);
   const [W, setW] = useState(760);
   const [hover, setHover] = useState(null);      // month index under the pointer
@@ -249,8 +248,10 @@ export default function CapacityChart({
                   chart exists to make, said in words as well as drawn. */}
               {goalV != null ? (
                 <div style={{ fontSize: 12.5, lineHeight: 1.5 }} title={goalLabel ? `The goal is ${goalLabel}` : undefined}>
-                  <div className="flex justify-between gap-2 sl-d"><span>Goal</span><span className="sl-m" style={{ color: 'var(--g-text-hi)', fontWeight: 700 }}>{goalV}</span></div>
-                  <div className="flex justify-between gap-2 sl-d"><span>Today</span><span className="sl-m" style={{ color: 'var(--g-text-hi)', fontWeight: 700 }}>{nowV ?? '–'}</span></div>
+                  <div className="flex justify-between gap-2 sl-d">
+                    <span>Today <b className="sl-m" style={{ color: 'var(--g-text-hi)' }}>{nowV ?? '–'}</b></span>
+                    <span>Goal <b className="sl-m" style={{ color: 'var(--g-text-hi)' }}>{goalV}</b></span>
+                  </div>
                   {gap != null && (
                     <div className="sl-m" style={{ fontWeight: 700, color: gap < 0 ? 'var(--sl-short-fg)' : 'var(--sl-ok-fg)' }}>
                       {gap === 0 ? 'On the goal' : `${Math.abs(gap)} ${gap < 0 ? 'below' : 'above'} goal`}
@@ -398,14 +399,24 @@ export default function CapacityChart({
             );
           }) : (
             <div className="sl-d sl-r" style={{ padding: '6px 12px', minHeight: 44, fontSize: 13, gap: '4px 16px', flexWrap: 'wrap' }}>
-              <span className="sl-r" style={{ gap: 6 }}><svg aria-hidden="true" width="26" height="6"><line x1="0" x2="26" y1="3" y2="3" stroke="var(--accent-2)" strokeWidth="2.5" /></svg>So far</span>
-              <span className="sl-r" style={{ gap: 6 }}><svg aria-hidden="true" width="26" height="6"><line x1="0" x2="26" y1="3" y2="3" stroke="var(--accent-2)" strokeWidth="2.5" strokeDasharray="5 4" /></svg>Planned</span>
-              <span className="sl-r" style={{ gap: 6 }}><svg aria-hidden="true" width="10" height="10"><circle cx="5" cy="5" r="3.5" fill="var(--g-text-mid)" /></svg>A change, on the day it lands</span>
-              <span>{timeline.marks.length === 0 ? 'Nothing is recorded in this year.' : 'Point at a month for its figures.'}</span>
+              {!legendElsewhere && <LineLegend />}
+              <span>{timeline.marks.length === 0 ? 'Nothing is recorded in this year.' : 'Point at a month for its figures, or open this row to see each change.'}</span>
             </div>
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+// The key to the line. The page puts it beside the key to the grid squares,
+// so there is one legend to read, not two.
+export function LineLegend() {
+  return (
+    <>
+              <span className="sl-r" style={{ gap: 6 }}><svg aria-hidden="true" width="26" height="6"><line x1="0" x2="26" y1="3" y2="3" stroke="var(--accent-2)" strokeWidth="2.5" /></svg>So far</span>
+              <span className="sl-r" style={{ gap: 6 }}><svg aria-hidden="true" width="26" height="6"><line x1="0" x2="26" y1="3" y2="3" stroke="var(--accent-2)" strokeWidth="2.5" strokeDasharray="5 4" /></svg>Planned</span>
+              <span className="sl-r" style={{ gap: 6 }}><svg aria-hidden="true" width="10" height="10"><circle cx="5" cy="5" r="3.5" fill="var(--g-text-mid)" /></svg>A change, on the day it lands</span>
+    </>
   );
 }

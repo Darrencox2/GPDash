@@ -24,7 +24,7 @@ import {
   changeDeltas, signedSessions, sessionsOn, stampFromSessions, goalHistory, goalOn, withGoal,
   rolesEver, longLeaveFromAbsences, reconcileRegister,
 } from '@/lib/staff-plan';
-import CapacityChart, { EVENT_TONE, GRID_COLS } from '@/components/workforce/CapacityChart';
+import CapacityChart, { EVENT_TONE, GRID_COLS, LineLegend } from '@/components/workforce/CapacityChart';
 import { ADD_PERSON_FLAG } from '@/components/team/people-view';
 import { roleCode, isTemporaryRole, eventTitle, fmtDate } from './staff/labels';
 import Absences from './staff/Absences';
@@ -568,6 +568,9 @@ export default function StaffChanges({ data, saveData }) {
   const allGps = people.length > 0 && people.every(p => p.group === 'gp');
   const allClinicians = !allGps && roles.length > 0 && people.length > 0 && people.every(p => isClinicianRole(p.role));
   const measureWord = allGps ? 'GP sessions' : allClinicians ? 'Clinician sessions' : 'Sessions';
+  // The goal belongs in the first thing read, not only on the chart.
+  const goalGap = goalFits && goalNow && months.includes(todayMk) ? Math.round((summary.now - goalNow.sessions) * 10) / 10 : null;
+  const goalLine = goalGap == null ? '' : goalGap === 0 ? `On the goal of ${goalNow.sessions}.` : `${Math.abs(goalGap)} ${goalGap < 0 ? 'below' : 'above'} the goal of ${goalNow.sessions}.`;
   const unit = per1000 ? 'per 1,000 patients' : 'a week';
   const monthValue = (mk) => (per1000 ? perK[mk] : totals[mk]);
   const barMax = Math.max(1, ...months.map(mk => monthValue(mk) || 0));
@@ -580,7 +583,7 @@ export default function StaffChanges({ data, saveData }) {
   return (
     <div>
       <PageTop
-        headline={{ ...headline, title: `Team. ${headline.title}` }}
+        headline={{ ...headline, title: `Team. ${headline.title}${goalLine ? ` ${goalLine}` : ''}` }}
         sub={`Planned changes, ${rangeLabel}${roles.length > 0 ? ', for the roles chosen' : ''}`}
         actions={canEdit ? <button type="button" className="sl-btn sl-btn-primary" onClick={() => setPickOpen(true)}>Add a change</button> : null}
       />
@@ -614,7 +617,7 @@ export default function StaffChanges({ data, saveData }) {
                     so a step in the line sits over the square that caused it
                     and the two scroll together. It needs the year's 13 months. */}
                 {year && (
-                  <CapacityChart months={months} todayMk={todayMk} timeline={timeline}
+                  <CapacityChart legendElsewhere months={months} todayMk={todayMk} timeline={timeline}
                     per1000={per1000} listSizeAt={listSizeAt} view={chartView} onViewChange={setChartView}
                     goalAt={goalAt} goalDates={goals.slice(1).map(g => g.from)} goalLabel={goalLabel} measure={measureWord}
                     goalAction={goals.length && !goalFits
@@ -698,6 +701,7 @@ export default function StaffChanges({ data, saveData }) {
 
             <div className="sl-sb sl-d" style={{ padding: '10px 20px', borderTop: '1px solid var(--sl-line)', fontSize: 13, flexWrap: 'wrap' }}>
               <span className="sl-r" style={{ gap: 6, flexWrap: 'wrap' }}>
+                {year && <LineLegend />}
                 <Chip tone="ok">Joins</Chip><Chip tone="short">Leaves</Chip><Chip tone="tight">Away</Chip><Chip tone="over">Sessions</Chip>
                 <span>{canEdit ? 'Choose a square to add or remove a change.' : 'View only: changes are made by managers and partners.'}</span>
               </span>
@@ -717,13 +721,13 @@ export default function StaffChanges({ data, saveData }) {
 
         {/* ── right: the level by month, and the hand-over with Buddy cover ── */}
         <div className={year ? 'sl-grid sl-stack-md' : undefined}
-          style={year ? { gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', alignItems: 'start' } : { display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
-          <Panel title={per1000 ? `${measureWord} per 1,000` : `${measureWord} a week`} sub={`Now ${monthValue(todayMk) ?? (per1000 ? '–' : summary.now)}`}
+          style={year ? { gridTemplateColumns: 'minmax(0, 1fr)', alignItems: 'start' } : { display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+          <Panel title={year ? 'Where it ends up' : per1000 ? `${measureWord} per 1,000` : `${measureWord} a week`} sub={`Now ${monthValue(todayMk) ?? (per1000 ? '–' : summary.now)}`}
             right={<span title="Per 1,000 divides the sessions by the practice list size: NHS-published monthly sizes where known, the registered size otherwise">
               <Seg small label="Measure" value={per1000 ? 'k' : 'wk'} onChange={(v) => setPer1000(v === 'k')} options={[{ id: 'wk', label: 'A week' }, { id: 'k', label: 'Per 1,000' }]} />
             </span>}>
             <div style={{ padding: '14px 16px 12px' }}>
-              {months.every(mk => monthValue(mk) == null) ? (
+              {year ? null : months.every(mk => monthValue(mk) == null) ? (
                 <div className="sl-d" style={{ padding: '24px 0', fontSize: 14 }}>Per 1,000 needs a list size and none is recorded for this practice yet.</div>
               ) : (
                 <div role="img" aria-label={`${per1000 ? 'Sessions per 1,000 patients' : 'Sessions a week'} by month: ${months.map(mk => `${monthLabel(mk)} ${monthValue(mk) ?? 'unknown'}`).join(', ')}`}
@@ -741,7 +745,7 @@ export default function StaffChanges({ data, saveData }) {
                   })}
                 </div>
               )}
-              <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 14 }}>
+              <div className="sl-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: year ? 0 : 14 }}>
                 {[
                   ['End of view', monthValue(lastMk), !per1000 && summary.endDelta !== 0 ? `${summary.endDelta > 0 ? '+' : '−'}${Math.abs(summary.endDelta)} on now` : monthLabel(lastMk), summary.endDelta < 0 ? 'var(--sl-short-fg)' : null],
                   ['Low point', monthValue(summary.lowMk), `${monthLabel(summary.lowMk)} ${summary.lowMk.slice(0, 4)}`, dips ? 'var(--sl-tight-fg)' : null],
@@ -755,9 +759,8 @@ export default function StaffChanges({ data, saveData }) {
                 ))}
               </div>
               <p className="sl-d" style={{ fontSize: 13, margin: '12px 0 0', lineHeight: 1.45 }}>
-                {dips && <><span aria-hidden="true" style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 3, background: 'var(--sl-tight)', marginRight: 6 }} />Amber marks the low point of the months on view. </>}
-                Each month counts the working patterns of {roles.length > 0 ? 'the roles chosen' : 'everyone on the rota'}, less anyone recorded as away or gone that month.
-                {!year && <> For the day-by-day line, and who moves it, open the{' '}
+                Each month is counted as it stands on its last day, and this month as it stands today.
+                {!year && <> The day-by-day line is in the{' '}
                   <button type="button" className="sl-link" onClick={() => changeSpan('year')}>year view</button>.</>}
               </p>
             </div>

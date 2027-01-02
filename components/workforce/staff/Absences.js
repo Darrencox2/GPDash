@@ -84,9 +84,9 @@ export default function Absences({ changes, absences, events, suggestions, peopl
         r.ev.note, r.ev.by ? `Added by ${r.ev.by}` : '',
       ].filter(Boolean).join(' · ');
       return (
-        <div key={r.key} className="sl-row" style={{ padding: '10px 20px', alignItems: 'flex-start' }}>
+        <div key={r.key} className="sl-row" style={{ padding: '10px 20px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <Chip tone={EVENT_TONE[r.ev.type]?.tone || 'mute'} style={{ minWidth: 76, justifyContent: 'center', flex: 'none' }}>{TYPE_WORD[r.ev.type] || r.ev.type}</Chip>
-          <div style={{ flex: 1, minWidth: 0, lineHeight: 1.45 }}>
+          <div style={{ flex: '1 1 220px', minWidth: 0, lineHeight: 1.45 }}>
             <b style={{ color: 'var(--g-text-max)', marginRight: 10 }}>{r.name}</b>
             <span>{eventTitle(r.ev)}</span>
             {detail && <div className="sl-d" style={{ fontSize: 13 }}>{detail}</div>}
@@ -99,9 +99,9 @@ export default function Absences({ changes, absences, events, suggestions, peopl
     const it = r.it;
     if (r.kind === 'suggest') {
       return (
-        <div key={r.key} className="sl-row" style={{ padding: '10px 20px', alignItems: 'flex-start' }}>
+        <div key={r.key} className="sl-row" style={{ padding: '10px 20px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <Chip tone="mute" style={{ minWidth: 76, justifyContent: 'center', flex: 'none' }}>{it.sg.type === 'leave' ? 'Leaves' : 'Away'}</Chip>
-          <div style={{ flex: 1, minWidth: 0, lineHeight: 1.45 }}>
+          <div style={{ flex: '1 1 220px', minWidth: 0, lineHeight: 1.45 }}>
             <b style={{ color: 'var(--g-text-max)', marginRight: 10 }}>{r.name}</b>
             <span>{it.sg.type === 'leave' ? `Leaves in ${monthLabel(it.sg.month)}` : `Away ${monthLabel(it.sg.month)} to ${monthLabel(it.sg.toMonth)}`}</span>
             <div className="sl-d" style={{ fontSize: 13 }}>Set on Buddy cover, not yet a change here</div>
@@ -116,7 +116,7 @@ export default function Absences({ changes, absences, events, suggestions, peopl
     return (
       <div key={r.key} className="sl-row" style={{ padding: '10px 20px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <Chip tone={leaver ? 'short' : 'tight'} style={{ minWidth: 76, justifyContent: 'center', flex: 'none' }}>{leaver ? 'Leaves' : 'Away'}</Chip>
-        <div style={{ flex: 1, minWidth: 0, lineHeight: 1.45 }}>
+        <div style={{ flex: '1 1 220px', minWidth: 0, lineHeight: 1.45 }}>
           <b style={{ color: 'var(--g-text-max)', marginRight: 10 }}>{r.name}</b>
           <span>{it.label}{it.session ? ` (${it.session.toUpperCase()} only)` : ''}, {span(it.from, it.to)}</span>
           <div className="sl-d" style={{ fontSize: 13 }}>{source}</div>
@@ -208,7 +208,7 @@ export default function Absences({ changes, absences, events, suggestions, peopl
       )}
       <div className="sl-d" style={{ padding: '12px 20px', borderTop: '1px solid var(--sl-line)', fontSize: 13, lineHeight: 1.5 }}>
         {show === 'main' && hidden > 0 ? <>{hidden} shorter {hidden === 1 ? 'absence is' : 'absences are'} not shown, such as holidays and training: <button type="button" className="sl-link" onClick={() => setShow('all')}>show everything</button>. </> : null}
-        <button type="button" className="sl-link" onClick={() => navigate?.('buddy-cover')}>Buddy cover</button>, Today and the briefing all read absences from this list. Leave from TeamNet is changed in TeamNet. Marking someone in or away for a single day is still done on Buddy cover.
+        <button type="button" className="sl-link" onClick={() => navigate?.('buddy-cover')}>Buddy cover</button> uses this list. Single days in or away are set there.
       </div>
     </Panel>
   );
